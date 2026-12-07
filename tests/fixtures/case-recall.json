@@ -1,0 +1,32 @@
+{
+  "available": true,
+  "cases": [
+    {
+      "case_id": "e3f451b429a6a30b78fccfc8e9bee0a8d87dd2d39076db3ede0de5978f4ebd36",
+      "symbol": "BTC-USDT",
+      "trigger_time": "2026-12-01T00:00:00.123456Z",
+      "event_type": "PRICE_SURGE",
+      "message": "合成历史事件",
+      "similarity": 1.0,
+      "post_return_30m": 0.0,
+      "post_return_2h": 0.05,
+      "max_drawdown_30m": 0.0,
+      "max_drawdown_2h": 0.01,
+      "status": "COMPLETED",
+      "outcome_version": "case-minute-closed-30-120-v2",
+      "outcome_window_end": "2026-12-01T02:01:00Z",
+      "outcome_available_at": "2026-12-01T02:01:05Z",
+      "knowledge_cutoff": "2026-12-01T03:00:00Z",
+      "created_at": "2026-12-01T00:01:00Z",
+      "event_id": "historical-1",
+      "event_revision": 1
+    }
+  ],
+  "count": 1,
+  "representation": "case-technical-30d-l2",
+  "provenance": "DERIVED",
+  "source": "postgres/cog_case_library",
+  "contract_version": "case-recall-v3",
+  "event_id": "anchor-1",
+  "event_revision": 1
+}

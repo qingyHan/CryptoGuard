@@ -1,5 +1,7 @@
 package com.crypto.api.security;
 
+import com.crypto.api.exception.BizCode;
+
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -58,7 +60,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
         response.setHeader(HttpHeaders.RETRY_AFTER, "5");
         response.setContentType("application/json;charset=UTF-8");
-        response.getWriter().write("{\"code\":" + com.crypto.api.exception.BizCode.AUTH_BACKEND_UNAVAILABLE.getCode()
+        response.getWriter().write("{\"code\":" + BizCode.AUTH_BACKEND_UNAVAILABLE.getCode()
                 + ",\"message\":\"Authentication backend unavailable\",\"success\":false}");
     }
 

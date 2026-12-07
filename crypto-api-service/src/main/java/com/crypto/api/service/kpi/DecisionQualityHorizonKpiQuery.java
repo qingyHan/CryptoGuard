@@ -1,7 +1,7 @@
 package com.crypto.api.service.kpi;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.cognition.logging.DecisionQualityHorizonKpi;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.ArrayList;
@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Locale;
 
 /** 查询固定 outcome 窗口质量分布，并在应用层计算置信区间与漂移状态。 */
-@Slf4j
 final class DecisionQualityHorizonKpiQuery {
 
     private static final double Z_95 = 1.959963984540054d;
@@ -20,6 +19,7 @@ final class DecisionQualityHorizonKpiQuery {
     }
 
     List<DecisionQualityHorizonKpi> query(
+            long tenantId,
             String dimensionFilterClause,
             String currentWindowCondition,
             String previousWindowCondition,
@@ -68,9 +68,9 @@ final class DecisionQualityHorizonKpiQuery {
                 + "countIf(" + previousEligible + ") AS previous_sample_count, "
                 + "if(countIf(" + previousEligible + ") = 0, 0.0, avgIf(" + previousNetReturn + ", "
                 + previousEligible + ")) AS previous_avg_net_aligned_return_bps "
-                + "FROM ads_decision_quality_horizon_fact"
+                + "FROM ads_decision_quality_horizon_fact WHERE tenant_id IN (?, 0)"
                 + (dimensionFilterClause == null || dimensionFilterClause.isBlank()
-                ? "" : " WHERE " + dimensionFilterClause)
+                ? "" : " AND " + dimensionFilterClause)
                 + " GROUP BY decision_source, outcome_horizon_minutes"
                 + " ORDER BY decision_source ASC, outcome_horizon_minutes ASC";
         try {
@@ -132,11 +132,9 @@ final class DecisionQualityHorizonKpiQuery {
                             .build());
                 }
                 return List.copyOf(rows);
-            });
-        } catch (Exception ex) {
-            log.info("固定 horizon 决策质量查询不可用，降级为空列表: reason={}",
-                    ex.getClass().getSimpleName());
-            return List.of();
+            }, tenantId);
+        } catch (RuntimeException failure) {
+            throw new ClickHouseQueryException("queryDecisionQualityHorizonKpi", failure);
         }
     }
 

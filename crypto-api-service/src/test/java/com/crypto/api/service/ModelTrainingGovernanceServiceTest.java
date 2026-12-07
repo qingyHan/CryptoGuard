@@ -285,6 +285,7 @@ class ModelTrainingGovernanceServiceTest {
     @Test
     void shouldResolveRelativeArtifactPathInsideControlledOutputDirectoryAndRejectTraversal() throws Exception {
         ModelProperties properties = enabledProperties();
+        properties.setFeatureProcessingDelayMs(90_000L);
         ControlledModelTrainingExecutor executor = mock(ControlledModelTrainingExecutor.class);
         ModelVersionRegistry registry = mock(ModelVersionRegistry.class);
         ModelTrainingRunMapper runMapper = successfulRunMapper();
@@ -292,6 +293,9 @@ class ModelTrainingGovernanceServiceTest {
         Files.createDirectories(root.resolve("tools/model"));
         Files.writeString(root.resolve("tools/model/train_signal_model.py"), "# controlled test entry point\n");
         when(executor.execute(any(), any(), any(), anyLong(), any())).thenAnswer(invocation -> {
+            List<String> arguments = invocation.getArgument(2);
+            assertTrue(arguments.contains("--feature-processing-delay-ms"));
+            assertEquals("90000", arguments.get(arguments.indexOf("--feature-processing-delay-ms") + 1));
             Path requestedOutput = invocation.getArgument(1);
             Files.createDirectories(requestedOutput);
             Path requestedArtifact = requestedOutput.resolve("linear_signal_model_v1.json");
@@ -631,7 +635,7 @@ class ModelTrainingGovernanceServiceTest {
 
     private ModelShadowComparisonMapper successfulShadowMapper() {
         ModelShadowComparisonMapper mapper = mock(ModelShadowComparisonMapper.class);
-        when(mapper.insert(any())).thenReturn(1);
+        when(mapper.insert((ModelShadowComparisonEntity) any())).thenReturn(1);
         return mapper;
     }
 
@@ -662,11 +666,11 @@ class ModelTrainingGovernanceServiceTest {
                   "positiveLabel":"UP",
                   "negativeLabel":"DOWN",
                   "featurePreprocessingVersion":"signal-feature-preprocess",
-                  "featureSpecDigest":"836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5",
+                  "featureSpecDigest":"%s",
                   "featureNames":["normalizedRsi","normalizedMacdRatio","normalizedRealizedVolatility","trendBias"],
                   "linearWeights":{"normalizedRsi":0.1,"normalizedMacdRatio":0.2,"normalizedRealizedVolatility":-0.3,"trendBias":0.4},
                   "bias":0.0
                 }
-                """.formatted(version));
+                """.formatted(version, SignalFeaturePreprocessor.FEATURE_SPEC_DIGEST));
     }
 }

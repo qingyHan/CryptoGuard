@@ -1,14 +1,17 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.config.ModelTimeframes;
 import com.crypto.api.dto.ModelOutcomePriceBasis;
 import com.crypto.api.repository.FeatureModelRepository.SignalVersion;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 /**
  * 基于信号后验评分卡给出当前模型选择建议。
@@ -38,15 +41,12 @@ public class ModelOutcomeRecommendationService {
     }
 
     public List<SignalVersion> currentSignalVersions() {
-        if (modelProperties.getFeatureTimeframes() == null) {
-            return List.of();
-        }
+        var publication = ModelTimeframes.forPublication(modelProperties.getFeatureTimeframes());
         var result = new java.util.ArrayList<SignalVersion>();
-        for (String name : java.util.stream.Stream.of(modelProperties.getBaselineModelName(),
+        for (String name : Stream.of(modelProperties.getBaselineModelName(),
                 modelProperties.getCanaryModelName()).filter(java.util.Objects::nonNull).distinct().toList()) {
             String version = versionRegistry.modelVersion(name);
-            for (String timeframe : modelProperties.getFeatureTimeframes().stream()
-                    .filter(java.util.Objects::nonNull).distinct().toList()) {
+            for (String timeframe : publication.timeframes()) {
                 result.add(new SignalVersion(name, timeframe, version, versionRegistry.featureVersion(timeframe)));
             }
         }

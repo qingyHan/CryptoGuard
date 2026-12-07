@@ -1,6 +1,6 @@
 package com.crypto.api.websocket;
 
-import com.alibaba.druid.spring.boot3.autoconfigure.DruidDataSourceAutoConfigure;
+import com.alibaba.druid.spring.boot4.autoconfigure.DruidDataSourceAutoConfigure;
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
 import com.crypto.api.config.SecurityConfig;
 import com.crypto.api.security.SecurityConfigProperties;
@@ -21,11 +21,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
-import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
-import org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration;
-import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
-import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
-import org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration;
+import org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration;
+import org.springframework.boot.data.redis.autoconfigure.DataRedisRepositoriesAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration;
+import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -189,7 +189,12 @@ class WebSocketAuthIntegrationTest {
         TestSessionHandler handler = new TestSessionHandler();
         StompSession session = connect(buildAccessToken(), handler);
         session.send("/topic/tenant/2/alerts", Map.of("message", "forged"));
-        Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+        try {
+            Assertions.assertNotNull(handler.protocolErrorFuture.get(5, TimeUnit.SECONDS));
+        } catch (TimeoutException timeout) {
+            Assertions.fail("Rejected SEND did not produce a STOMP ERROR; connected=" + session.isConnected()
+                    + ", transportFailureObserved=" + handler.transportErrorFuture.isDone(), timeout);
+        }
     }
 
     @Test
@@ -376,8 +381,8 @@ class WebSocketAuthIntegrationTest {
     @EnableAutoConfiguration(exclude = {
             DataSourceAutoConfiguration.class,
             DataSourceTransactionManagerAutoConfiguration.class,
-            RedisAutoConfiguration.class,
-            RedisRepositoriesAutoConfiguration.class,
+            DataRedisAutoConfiguration.class,
+            DataRedisRepositoriesAutoConfiguration.class,
             KafkaAutoConfiguration.class,
             MybatisPlusAutoConfiguration.class,
             DruidDataSourceAutoConfigure.class

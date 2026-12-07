@@ -2,6 +2,7 @@ package com.crypto.collector.service;
 
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.monitoring.DqOutlierObservation;
 import com.crypto.common.utils.MonitoringUtils;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
@@ -9,10 +10,12 @@ import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -31,12 +34,14 @@ import java.util.concurrent.atomic.AtomicLong;
 public class DqMetricsService {
 
     private static final BigDecimal PRICE_DEVIATION_THRESHOLD = new BigDecimal("0.03");
+    private static final DefaultRedisScript<String> RECORD_OUTLIER_OBSERVATION =
+            new DefaultRedisScript<>(DqOutlierObservation.UPDATE_SCRIPT, String.class);
+    private static final List<String> OUTLIER_OBSERVATION_KEYS = List.of(DqOutlierObservation.KEY);
 
     @Value("${collector.source-health.redis-error-log-interval-ms:30000}")
     private long redisErrorLogIntervalMs;
 
     private final StringRedisTemplate redisTemplate;
-    private final SourceHealthService sourceHealthService;
     private final FusionPriceEngine fusionPriceEngine;
 
     private final AtomicBoolean  redisUnavailable       = new AtomicBoolean(false);
@@ -47,19 +52,13 @@ public class DqMetricsService {
     private final Counter       tradeEventsCounter;
     private final Counter       outlierEventsCounter;
     private final Counter       unverifiableEventsCounter;
-    /**
-     * Gauge backing values — single-element array used as a stable JDK-only
-     * mutable reference; Micrometer holds a reference and reads index 0.
-     */
-    private final double[] gaugeOutlierRate = {0.0};
-    private final double[] gaugeMissingRate = {0.0};
+    private volatile double gaugeOutlierRate = Double.NaN;
 
     public DqMetricsService(StringRedisTemplate redisTemplate,
                             SourceHealthService sourceHealthService,
                             FusionPriceEngine fusionPriceEngine,
                             MeterRegistry meterRegistry) {
         this.redisTemplate       = redisTemplate;
-        this.sourceHealthService = sourceHealthService;
         this.fusionPriceEngine   = fusionPriceEngine;
 
         this.tradeEventsCounter  = Counter.builder("collector.dq.events")
@@ -71,66 +70,48 @@ public class DqMetricsService {
         this.unverifiableEventsCounter = Counter.builder("collector.dq.unverifiable")
                 .description("Trade events without a qualified fused price benchmark for outlier evaluation")
                 .register(meterRegistry);
-        Gauge.builder("collector.dq.outlier_rate", gaugeOutlierRate, g -> g[0])
-                .description("Rolling price outlier rate (0-1)")
+        Gauge.builder("collector.dq.outlier_rate", this, service -> service.gaugeOutlierRate)
+                .description("Cumulative price outlier rate for trades with qualified benchmarks (0-1)")
                 .register(meterRegistry);
-        Gauge.builder("collector.dq.missing_rate", gaugeMissingRate, g -> g[0])
-                .description("Data-source missing rate (0-1)")
+        Gauge.builder("collector.dq.missing_rate", sourceHealthService, source -> {
+                    Double rate = source.currentMissingRate();
+                    return rate == null ? Double.NaN : rate;
+                })
+                .description("Mean missing-source rate across current subscription-plan coverage observations (0-1)")
+                .register(meterRegistry);
+        Gauge.builder("collector.dq.coverage.available", sourceHealthService,
+                        source -> source.currentMissingRate() == null ? 0.0d : 1.0d)
+                .description("Whether current subscription-plan coverage has qualified observations")
                 .register(meterRegistry);
     }
 
     // ── Public API ────────────────────────────────────────────────────────────
 
     /**
-     * 更新 DQ 离群率与数据源缺失率监控指标。
-     * <p>仅当存在有效融合价格基准时才将事件计入离群检测分母（{@code monitor:dq:total}）；
+     * 更新交易事件的离群统计；来源缺失率独立读取合格的全局覆盖观测。
+     * <p>仅当存在有效融合价格基准时才将事件计入离群检测分母；
      * 无基准事件单独计入 {@code collector.dq.unverifiable}，不稀释已检测离群率。</p>
      */
-    public void updateDqMetrics(String symbol, TradeEvent event, int availableSources) {
-        try {
-            tradeEventsCounter.increment();
+    public void updateDqMetrics(String symbol, TradeEvent event) {
+        tradeEventsCounter.increment();
 
+        try {
             OutlierAssessment assessment = assessOutlier(symbol, event);
             if (assessment == OutlierAssessment.UNVERIFIABLE) {
                 unverifiableEventsCounter.increment();
-            } else {
-                Long totalValue = redisTemplate.opsForValue().increment(RedisKeys.DQ_TOTAL, 1L);
-                if (totalValue == null) {
-                    log.debug("Redis returned no value for DQ total increment; skip derived rates");
-                    return;
-                }
-                long total = totalValue;
-                boolean outlier = assessment == OutlierAssessment.OUTLIER;
-                if (outlier) {
-                    outlierEventsCounter.increment();
-                }
-                long outliers;
-                if (outlier) {
-                    Long outlierValue = redisTemplate.opsForValue().increment(RedisKeys.DQ_OUTLIERS, 1L);
-                    if (outlierValue == null) {
-                        log.debug("Redis returned no value for DQ outlier increment; skip derived rates");
-                        return;
-                    }
-                    outliers = outlierValue;
-                } else {
-                    outliers = MonitoringUtils.toLong(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIERS));
-                }
-
-                double outlierRate = total > 0 ? (double) outliers / total : 0.0;
-                gaugeOutlierRate[0] = outlierRate;
-                redisTemplate.opsForValue().set(RedisKeys.DQ_OUTLIER_RATE, String.format("%.6f", outlierRate));
+                return;
             }
-
-            SourceHealthService.SymbolSourceHealth health = sourceHealthService.getSymbolHealth(symbol);
-            int expectedSources = health != null ? health.expectedSources()
-                    : sourceHealthService.expectedSourcesForSymbol(symbol);
-            int observedSources = health != null ? health.availableSources() : Math.max(0, availableSources);
-            int clampedSources  = Math.max(0, Math.min(observedSources, expectedSources));
-            double missingRate  = expectedSources > 0 ? (double) (expectedSources - clampedSources) / expectedSources : 0.0;
-            gaugeMissingRate[0] = missingRate;
-            redisTemplate.opsForValue().set(RedisKeys.DQ_MISSING_RATE, String.format("%.6f", missingRate));
-        } catch (Exception e) {
-            log.debug("Failed to update DQ metrics: {}", e.getMessage());
+            boolean outlier = assessment == OutlierAssessment.OUTLIER;
+            if (outlier) {
+                outlierEventsCounter.increment();
+            }
+            String reply = redisTemplate.execute(RECORD_OUTLIER_OBSERVATION, OUTLIER_OBSERVATION_KEYS, outlier ? "1" : "0");
+            Double rate = MonitoringUtils.toNullableDouble(reply);
+            gaugeOutlierRate = rate == null ? Double.NaN : rate;
+        } catch (RuntimeException failure) {
+            gaugeOutlierRate = Double.NaN;
+            // 写入成功后也可能丢失应答。按故障上报，避免重试造成重复计数。
+            throw failure;
         }
     }
 
@@ -170,15 +151,15 @@ public class DqMetricsService {
 
     // ── Private helpers ───────────────────────────────────────────────────────
 
-    enum OutlierAssessment {
+    private enum OutlierAssessment {
         NORMAL,
         OUTLIER,
         UNVERIFIABLE
     }
 
-    OutlierAssessment assessOutlier(String symbol, TradeEvent event) {
+    private OutlierAssessment assessOutlier(String symbol, TradeEvent event) {
+        String fusedObj = redisTemplate.opsForValue().get(RedisKeys.buildMarketFusedPriceKey(symbol));
         try {
-            String fusedObj = redisTemplate.opsForValue().get(RedisKeys.buildMarketFusedPriceKey(symbol));
             BigDecimal fused = fusionPriceEngine.toBigDecimal(fusedObj);
             if (fused == null || fused.compareTo(BigDecimal.ZERO) <= 0) {
                 return OutlierAssessment.UNVERIFIABLE;
@@ -192,13 +173,8 @@ public class DqMetricsService {
             return deviation.compareTo(PRICE_DEVIATION_THRESHOLD) > 0
                     ? OutlierAssessment.OUTLIER
                     : OutlierAssessment.NORMAL;
-        } catch (Exception e) {
+        } catch (ArithmeticException failure) {
             return OutlierAssessment.UNVERIFIABLE;
         }
     }
-
-    boolean isOutlier(String symbol, TradeEvent event) {
-        return assessOutlier(symbol, event) == OutlierAssessment.OUTLIER;
-    }
-
 }

@@ -7,6 +7,8 @@ import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.schema.DecodedKafkaRecord;
 import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
 import com.crypto.flink.schema.KafkaDecodedSource;
+import com.crypto.flink.sink.RedisPoolFactory;
+
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.AggregateFunction;
@@ -22,6 +24,7 @@ import org.apache.flink.streaming.api.windowing.assigners.SlidingEventTimeWindow
 import org.apache.flink.streaming.api.windowing.windows.TimeWindow;
 import org.apache.flink.util.Collector;
 import org.apache.flink.util.ParameterTool;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPool;
 import redis.clients.jedis.JedisPoolConfig;
@@ -30,12 +33,12 @@ import java.io.Serializable;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.Objects;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -96,6 +99,7 @@ public class TrustScoreRollingJob {
                 .setTopics(KafkaTopics.CRYPTO_TRADES_DWD)
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
+                .setProperty(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed")
                 .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(TradeEvent.class, TradeEvent.SCHEMA_ID))
                 .build();
 
@@ -384,7 +388,7 @@ public class TrustScoreRollingJob {
             poolConfig.setTestOnBorrow(true);
             poolConfig.setTestWhileIdle(true);
             poolConfig.setMaxWait(Duration.ofMillis(POOL_MAX_WAIT_MS));
-            this.jedisPool = com.crypto.flink.sink.RedisPoolFactory.create(
+            this.jedisPool = RedisPoolFactory.create(
                     poolConfig, redisHost, redisPort, JEDIS_CONNECT_TIMEOUT_MS);
             ThreadFactory threadFactory = runnable -> {
                 Thread thread = new Thread(runnable, "trust-score-redis-io");

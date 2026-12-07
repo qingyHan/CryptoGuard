@@ -12,10 +12,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ "$#" -eq 0 ]]; then
-  exec "${SCRIPT_DIR}/local-minimal-up.sh" up
-fi
-
 # 将显式的模式（例如 check、ps、down）原样转交给实现脚本；这样 --help
 # 也只会显示帮助，不会误触发完整启动。
-exec "${SCRIPT_DIR}/local-minimal-up.sh" "$@"
+exec bash "${SCRIPT_DIR}/local-minimal-up.sh" "$@"

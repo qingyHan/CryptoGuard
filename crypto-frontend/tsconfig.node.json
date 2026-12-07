@@ -18,6 +18,7 @@
     "tests/visual",
     // The backend samples are shared by the component tests and the end-to-end tests.
     "tests/support/fixtures/samples.ts",
+    "tests/support/fixtures/dq-control.ts",
     "tests/support/fixtures/alert-totals.ts",
     "tests/support/fixtures/chat-stream.ts",
     "tests/support/fixtures/analysis.ts",

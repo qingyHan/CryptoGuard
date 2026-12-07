@@ -231,10 +231,10 @@ def _validate_schema_value(
         pattern = schema.get("pattern")
         if pattern:
             try:
-                matched = re.fullmatch(pattern, value)
+                matched = re.fullmatch(pattern, value) is not None
             except re.error:
                 return "invalid_schema"
-            if matched is None:
+            if not matched:
                 return f"invalid_format:{path or 'value'}"
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         if isinstance(value, float) and not math.isfinite(value):

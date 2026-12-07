@@ -90,12 +90,14 @@ const drawing = (): Promise<HTMLElement> => screen.findByRole('figure', { name: 
 const nodeButton = async (name: string): Promise<HTMLElement> =>
   within(await drawing()).getByRole('button', { name: new RegExp(`^${name}`) })
 const detail = (): HTMLElement => screen.getByRole('complementary', { name: '节点详情' })
+const queryDetail = (): HTMLElement | null => screen.queryByRole('complementary', { name: '节点详情' })
 
 describe('lineage page · reading', () => {
   it('leads with the backend’s counts and the nodes at risk, then the lanes [E-L7-21→M77] [E-L7-22] [E-L7-23→M77]', async () => {
     const calls = serveLineage()
     await renderLineage()
     const figure = await drawing()
+    expect(queryDetail()).not.toBeInTheDocument()
     expect(figure.querySelectorAll('foreignObject')).toHaveLength(3)
     expect(figure.querySelectorAll('path[marker-end]')).toHaveLength(2)
     expect(within(figure).getByText('数据源')).toBeInTheDocument()
@@ -129,7 +131,7 @@ describe('lineage page · reading', () => {
     expect(router.state.location.search).toEqual({ node: 'WebSocket Push' })
     await user.click(await nodeButton('WebSocket Push'))
     expect(router.state.location.search).toEqual({})
-    expect(within(detail()).getByText(/点选图中的节点/)).toBeInTheDocument()
+    expect(queryDetail()).not.toBeInTheDocument()
   })
 
   it('takes 0 as a node’s identity and selects it [E-L7-03] [E-L7-04]', async () => {
@@ -227,7 +229,7 @@ describe('lineage page · reading', () => {
     expect(within(detail()).getByRole('heading', { name: 'Binance' })).toBeInTheDocument()
     // Pressed again in the list, it is no longer selected, as in the drawing.
     await user.click(within(list).getByRole('button', { name: /^Binance/ }))
-    expect(within(detail()).getByText(/点选图中的节点/)).toBeInTheDocument()
+    expect(queryDetail()).not.toBeInTheDocument()
   })
 
   it('refuses a lineage where a name matches two nodes, naming it, rather than joining links to either [E-L7-27→M77]', async () => {
@@ -305,7 +307,7 @@ describe('lineage page · failures', () => {
     await waitFor(() => {
       expect(router.state.location.search).toEqual({})
     })
-    expect(within(detail()).getByText(/点选图中的节点/)).toBeInTheDocument()
+    expect(queryDetail()).not.toBeInTheDocument()
   })
 
   it('a page left while reading takes no late answer [E-L7-20]', async () => {

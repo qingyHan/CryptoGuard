@@ -1,6 +1,8 @@
 package com.crypto.flink.sink;
 
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.flink.model.DqDiagnosisRecord;
+
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -9,6 +11,7 @@ import org.apache.flink.api.connector.sink2.WriterInitContext;
 import java.io.IOException;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.util.List;
 
 /**
@@ -47,18 +50,19 @@ public class DqDiagnosisClickHouseSink implements Sink<DqDiagnosisRecord> {
         @Override
         protected String getInsertSql() {
             return "INSERT INTO ads_dq_diagnosis " +
-                    "(event_time, symbol, source, cause, confidence, suggested_action, evidence_refs, auto_executed, created_at) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                    "(event_time, symbol, source, cause, confidence, suggested_action, evidence_refs, auto_executed, created_at, execution_path, degraded_reason) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         }
 
         @Override
         protected void bindRow(PreparedStatement ps, DqDiagnosisRecord row) throws SQLException {
-            ps.setTimestamp(1, toTimestamp(com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(row.getEventTime())));
+            ps.setTimestamp(1, toTimestamp(DateTimeUtil.timestampToUtcDateTime(row.getEventTime())));
             ps.setString(2, safe(row.getSymbol()));
             ps.setString(3, safe(row.getSource()));
-            ps.setString(4, safe(row.getCause()));
-            ps.setFloat(5, row.getConfidence());
-            ps.setString(6, safe(row.getSuggestedAction()));
+            ps.setString(4, row.getCause());
+            if (row.getConfidence() == null) ps.setNull(5, Types.FLOAT);
+            else ps.setFloat(5, row.getConfidence());
+            ps.setString(6, row.getSuggestedAction());
 
             // 处理 Array(String) 绑定
             List<String> refs = row.getEvidenceRefs();
@@ -67,7 +71,10 @@ public class DqDiagnosisClickHouseSink implements Sink<DqDiagnosisRecord> {
             ps.setArray(7, sqlArray);
 
             ps.setBoolean(8, row.isAutoExecuted());
-            ps.setTimestamp(9, toTimestamp(com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(row.getCreatedAt())));
+            ps.setTimestamp(9, toTimestamp(DateTimeUtil.timestampToUtcDateTime(row.getCreatedAt())));
+            if (row.getExecutionPath() == null) throw new SQLException("诊断记录缺少执行路径");
+            ps.setString(10, row.getExecutionPath().name());
+            ps.setString(11, safe(row.getDegradedReason()));
         }
 
         @Override

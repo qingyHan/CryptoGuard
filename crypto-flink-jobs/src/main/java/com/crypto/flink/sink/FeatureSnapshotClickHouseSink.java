@@ -1,31 +1,25 @@
 package com.crypto.flink.sink;
 
 import com.crypto.flink.model.FeatureSnapshot;
-import lombok.extern.slf4j.Slf4j;
+import com.crypto.common.lineage.MarketDataJdbc;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
 import org.apache.flink.api.connector.sink2.WriterInitContext;
 
 import java.io.IOException;
-import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 
 /**
  * 实时 ADS 特征快照 ClickHouse Sink。
  */
-@Slf4j
 public class FeatureSnapshotClickHouseSink implements Sink<FeatureSnapshot> {
 
     private static final long serialVersionUID = 1L;
     private static final int BATCH_SIZE = 100;
     private static final long FLUSH_INTERVAL_MS = 1000L;
 
-    public static final String INSERT_SQL = "INSERT INTO ads_feature_snapshot_1m "
-            + "(std_symbol, timeframe, ts, rsi, macd, vol, macd_ratio, realized_volatility_20, trend, "
-            + "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash, "
-            + "closed_at, available_at, feature_spec_digest) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    public static final String INSERT_SQL = MarketDataJdbc.FEATURE_INSERT;
 
     private final String clickhouseUrl;
     private final String password;
@@ -41,7 +35,7 @@ public class FeatureSnapshotClickHouseSink implements Sink<FeatureSnapshot> {
                 context.getProcessingTimeService());
     }
 
-    private static class FeatureSnapshotSinkWriter extends AbstractClickHouseSinkWriter<FeatureSnapshot> {
+    static class FeatureSnapshotSinkWriter extends AbstractClickHouseSinkWriter<FeatureSnapshot> {
 
         FeatureSnapshotSinkWriter(String clickhouseUrl, String password,
                 org.apache.flink.api.common.operators.ProcessingTimeService processingTimeService) {
@@ -59,31 +53,24 @@ public class FeatureSnapshotClickHouseSink implements Sink<FeatureSnapshot> {
         }
 
         @Override
-        protected void bindRow(PreparedStatement ps, FeatureSnapshot row) throws SQLException {
-            ps.setString(1, row.getStdSymbol());
-            ps.setString(2, row.getTimeframe() == null ? "1m" : row.getTimeframe());
-            ps.setTimestamp(3, toTimestamp(row.getTs()));
-            ps.setBigDecimal(4, safeDecimal(row.getRsi()));
-            ps.setBigDecimal(5, safeDecimal(row.getMacd()));
-            ps.setBigDecimal(6, safeDecimal(row.getVol()));
-            ps.setBigDecimal(7, safeDecimal(row.getMacdRatio()));
-            ps.setBigDecimal(8, safeDecimal(row.getRealizedVolatility20()));
-            ps.setString(9, row.getTrend() == null ? "FLAT" : row.getTrend());
-            ps.setString(10, row.getFeatureVersion() == null ? "technical-1m" : row.getFeatureVersion());
-            ps.setTimestamp(11, toTimestamp(row.getSourceWindowStart()));
-            ps.setTimestamp(12, toTimestamp(row.getSourceWindowEnd() == null ? row.getTs() : row.getSourceWindowEnd()));
-            ps.setInt(13, Math.max(0, row.getLookbackBars()));
-            ps.setString(14, row.getFeatureSetHash() == null ? "" : row.getFeatureSetHash());
-            ps.setTimestamp(15, toTimestamp(row.getClosedAt()));
-            ps.setTimestamp(16, toTimestamp(row.getAvailableAt()));
-            ps.setString(17, row.getFeatureSpecDigest() == null ? "" : row.getFeatureSpecDigest());
+        public void write(FeatureSnapshot row, Context context) throws IOException, InterruptedException {
+            super.write(FeatureSnapshot.from(row.measured()), context);
         }
 
-        private static BigDecimal safeDecimal(BigDecimal value) {
-            if (value == null) {
-                return BigDecimal.ZERO;
+        @Override
+        protected void writeSecondaryProjection(java.sql.Connection connection, java.util.List<FeatureSnapshot> rows)
+                throws SQLException {
+            MarketDataJdbc.acknowledgeFeatures(connection, rows.stream().map(FeatureSnapshot::measured).toList());
+        }
+
+        @Override
+        protected void bindRow(PreparedStatement ps, FeatureSnapshot row) throws SQLException {
+            if (row == null) throw new SQLException("Feature snapshot is absent");
+            try {
+                MarketDataJdbc.bindFeature(ps, row.measured());
+            } catch (IllegalArgumentException invalid) {
+                throw new SQLException("Feature snapshot requires complete measured values and provenance", invalid);
             }
-            return new BigDecimal(value.toPlainString());
         }
     }
 }

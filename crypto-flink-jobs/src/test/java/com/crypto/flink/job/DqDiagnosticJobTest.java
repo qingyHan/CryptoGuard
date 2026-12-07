@@ -11,9 +11,12 @@ import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.streaming.api.functions.async.ResultFuture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.Arguments;
+import java.util.stream.Stream;
 
 import java.math.BigDecimal;
-import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.util.Arrays;
 import java.util.Collection;
@@ -25,77 +28,119 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * {@link DqDiagnosticJob} 的单元测试类，针对累加器、聚合器和规则归因自愈逻辑进行多维度验证。
+ * {@link DqDiagnosticJob} 的单元测试类，验证聚合事实、内部 HTTP 契约和失败表达；诊断规则测试位于 Python 所有者。
  *
  */
 class DqDiagnosticJobTest {
 
     private DqMetricsAggregator aggregator;
-    private DqDiagnoseAsyncFunction asyncFunction;
-    private Method ruleDiagnosticsMethod;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void setUp() {
         aggregator = new DqMetricsAggregator();
-        // 初始化异步方法实例并利用反射获取私有的 executeRuleBasedDiagnostics 方法
-        asyncFunction = new DqDiagnoseAsyncFunction(
-                "http://dummy-url:8080/api/internal/dq/diagnose", "test-token");
-        ruleDiagnosticsMethod = DqDiagnoseAsyncFunction.class.getDeclaredMethod("executeRuleBasedDiagnostics", DqAggregateResult.class);
-        ruleDiagnosticsMethod.setAccessible(true);
+    }
+
+    private static DqAggregateResult request() {
+        return DqAggregateResult.builder().symbol("BTC-USDT").source("OKX").windowEnd(1_710_000_000_000L)
+                .totalCount(1).clockSkewCount(1).reasonCodes(List.of("CLOCK_SKEW")).build();
+    }
+
+    private static ResultFuture<DqDiagnosisRecord> result(CompletableFuture<Collection<DqDiagnosisRecord>> completed) {
+        return new ResultFuture<>() {
+            @Override public void complete(Collection<DqDiagnosisRecord> records) { completed.complete(records); }
+            @Override public void completeExceptionally(Throwable error) { completed.completeExceptionally(error); }
+        };
     }
 
     @Test
-    void internalDiagnosisRequestShouldSendServiceTokenAndConsumeHttp200() throws Exception {
+    void internalDiagnosisRequestShouldSendServiceTokenAndConsumeRawDto() throws Exception {
         AtomicReference<String> token = new AtomicReference<>();
         AtomicReference<String> body = new AtomicReference<>();
-        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        String reply = """
+                {"cause":"clock_skew","confidence":0.91,"suggestedAction":"throttle",
+                 "reason":"clock","executionPath":"SIDECAR"}
+                """;
+        DqDiagnosisRecord record = invokeHttp(200, reply, token, body);
+        assertEquals("service-token", token.get());
+        assertTrue(body.get().contains("\"symbol\":\"BTC-USDT\""));
+        assertEquals("clock_skew", record.getCause());
+        assertEquals("throttle", record.getSuggestedAction());
+        assertEquals(0.91f, record.getConfidence(), 0.0001f);
+        assertEquals(DqDiagnosisRecord.ExecutionPath.SIDECAR, record.getExecutionPath());
+        assertFalse(record.isAutoExecuted());
+    }
+
+    @Test
+    void pythonDeterministicResultIsPreservedInsteadOfRecomputed() throws Exception {
+        var record = invokeHttp(200, """
+                {"cause":"unknown","confidence":0,"suggestedAction":"ignore","reason":"no evidence",
+                 "executionPath":"DETERMINISTIC_FALLBACK","degradedReason":"LlmUnavailableError"}
+                """, new AtomicReference<>(), new AtomicReference<>());
+        assertEquals("unknown", record.getCause());
+        assertEquals(0.0f, record.getConfidence());
+        assertEquals("ignore", record.getSuggestedAction());
+        assertEquals(DqDiagnosisRecord.ExecutionPath.DETERMINISTIC_FALLBACK, record.getExecutionPath());
+        assertEquals("LlmUnavailableError", record.getDegradedReason());
+    }
+
+    static Stream<Arguments> unavailableResponses() {
+        return Stream.of(
+                Arguments.of(503, "unavailable", DqDiagnosisRecord.FailureReason.HTTP_ERROR),
+                Arguments.of(200, "not-json", DqDiagnosisRecord.FailureReason.INVALID_RESPONSE),
+                Arguments.of(200, "{\"code\":200,\"data\":{}}", DqDiagnosisRecord.FailureReason.INVALID_RESPONSE),
+                Arguments.of(200, "{\"cause\":\"clock_skew\",\"suggestedAction\":\"throttle\",\"reason\":\"clock\",\"executionPath\":\"SIDECAR\"}", DqDiagnosisRecord.FailureReason.INVALID_RESPONSE),
+                Arguments.of(200, "{\"cause\":\"clock_skew\",\"confidence\":2,\"suggestedAction\":\"throttle\",\"reason\":\"clock\",\"executionPath\":\"SIDECAR\"}", DqDiagnosisRecord.FailureReason.INVALID_RESPONSE),
+                Arguments.of(200, null, DqDiagnosisRecord.FailureReason.TRANSPORT_FAILURE));
+    }
+
+    @ParameterizedTest
+    @MethodSource("unavailableResponses")
+    void failedDiagnosisCannotProduceCauseConfidenceOrAction(int status, String response,
+            DqDiagnosisRecord.FailureReason reason) throws Exception {
+        assertUnavailable(invokeHttp(status, response, new AtomicReference<>(), new AtomicReference<>()), reason);
+    }
+
+    @Test
+    void operatorTimeoutIsRecordedWithoutRestartingTheJobOrInventingDiagnosis() {
+        var function = new DqDiagnoseAsyncFunction("http://127.0.0.1:8080/api/internal/dq/diagnose", "synthetic-token");
+        CompletableFuture<Collection<DqDiagnosisRecord>> completed = new CompletableFuture<>();
+        function.timeout(request(), result(completed));
+        assertUnavailable(completed.join().iterator().next(), DqDiagnosisRecord.FailureReason.TIMEOUT);
+    }
+
+    private static void assertUnavailable(DqDiagnosisRecord record, DqDiagnosisRecord.FailureReason reason) {
+        assertEquals(DqDiagnosisRecord.ExecutionPath.FAILED, record.getExecutionPath());
+        assertEquals(reason.name(), record.getDegradedReason());
+        assertNull(record.getCause());
+        assertNull(record.getConfidence());
+        assertNull(record.getSuggestedAction());
+        assertFalse(record.isAutoExecuted());
+        assertEquals(List.of("CLOCK_SKEW"), record.getEvidenceRefs());
+    }
+
+    private static DqDiagnosisRecord invokeHttp(int status, String reply, AtomicReference<String> token,
+            AtomicReference<String> body) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/internal/dq/diagnose", exchange -> {
             token.set(exchange.getRequestHeaders().getFirst("X-Internal-Token"));
-            body.set(new String(exchange.getRequestBody().readAllBytes()));
-            byte[] response = ("{\"code\":200,\"data\":{"
-                    + "\"cause\":\"clock_skew\",\"confidence\":0.91,"
-                    + "\"suggestedAction\":\"throttle\",\"reason\":\"clock\"}}")
-                    .getBytes();
-            exchange.sendResponseHeaders(200, response.length);
-            exchange.getResponseBody().write(response);
+            body.set(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            if (reply != null) {
+                byte[] response = reply.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(status, response.length);
+                exchange.getResponseBody().write(response);
+            }
             exchange.close();
         });
         server.start();
-
+        var function = new DqDiagnoseAsyncFunction("http://127.0.0.1:" + server.getAddress().getPort()
+                + "/api/internal/dq/diagnose", "service-token");
         try {
-            DqDiagnoseAsyncFunction function = new DqDiagnoseAsyncFunction(
-                    "http://127.0.0.1:" + server.getAddress().getPort()
-                            + "/api/internal/dq/diagnose",
-                    "service-token");
-            function.open(new OpenContext() { });
-            DqAggregateResult input = DqAggregateResult.builder()
-                    .symbol("BTC-USDT")
-                    .source("OKX")
-                    .windowEnd(1_710_000_000_000L)
-                    .totalCount(1)
-                    .clockSkewCount(1)
-                    .reasonCodes(List.of("CLOCK_SKEW"))
-                    .build();
+            function.open(new OpenContext() {});
             CompletableFuture<Collection<DqDiagnosisRecord>> completed = new CompletableFuture<>();
-            function.asyncInvoke(input, new ResultFuture<>() {
-                @Override
-                public void complete(Collection<DqDiagnosisRecord> result) {
-                    completed.complete(result);
-                }
-
-                @Override
-                public void completeExceptionally(Throwable error) {
-                    completed.completeExceptionally(error);
-                }
-            });
-
-            DqDiagnosisRecord record = completed.get(5, TimeUnit.SECONDS).iterator().next();
-            assertEquals("service-token", token.get());
-            assertTrue(body.get().contains("\"symbol\":\"BTC-USDT\""));
-            assertEquals("clock_skew", record.getCause());
-            assertEquals("throttle", record.getSuggestedAction());
-            assertEquals(0.91f, record.getConfidence(), 0.0001f);
+            function.asyncInvoke(request(), result(completed));
+            return completed.get(5, TimeUnit.SECONDS).iterator().next();
         } finally {
+            function.close();
             server.stop(0);
         }
     }
@@ -106,10 +151,6 @@ class DqDiagnosticJobTest {
                 "http://crypto-api:8080/api/cognition/diagnose", "service-token"));
         assertThrows(IllegalArgumentException.class, () -> new DqDiagnoseAsyncFunction(
                 "http://crypto-api:8080/api/internal/dq/diagnose", ""));
-    }
-
-    private DqDiagnosisRecord invokeRuleBasedDiagnostics(DqAggregateResult result) throws Exception {
-        return (DqDiagnosisRecord) ruleDiagnosticsMethod.invoke(asyncFunction, result);
     }
 
     @Test
@@ -231,40 +272,7 @@ class DqDiagnosticJobTest {
         assertEquals(1, aggregator.getResult(accum).getUnknownReasonCount());
     }
 
-    @Test
-    void invalidProducerPayloadShouldProduceQuarantineDiagnosis() throws Exception {
-        DqAggregateResult result = DqAggregateResult.builder()
-                .symbol("BTC-USDT")
-                .source("OKX")
-                .windowEnd(1_710_000_000_000L)
-                .totalCount(3)
-                .invalidPayloadCount(3)
-                .reasonCodes(List.of("INVALID_PRICE"))
-                .build();
 
-        DqDiagnosisRecord record = invokeRuleBasedDiagnostics(result);
-
-        assertEquals("invalid_payload", record.getCause());
-        assertEquals("quarantine", record.getSuggestedAction());
-        assertEquals(0.95f, record.getConfidence());
-    }
-
-    @Test
-    void lowDqScoreShouldProduceQuarantineDiagnosis() throws Exception {
-        DqAggregateResult result = DqAggregateResult.builder()
-                .symbol("BTC-USDT")
-                .source("OKX")
-                .windowEnd(1_710_000_000_000L)
-                .totalCount(2)
-                .lowDqScoreCount(2)
-                .reasonCodes(List.of("LOW_DQ_SCORE"))
-                .build();
-
-        DqDiagnosisRecord record = invokeRuleBasedDiagnostics(result);
-
-        assertEquals("low_dq_score", record.getCause());
-        assertEquals("quarantine", record.getSuggestedAction());
-    }
 
     @Test
     void testGetResult_平均DQ分计算验证() {
@@ -345,108 +353,5 @@ class DqDiagnosticJobTest {
         DqAggregateAccumulator merged2 = aggregator.merge(b, a);
         assertEquals(1, merged2.totalCount);
         assertEquals(0.9, merged2.sumDqScore, 0.0001);
-    }
-
-    @Test
-    void testRuleBasedDiagnostics_时钟偏置主导() throws Exception {
-        DqAggregateResult result = DqAggregateResult.builder()
-                .symbol("BTC-USDT")
-                .source("binance")
-                .windowEnd(1600000000000L)
-                .clockSkewCount(5)
-                .latencySpikeCount(2)
-                .seqGapCount(1)
-                .reasonCodes(Arrays.asList("clock_skew", "latency_spike"))
-                .build();
-
-        DqDiagnosisRecord record = invokeRuleBasedDiagnostics(result);
-
-        assertNotNull(record);
-        assertEquals(1600000000000L, record.getEventTime());
-        assertEquals("BTC-USDT", record.getSymbol());
-        assertEquals("binance", record.getSource());
-        assertEquals("clock_skew", record.getCause());
-        assertEquals(0.90f, record.getConfidence(), 0.0001f);
-        assertEquals("throttle", record.getSuggestedAction());
-        assertFalse(record.isAutoExecuted());
-    }
-
-    @Test
-    void testRuleBasedDiagnostics_延迟突刺主导() throws Exception {
-        DqAggregateResult result = DqAggregateResult.builder()
-                .symbol("ETH-USDT")
-                .source("okx")
-                .windowEnd(1600000000000L)
-                .clockSkewCount(2)
-                .latencySpikeCount(6)
-                .seqGapCount(3)
-                .reasonCodes(Arrays.asList("latency_spike", "seq_gap"))
-                .build();
-
-        DqDiagnosisRecord record = invokeRuleBasedDiagnostics(result);
-
-        assertNotNull(record);
-        assertEquals("latency_spike", record.getCause());
-        assertEquals(0.85f, record.getConfidence(), 0.0001f);
-        assertEquals("warn", record.getSuggestedAction());
-    }
-
-    @Test
-    void testRuleBasedDiagnostics_序列断裂主导() throws Exception {
-        DqAggregateResult result = DqAggregateResult.builder()
-                .symbol("BTC-USDT")
-                .source("bybit")
-                .windowEnd(1600000000000L)
-                .clockSkewCount(1)
-                .latencySpikeCount(1)
-                .seqGapCount(4)
-                .reasonCodes(Arrays.asList("seq_gap"))
-                .build();
-
-        DqDiagnosisRecord record = invokeRuleBasedDiagnostics(result);
-
-        assertNotNull(record);
-        assertEquals("seq_gap", record.getCause());
-        assertEquals(0.80f, record.getConfidence(), 0.0001f);
-        assertEquals("quarantine", record.getSuggestedAction());
-    }
-
-    @Test
-    void testRuleBasedDiagnostics_无异常降级为未知() throws Exception {
-        DqAggregateResult result = DqAggregateResult.builder()
-                .symbol("BTC-USDT")
-                .source("binance")
-                .windowEnd(1600000000000L)
-                .clockSkewCount(0)
-                .latencySpikeCount(0)
-                .seqGapCount(0)
-                .build();
-
-        DqDiagnosisRecord record = invokeRuleBasedDiagnostics(result);
-
-        assertNotNull(record);
-        assertEquals("unknown", record.getCause());
-        assertEquals(0.50f, record.getConfidence(), 0.0001f);
-        assertEquals("ignore", record.getSuggestedAction());
-    }
-
-    @Test
-    void testRuleBasedDiagnostics_等量并列处理() throws Exception {
-        // 当 skew 与 latency 等量并列，且大于 gap 时，skew 应该胜出
-        DqAggregateResult result = DqAggregateResult.builder()
-                .symbol("BTC-USDT")
-                .source("binance")
-                .windowEnd(1600000000000L)
-                .clockSkewCount(3)
-                .latencySpikeCount(3)
-                .seqGapCount(0)
-                .build();
-
-        DqDiagnosisRecord record = invokeRuleBasedDiagnostics(result);
-
-        assertNotNull(record);
-        assertEquals("clock_skew", record.getCause());
-        assertEquals(0.90f, record.getConfidence(), 0.0001f);
-        assertEquals("throttle", record.getSuggestedAction());
     }
 }

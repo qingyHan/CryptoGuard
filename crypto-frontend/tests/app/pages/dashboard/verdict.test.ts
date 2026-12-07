@@ -11,14 +11,14 @@ const pipeline = (flink: PipelineOverview['health']): PipelineOverview => ({
   kafka: { health: 'ok', ratePerSecond: 228.8, lag: 0, lastMessageAt: 1 },
   flink: {
     health: flink,
-    ratePerSecond: 40,
+    klineOutputRatePerSecond: undefined,
     requiredJobs: ['Trade Ingest Job'],
     runningRequiredJobs: ['Trade Ingest Job'],
     failedJobs: 0,
     restartingJobs: 0,
     lastCheckpointAt: 1,
   },
-  clickhouse: { health: 'ok', writesPerSecond: 50, recordsWritten: 1000, lastWriteAt: 1 },
+  clickhouse: { health: 'ok', writesPerSecond: 50, recordsWritten: 1000, lastWriteAt: 1, writeObservationTables: [] },
 })
 
 const incident = (state: QualityIncident['state']): QualityIncident => ({
@@ -85,6 +85,31 @@ describe('verdictOf [B-D7-01]', () => {
     expect(verdict.tone).toBe('warning')
     expect(verdict.headline).toBe('有 3 项需要关注')
     expect(verdict.detail).toBe('数据质量观察中，9 个交易对覆盖不足，10 条预警待处理')
+  })
+
+  it('retains an aggregate backend failure even when the three displayed pipeline stages are healthy', () => {
+    const verdict = verdictOf({ ...allFine, pipeline: { ...pipeline('ok'), health: 'failed' } })
+    expect(verdict.tone).toBe('critical')
+    expect(verdict.criteria.find((criterion) => criterion.id === 'pipeline')).toMatchObject({
+      tone: 'critical',
+      state: '后端总览 故障',
+    })
+  })
+
+  it('keeps the online count unknown when one heartbeat cannot be qualified under a healthy global snapshot', () => {
+    const healthy = sources('healthy')
+    const [first, ...rest] = healthy.connections
+    if (first === undefined) throw new Error('an exchange expected')
+    const verdict = verdictOf({
+      ...allFine,
+      sources: {
+        ...healthy,
+        connections: [{ ...first, connected: undefined, stale: undefined }, ...rest],
+      },
+    })
+    expect(verdict.tone).toBe('unknown')
+    expect(verdict.criteria.find((criterion) => criterion.id === 'sources')).toMatchObject({ figure: '暂无读数' })
+    expect(verdict.criteria.find((criterion) => criterion.id === 'pipeline')).toMatchObject({ tone: 'unknown' })
   })
 
   it('puts anything critical first: a failed pipeline, a quality alert or a critical alert', () => {

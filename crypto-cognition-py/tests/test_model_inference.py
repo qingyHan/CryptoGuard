@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -17,6 +18,29 @@ from crypto_cognition_sidecar.models.inference import (
     predict_batch,
 )
 from crypto_cognition_sidecar.models.training import TrainingJobRequest
+
+
+def test_shared_feature_contract_fixes_inference_vectors_and_specification():
+    from crypto_cognition_sidecar.models.inference import PredictionSample, _normalized_features
+
+    fixture = json.loads(
+        (
+            Path(__file__).resolve().parents[2] / "tests/fixtures/signal-feature-contract.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert (
+        FEATURE_SPEC_DIGEST == hashlib.sha256(fixture["specification"].encode("utf-8")).hexdigest()
+    )
+    for row in fixture["cases"]:
+        payload = _sample() | {
+            "rsi14": row["rsi"],
+            "macdRatio": row["macdRatio"],
+            "realizedVolatility20": row["volatility"],
+            "trendBias": row["expected"][3],
+        }
+        assert _normalized_features(PredictionSample.model_validate(payload)) == pytest.approx(
+            row["expected"], rel=0, abs=1e-12
+        )
 
 
 def _sample() -> dict:

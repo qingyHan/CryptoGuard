@@ -1,19 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  pipelineOverviewOf,
-  qualityIncidentOf,
-  qualitySnapshotOf,
-  remediationOf,
-  sourcesHealthOf,
-  trendOf,
-} from '@/domains/monitor/api/dto'
+import { pipelineOverviewOf, sourcesHealthOf } from '@/domains/monitor/api/dto'
+import { qualityIncidentOf, qualitySnapshotOf, remediationOf, trendOf } from '@/domains/monitor/api/quality-dto'
 import { explainReason, missingJobs, serviceReadings, summarize, type SourcesHealth } from '@/domains/monitor'
 import { latencyFrom, latencyText } from '@/domains/monitor/model/latency'
 import { stageHealthOf } from '@/domains/monitor/model/pipeline'
 import { incidentStateOf, lifecycleOf } from '@/domains/monitor/model/quality'
 import { sourcesStatusOf } from '@/domains/monitor/model/sources'
 import { sample, type SampleName } from '@test/fixtures/samples'
+import { measureSnapshot } from '@test/fixtures/dq-control'
 
 /** The `data` of an enveloped sample, or the whole body of a bare one. */
 /** An overview whose ClickHouse stage has `status` and `lastWriteTime`, taken at a fixed moment. */
@@ -40,11 +35,13 @@ describe('pipeline overview', () => {
       lastMessageAt: 1_760_753_099_000,
     })
     expect(overview.flink?.runningRequiredJobs).toHaveLength(7)
+    expect(overview.flink?.klineOutputRatePerSecond).toBe(4.15)
     expect(overview.flink?.lastCheckpointAt).toBe(1_760_753_040_000)
     expect(overview.clickhouse).toEqual({
       health: 'ok',
       writesPerSecond: 52,
       recordsWritten: 390_677,
+      writeObservationTables: ['kline_data', 'trade_details', 'ads_dq_event_quarantine'],
       lastWriteAt: 1_760_753_098_000,
     })
   })
@@ -56,6 +53,25 @@ describe('pipeline overview', () => {
       'Dq Diagnostic & Self-Healing Job',
       'Cross Source Validator — Multi-Exchange Price Verification',
     ])
+  })
+
+  it.each([
+    [undefined, 5, undefined],
+    ['OTHER_SCOPE', 5, undefined],
+    ['FLINK_KLINE_1M_OUTPUT_OBSERVATIONS', null, undefined],
+    ['FLINK_KLINE_1M_OUTPUT_OBSERVATIONS', -1, undefined],
+    ['FLINK_KLINE_1M_OUTPUT_OBSERVATIONS', 0, 0],
+  ])('reads the Flink K-line rate for scope %s and value %s', (observationScope, recordsPerSecond, expected) => {
+    const overview = pipelineOverviewOf({ flink: { status: 'RUNNING', observationScope, recordsPerSecond } })
+    expect(overview.flink).toMatchObject({ health: 'ok', klineOutputRatePerSecond: expected })
+  })
+
+  it('keeps a missing or malformed ClickHouse write scope unknown instead of inventing monitored tables', () => {
+    expect(pipelineOverviewOf(overviewWith('RUNNING', null)).clickhouse?.writeObservationTables).toEqual([])
+    expect(
+      pipelineOverviewOf({ clickhouse: { status: 'RUNNING', writeObservationTables: ['kline_data', null] } }).clickhouse
+        ?.writeObservationTables,
+    ).toEqual([])
   })
 
   it('reads the write time the backend sends, and none when it sends none (FR-06)', () => {
@@ -229,13 +245,33 @@ describe('data quality', () => {
   })
 
   it('reads the remediation in force', () => {
-    expect(remediationOf(dataOf('monitor/remediation.none'))).toEqual({
+    expect(remediationOf(dataOf('monitor/remediation.none'))).toMatchObject({
       active: false,
       action: 'NONE',
       reason: 'stable',
       expireAt: 1_760_753_400_000,
       impactedSymbols: [],
+      measures: [],
     })
+  })
+
+  it('keeps measured symbol observations separate from execution targets and rejects a broken object list', () => {
+    const plan = measureSnapshot(
+      [{ kind: 'REDUCE_LOAD', exchange: '', suppressedSymbols: [], issuedAt: 1000, expireAt: 5000 }],
+      {
+        impactedSymbols: [{ std_symbol: 'BTC-USDT', rejected_count: 7 }, { std_symbol: 'ETH-USDT' }],
+      },
+    )
+    expect(remediationOf(plan)).toMatchObject({
+      action: 'REDUCE_LOAD',
+      suppressedSymbols: [],
+      impactedSymbols: [
+        { symbol: 'BTC-USDT', rejectedCount: 7 },
+        { symbol: 'ETH-USDT', rejectedCount: undefined },
+      ],
+    })
+    expect(() => remediationOf({ ...plan, impactedSymbols: ['BTC-USDT'] })).toThrow(TypeError)
+    expect(() => remediationOf({ ...plan, impactedSymbols: [{}] })).toThrow(TypeError)
   })
 })
 
@@ -278,6 +314,8 @@ describe('quality incident states [B-D7-16]', () => {
 
   it.each([
     ['OPEN', 'open'],
+    ['MITIGATING', 'mitigating'],
+    ['RECOVERING', 'recovering'],
     ['acked', 'acknowledged'],
     ['ACKNOWLEDGED', 'acknowledged'],
     ['CLOSED', 'closed'],
@@ -330,6 +368,23 @@ describe('service readings, the one health mapping the dashboard and the status 
     })
   })
 
+  it.each(['failed', 'degraded', 'unknown'] as const)(
+    'preserves an aggregate %s reading beyond healthy visible infrastructure stages',
+    (health) => {
+      const overview = pipelineOverviewOf(dataOf('monitor/overview.ok'))
+      const readings = serviceReadings({ ...overview, health }, undefined, upper)
+      expect(readings.find((reading) => reading.id === 'overview')).toMatchObject({
+        state: health === 'failed' ? '故障' : health === 'degraded' ? '降级' : '状态未知',
+        reason: '请核对后端基础设施与任务协调状态',
+      })
+    },
+  )
+
+  it('does not duplicate an aggregate problem already expressed by a visible stage', () => {
+    const overview = pipelineOverviewOf(dataOf('monitor/overview.flink-short'))
+    expect(serviceReadings(overview, undefined, upper).some((reading) => reading.id === 'overview')).toBe(false)
+  })
+
   it('tells an exchange whose heartbeat is late from one that is down, and calls the collector broken when none is up', () => {
     const sources = sourcesHealthOf(dataOf('monitor/sources.healthy'))
     const [binance, bybit, okx] = sources.connections
@@ -372,20 +427,40 @@ describe('service readings, the one health mapping the dashboard and the status 
     const [binance, ...rest] = sources.connections
     if (binance === undefined) throw new Error('an exchange expected')
     const silent: SourcesHealth = { ...sources, connections: [{ ...binance, connected: undefined }, ...rest] }
-    expect(serviceReadings(undefined, silent, upper)[0]).toMatchObject({ tone: 'unknown', reason: 'BINANCE 状态未知' })
+    expect(serviceReadings(undefined, silent, upper)[0]).toMatchObject({
+      tone: 'unknown',
+      state: '在线数量未知',
+      reason: 'BINANCE 状态未知',
+    })
   })
 
-  it('shows no rate or backlog for a stage that reports failure, whose zeros the backend did not measure', () => {
+  it.each([
+    [{ status: 'STARTING' }, undefined, undefined, undefined],
+    [{ status: 'RUNNING', lag: 0, consumerLagStatus: 'NO_OFFSETS' }, undefined, undefined, undefined],
+    [
+      { status: 'RUNNING', messagesPerSecond: 0, consumerLag: 0, consumerLagStatus: 'OBSERVED' },
+      0,
+      0,
+      '0 条/秒 · 0 条积压',
+    ],
+    [{ status: 'ERROR', messagesPerSecond: 0, lag: 0 }, undefined, undefined, undefined],
+    [{ status: 'ERROR', consumerLag: 0, consumerLagStatus: 'OBSERVED' }, undefined, 0, '0 条积压'],
+  ])('uses only measured Kafka rates and backlog from %j', (kafka, ratePerSecond, lag, figure) => {
+    const overview = pipelineOverviewOf({ kafka })
+    expect(overview.kafka).toMatchObject({ ratePerSecond, lag })
+    const reading = serviceReadings(overview, undefined, upper).find((item) => item.id === 'kafka')
+    expect(reading?.figure).toBe(figure)
+  })
+
+  it('shows no unmeasured write rate for a failed ClickHouse stage', () => {
     const overview = pipelineOverviewOf(dataOf('monitor/overview.ok'))
-    const { kafka, clickhouse } = overview
-    if (kafka === undefined || clickhouse === undefined) throw new Error('stages expected')
+    const { clickhouse } = overview
+    if (clickhouse === undefined) throw new Error('ClickHouse stage expected')
     const failed = {
       ...overview,
-      kafka: { ...kafka, health: 'failed' as const, ratePerSecond: 0, lag: 0 },
       clickhouse: { ...clickhouse, health: 'failed' as const, writesPerSecond: 0 },
     }
     const readings = serviceReadings(failed, undefined, upper)
-    expect(readings.find((reading) => reading.id === 'kafka')).toMatchObject({ tone: 'critical', figure: undefined })
     expect(readings.find((reading) => reading.id === 'clickhouse')).toMatchObject({
       tone: 'critical',
       figure: undefined,

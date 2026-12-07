@@ -1,14 +1,71 @@
 groups:
   - name: crypto-pipeline
     rules:
+      - alert: CollectorRemediationReadFailed
+        expr: sum(increase(collector_remediation_read_failures_total[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Collector control reads failed"
+          description: "A control read failed in the last five minutes. Last confirmed measures expire at their original deadline; failed reads never renew them. Check Redis and control payload validity."
+
+      - alert: CryptoSourceConnectivityEvidenceUnavailable
+        expr: sum by (source, quality) (increase(crypto_source_health_connectivity_reads_total{expected="true",quality=~"MISSING_HEARTBEAT|FUTURE_HEARTBEAT|STALE_HEARTBEAT|READ_FAILED"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Source connectivity evidence is unavailable or late ({{ $labels.source }}, {{ $labels.quality }})"
+          description: "A source expected by the subscription plan has unreliable connectivity evidence. Check its heartbeat and Redis/API clocks. Missing or future heartbeats remain unknown; an observed old heartbeat establishes a timeout. This counts reads, not unique outages."
+
+      - alert: CryptoSourceHealthSnapshotUnavailable
+        expr: sum by (quality) (increase(crypto_source_health_snapshot_reads_total{quality!="CURRENT"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Unreliable source-health evidence was observed ({{ $labels.quality }})"
+          description: "Global snapshot reads were unavailable in the last five minutes. Check current source evidence for recovery; this counts reads, not unique market events."
+
+      - alert: PipelineFreshnessReadFailed
+        expr: sum by (table) (increase(pipeline_freshness_read_failures_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Table freshness read failed ({{ $labels.table }})"
+          description: "A freshness measurement failed in the last five minutes. The API reports UNKNOWN instead of retaining an earlier healthy measurement."
+
+      - alert: DqIncidentEvidenceReadFailed
+        expr: sum by (stage) (increase(crypto_dq_incident_evidence_read_failures_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DQ incident evidence read failed ({{ $labels.stage }})"
+          description: >-
+            {{ if eq $labels.stage "primary" }}Check ClickHouse quarantine summaries and their query errors. Incident evidence is unknown.
+            {{- else if eq $labels.stage "source" }}Check API source-health read errors and the Redis snapshot. Independently measured quarantine evidence can still be used.
+            {{- else }}Check the ClickHouse impacted-symbol summary and the currently applied measures. Global load reduction can still be eligible.{{ end }}
+
+      - alert: CryptoScheduledExecutionFailed
+        expr: sum by (executor) (increase(crypto_scheduled_failures_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Scheduled execution failed ({{ $labels.executor }})"
+          description: "A scheduled action failed. Check its structured jobName/errorType logs and persisted outcome before retrying."
+
       - alert: CryptoApiPrometheusTargetDown
-        expr: up{job="crypto-api"} == 0
+        expr: up{job="crypto-api"} == 0 or absent(up{job="crypto-api"})
         for: 2m
         labels:
           severity: critical
         annotations:
           summary: "crypto-api Prometheus target is down"
-          description: "Prometheus cannot scrape crypto-api /actuator/prometheus."
+          description: "No crypto-api target is discovered, or a discovered target cannot be scraped at /actuator/prometheus."
 
       - alert: CryptoCollectorPrometheusTargetDown
         expr: up{job="crypto-collector"} == 0
@@ -18,6 +75,15 @@ groups:
         annotations:
           summary: "crypto-collector Prometheus target is down"
           description: "Prometheus cannot scrape crypto-collector /actuator/prometheus."
+
+      - alert: FusedQuoteArchiveWriteFailed
+        expr: sum(increase(collector_fusion_archive_write_failures_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "融合报价快照归档失败"
+          description: "近五分钟有融合报价快照未写入 ClickHouse。请检查采集器的归档日志、连接和历史表。实时发布有独立结果。"
 
       - alert: FlinkPrometheusTargetDown
         expr: up{job=~"flink-jobmanager|flink-taskmanager"} == 0
@@ -116,6 +182,15 @@ groups:
           summary: "JWT 撤销写入失败（用户以为已登出，token 实际仍有效）"
           description: "撤销记录未能写入 Redis，登出/吊销操作静默失效。请检查 Redis 可用性。"
 
+      - alert: ApiRateLimitDegraded
+        expr: sum by (outcome) (increase(api_rate_limit_degraded_requests_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API 限流共享计数器不可用（{{ $labels.outcome }}）"
+          description: "请检查 Redis 限流脚本及连接。local_fallback 表示已使用进程内计数，backend_unavailable 表示请求因后端不可用收到 503。此规则按实际受影响的请求计数。"
+
       - alert: CognitionEvidenceSourceDegraded
         expr: sum(increase(cognition_evidence_source_degraded_total[5m])) > 0
         for: 5m
@@ -125,6 +200,32 @@ groups:
           summary: "认知证据源采集出现降级或超时"
           description: "Why 归因证据图构建期间有证据源返回 UNAVAILABLE/TIMEOUT/BUSY，请排查 ClickHouse/PostgreSQL/Redis 依赖。"
 
+      - alert: BriefHistoricalEvidenceUnavailable
+        expr: sum(increase(cognition_brief_history_reads_total{status="UNAVAILABLE"}[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "自动简报的历史统计证据不可用"
+          description: "历史统计查询失败或载荷不合格，简报已单独披露；请检查 Java/ClickHouse 读取链路。"
+
+      - alert: NarrativeReportAggregationDegraded
+        expr: sum(increase(cognition_sidecar_semantic_outcomes_total{capability="report_aggregate",execution="deterministic_fallback"}[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "订阅报告的模型聚合不可用"
+          description: "报告已披露模板降级，检查 Python 侧车、模型及跨语言回复合同；数据读取、保存和投递故障由定时任务失败告警报告。"
+
+      - alert: OpsDiagnosisArchiveDegraded
+        expr: sum by (reason) (increase(cognition_ops_archive_degraded_total[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Ops 诊断归档未写入"
+          description: "诊断回复的成功与否不代表归档完整。按 reason 检查 ClickHouse 连接/表结构、clickHouseJdbcTemplate 装配或 cognitionAsyncExecutor 容量/生命周期；本分支不自动重试补档。"
+
       - alert: StrategyMonitorSkipped
         expr: sum(increase(strategy_monitor_skipped_total[5m])) > 0
         for: 5m
@@ -132,7 +233,7 @@ groups:
           severity: warning
         annotations:
           summary: "策略监控引擎跳过判定"
-          description: "启用策略因无当前有效融合报价或参数不合规而跳过判定，请检查行情缓存或策略参数。"
+          description: "启用策略有未判定目标。按 strategy_monitor_skipped_total 的 reason 核对策略参数、采集范围、合格报价或分钟 K 线查询。"
 
       - alert: NotificationDeliveryDeadLettered
         expr: sum(increase(notification_delivery_dead_letter_total[15m])) > 0

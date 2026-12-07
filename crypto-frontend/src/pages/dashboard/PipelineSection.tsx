@@ -38,6 +38,7 @@ interface Station {
   icon: typeof BellIcon
   tone: CriterionTone
   state: string
+  latency?: React.ReactNode
   /** What the station is doing, under its name: at most two lines, the room for both kept on every station. */
   lines: readonly [] | readonly [StationLine] | readonly [StationLine, StationLine]
   /** Records per second flowing into the next station, when known. */
@@ -91,8 +92,7 @@ const rate = (value: number | undefined, unit: string): string =>
   value === undefined ? `${unit}未知` : `${formatNumber(value, value < 10 ? 1 : 0)} ${unit}`
 
 /**
- * A station: its mark beside its name and state, then up to two lines of what it is doing below both. Every
- * station keeps room for two lines, so the stations line up whatever each has to say.
+ * A station: its mark beside its name and status, then two lines for its readings.
  */
 function StationView({ station }: { station: Station }): React.JSX.Element {
   const { icon: Icon } = station
@@ -103,12 +103,12 @@ function StationView({ station }: { station: Station }): React.JSX.Element {
         <span className={`grid size-8 shrink-0 place-items-center rounded-full ${tone.soft}`}>
           <Icon size={18} weight="duotone" aria-hidden="true" className={tone.text} />
         </span>
-        <p className="flex items-baseline gap-2 whitespace-nowrap">
+        <p className="flex flex-col whitespace-nowrap">
           <span className="text-sm font-semibold text-text-1">{station.name}</span>
           <span className={`text-xs font-semibold ${tone.text}`}>{station.state}</span>
         </p>
       </div>
-      <div className="flex min-h-11 flex-col gap-1 text-xs whitespace-nowrap text-text-2 tabular">
+      <div className="flex flex-col gap-1 text-xs whitespace-nowrap text-text-2 tabular">
         {station.lines.map((line) => (
           // A station's two lines never say the same; the first may be only its addition (the exchanges).
           <div
@@ -133,7 +133,50 @@ function StationView({ station }: { station: Station }): React.JSX.Element {
             {line.extra}
           </div>
         ))}
+        {station.latency}
       </div>
+    </div>
+  )
+}
+
+function LatencyReading({
+  destination,
+  latency,
+  failed,
+}: {
+  destination: '融合价' | '预警'
+  latency: PipelineLatency | undefined
+  failed: boolean
+}): React.JSX.Element {
+  const value = destination === '融合价' ? latency?.toFusedP95Ms : latency?.toAlertP95Ms
+  const samples = destination === '预警' ? latency?.alertSamples : undefined
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex min-h-5 flex-wrap items-center gap-x-2">
+        <p>
+          交易所 → {destination}{' '}
+          <span className="text-text-1">
+            {latency === undefined ? (failed ? '暂不可用' : '读取中…') : latencyText(value)}
+          </span>{' '}
+          <abbr title="端到端延迟（95 分位）" className="text-text-3 no-underline">
+            P95
+          </abbr>
+        </p>
+        {samples !== undefined && samples > 0 && (
+          <details className="relative">
+            <summary
+              aria-label="样本：预警延迟采样范围"
+              className="cursor-pointer list-none rounded-cell px-0.5 text-brand hover:bg-ink-2 [&::-webkit-details-marker]:hidden"
+            >
+              样本
+            </summary>
+            <p className="absolute top-full right-0 z-10 mt-1 w-48 rounded-control bg-ink-1 px-3 py-2 whitespace-normal text-text-2 shadow-overlay">
+              只含应答的 API 实例最近 {samples} 条预警
+            </p>
+          </details>
+        )}
+      </div>
+      {failed && latency !== undefined && <p className="text-warning-fg">刷新失败，显示上次读数</p>}
     </div>
   )
 }
@@ -178,10 +221,37 @@ export interface PipelineSectionProps {
   backlog: AlertBacklog | undefined
 }
 
+function WriteObservationScope({ tables }: { tables: readonly string[] }): React.JSX.Element {
+  return (
+    <details className="relative">
+      <summary
+        aria-label="ClickHouse 写入观测范围"
+        title="ClickHouse 写入观测范围"
+        className="w-fit list-none rounded-cell px-0.5 text-text-2 hover:bg-ink-2 [&::-webkit-details-marker]:hidden"
+      >
+        范围
+      </summary>
+      <div className="absolute top-full right-0 z-10 mt-1 w-max max-w-72 rounded-control bg-ink-1 px-3 py-2 whitespace-normal text-text-2 shadow-overlay">
+        {tables.length === 0 ? (
+          <p>服务未提供写入观测范围，不能据此确认全库吞吐。</p>
+        ) : (
+          <>
+            <p>速率与最近写入仅观测下列表，不是全库写入吞吐。</p>
+            <ul>
+              {tables.map((table) => (
+                <li key={table}>{table}</li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    </details>
+  )
+}
+
 /**
  * The data pipeline as it runs: the exchanges feed Kafka, Flink derives from it, ClickHouse stores the
- * results and alerts come out the end. Every station gives the same kind of figure, a rate per second
- * plus how fresh it is, and says when it cannot be read.
+ * results and alerts come out the end. Each station shows the figures and freshness it observes.
  */
 export function PipelineSection({
   pipeline,
@@ -208,6 +278,7 @@ export function PipelineSection({
       icon: PlugsConnectedIcon,
       tone: collector?.tone ?? 'unknown',
       state: collector?.state ?? '状态未知',
+      latency: <LatencyReading destination="融合价" latency={latency} failed={latencyFailed} />,
       lines:
         sources === undefined
           ? []
@@ -263,16 +334,14 @@ export function PipelineSection({
           : [
               {
                 figures: [
-                  // A failed stage reports zeros it did not measure; they are not shown as figures.
-                  kafka.health === 'failed' ? '速率未知' : rate(kafka.ratePerSecond, '条/秒'),
-                  kafka.health === 'failed' || kafka.lag === undefined
-                    ? '积压未知'
-                    : `积压 ${formatNumber(kafka.lag, 0)}`,
+                  kafka.ratePerSecond === undefined ? '速率未知' : rate(kafka.ratePerSecond, '条/秒'),
+                  kafka.lag === undefined ? '积压未知' : `积压 ${formatNumber(kafka.lag, 0)}`,
                 ],
               },
               { figures: [ago(kafka.lastMessageAt, '最近消息')] },
             ],
-      outflow: flink?.ratePerSecond,
+      // Kafka consumption by Flink has no edge-specific rate in the overview.
+      outflow: undefined,
     },
     {
       key: 'flink',
@@ -287,7 +356,9 @@ export function PipelineSection({
               {
                 figures: [
                   `作业 ${String(flink.runningRequiredJobs.length)} / ${String(flink.requiredJobs.length)}`,
-                  rate(flink.ratePerSecond, '条/秒'),
+                  flink.klineOutputRatePerSecond === undefined
+                    ? '1m K 线输出速率未知'
+                    : `1m K 线输出 ${rate(flink.klineOutputRatePerSecond, '条/秒')}`,
                 ],
                 extra:
                   missing.length === 0 ? undefined : (
@@ -310,7 +381,10 @@ export function PipelineSection({
         clickhouse === undefined
           ? []
           : [
-              { figures: [clickhouse.health === 'failed' ? '速率未知' : rate(clickhouse.writesPerSecond, '行/秒')] },
+              {
+                figures: [clickhouse.health === 'failed' ? '速率未知' : rate(clickhouse.writesPerSecond, '行/秒')],
+                extra: <WriteObservationScope tables={clickhouse.writeObservationTables} />,
+              },
               { figures: [ago(clickhouse.lastWriteAt, '最近写入')] },
             ],
       // Alerts come from rules over the stored data; there is no rate to show between the two.
@@ -322,6 +396,7 @@ export function PipelineSection({
       icon: BellIcon,
       tone: backlog === undefined ? 'unknown' : backlog.open > 0 ? 'warning' : 'ok',
       state: backlog === undefined ? '数量未知' : `${String(backlog.open)} 条待处理`,
+      latency: <LatencyReading destination="预警" latency={latency} failed={latencyFailed} />,
       lines: backlog === undefined ? [] : [{ figures: [`共 ${formatNumber(backlog.total, 0)} 条`] }],
       outflow: undefined,
     },
@@ -343,18 +418,18 @@ export function PipelineSection({
           sidebar); otherwise a grid of three, two or one per row, keeping the panel short. */}
       <ol
         aria-label="管道各段"
-        className="grid grid-cols-1 gap-x-6 gap-y-4 @md:grid-cols-2 @2xl:grid-cols-3 @5xl:flex @5xl:items-center @5xl:gap-0"
+        className="grid grid-cols-1 gap-x-6 gap-y-4 @md:grid-cols-2 @2xl:grid-cols-3 @5xl:flex @5xl:items-start @5xl:gap-0"
       >
         {stations.map((station, index) => {
           const next = stations[index + 1]
           return (
             <li
               key={station.key}
-              className={`flex min-w-0 items-center ${next === undefined ? 'shrink-0' : '@5xl:flex-auto'}`}
+              className={`flex min-w-0 items-start ${next === undefined ? 'shrink-0' : '@5xl:flex-auto'}`}
             >
               <StationView station={station} />
               {next !== undefined && (
-                <span className="hidden min-w-4 flex-1 items-center px-2 @5xl:flex">
+                <span className="mt-3 hidden min-w-4 flex-1 items-center px-2 @5xl:flex">
                   <Flow tone={worse(station.tone, next.tone)} rate={station.outflow} />
                 </span>
               )}
@@ -362,25 +437,6 @@ export function PipelineSection({
           )
         })}
       </ol>
-      <p className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-text-3">
-        <span>端到端延迟（95 分位）</span>
-        {latency === undefined ? (
-          <span>{latencyFailed ? '暂不可用' : '读取中…'}</span>
-        ) : (
-          <>
-            <span>
-              交易所 → 融合价 <span className="text-text-1 tabular">{latencyText(latency.toFusedP95Ms)}</span>
-            </span>
-            <span>
-              交易所 → 预警 <span className="text-text-1 tabular">{latencyText(latency.toAlertP95Ms)}</span>
-              {latency.alertSamples !== undefined &&
-                latency.alertSamples > 0 &&
-                `（只含应答的 API 实例最近 ${String(latency.alertSamples)} 条预警）`}
-            </span>
-            {latencyFailed && <span className="text-warning-fg">刷新失败，以上为此前读到的数值</span>}
-          </>
-        )}
-      </p>
     </section>
   )
 }

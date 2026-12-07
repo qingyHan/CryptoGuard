@@ -2,9 +2,24 @@
 
 from __future__ import annotations
 
+from collections.abc import Set
 from enum import StrEnum
 
 from prometheus_client import Counter
+
+from crypto_cognition_sidecar.briefing.models import BriefHistoryStatus
+
+BRIEF_HISTORY_READS = Counter(
+    "cognition_brief_history_reads",
+    "Historical outcome evidence used by automatic alert briefs.",
+    ("status",),
+)
+for _status in BriefHistoryStatus:
+    BRIEF_HISTORY_READS.labels(status=_status.value)
+
+
+def record_brief_history(status: BriefHistoryStatus) -> None:
+    BRIEF_HISTORY_READS.labels(status=status.value).inc()
 
 
 class CepCompilationPath(StrEnum):
@@ -50,7 +65,7 @@ LLM_CALL_LOG_WRITE_FAILURES = Counter(
 
 
 def record_agent_tool_invocation(
-    tool: str, outcome: str, allowed_tools: set[str] | frozenset[str] | None = None
+    tool: str, outcome: str, allowed_tools: Set[str] | None = None
 ) -> None:
     safe_tool = (tool or "unknown").strip() or "unknown"
     # 标签只能来自静态注册表；未知/模型伪造名称统一聚合，避免无界 cardinality。

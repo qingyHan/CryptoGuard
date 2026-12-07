@@ -5,26 +5,34 @@ It is the only deployment payload read by the production Argo CD Application.
 
 Do not hand-edit the bundle. Generate it from the reviewed production overlay with immutable image
 digests, review the diff, commit it, and create a dedicated `refs/tags/crypto-prod-v<semver>` remote
-release tag. Materialization requires API `MYSQL_JDBC_URL` and migrator `FLYWAY_URL` to use
-`sslMode=VERIFY_IDENTITY`, contain a valid DNS hostname and TCP port, and select the same host, port,
-and database. It also requires a network-aligned `MYSQL_EGRESS_CIDR` between `/16` and `/32`, a
-dedicated `MYSQL_MIGRATION_USER` plus its exact non-secret `MYSQL_MIGRATION_DEFINER`
-(`<user>@<account-host>`) injected into the API readiness contract (without its password), a non-placeholder
+release tag. Initialize the external MySQL, ClickHouse and PostgreSQL databases from the current
+repository schemas before rollout. The API `MYSQL_JDBC_URL` must use `sslMode=VERIFY_IDENTITY`.
+Materialization requires a network-aligned `MYSQL_EGRESS_CIDR` between `/16` and `/32`, the exact
+non-secret schema owner `MYSQL_MIGRATION_DEFINER` (`<user>@<account-host>`), a non-placeholder
 `CRYPTO_INGRESS_HOST`, and an approved
 `MODEL_ARTIFACTS_RWX_STORAGE_CLASS`. Because the bundle intentionally excludes stateful platform services,
 production materialization also requires explicit managed ClickHouse, Redis, Kafka, and PostgreSQL DNS
 endpoints plus bounded network-aligned egress CIDRs. Managed traffic is authenticated-encryption only:
-ClickHouse HTTPS 8443, Redis TLS 6380, Kafka TLS 9093, and PostgreSQL `verify-full` on 5432; their credentials
-and any private-CA trust material remain in the Secret workflow.
+ClickHouse HTTPS 8443, Redis TLS 6380, Kafka TLS 9093, and PostgreSQL `verify-full` on 5432. Credentials remain in the
+Secret workflow. Before rolling out, provision the approved public PostgreSQL CA bundle as `ca.crt` in the
+`crypto-postgres-trust` ConfigMap in the release namespace. Both clients mount that file read-only. The release bundle
+only references this ConfigMap. [Managed dependency and CA rotation contract](../../INDEX.md#managed-dependencies-for-stage-and-production)
 The script validates exact workload/image associations and HPA
 bounds, validates a same-directory temporary bundle before atomic replacement, then reopens and hashes
-the persisted bytes. Repository CI serves kubectl a digest-pinned Kubernetes v1.33.3 OpenAPI schema,
-requires strict client-side validation, and verifies that an unknown-field negative probe is rejected.
+the persisted bytes. Repository CI checks the bundle against digest-pinned Kubernetes v1.33.3 and
+extension schemas. The client dry run must reject unknown fields in native and Gateway-related resources.
 This remains an offline schema/GVK/REST-mapping gate and must
 never be cited as admission, RBAC, controller, or target-cluster evidence. Rerun the readiness script with
-both that ref and its full commit SHA. Lightweight and
+that ref, its full commit SHA, the API OCI release receipt, and its independently approved SHA-256.
+The receipt's release index must match the API image digest in the bundle, and its source revision is
+recorded separately from the bundle commit. See the [release gate](../../INDEX.md#生产-gitops-发布边界).
+Lightweight and
 annotated tags are resolved to the final commit. The script refuses to emit an Argo Application unless
 the remote production tag selects the supplied SHA and the committed bundle matches the verified render.
+
+The platform must install the Gateway API and Envoy Gateway with the project GatewayClass before the
+bundle can become ready. Prepare the certificate issuer, verify the new dataplane, and cut over the
+traffic using the [Kubernetes gateway release instructions](../../k8s/platform/README.md).
 
 Production Secret objects are intentionally excluded. The repository-validated production coordinator is
 `Set-K8sProductionSecrets.ps1`. An organization using External Secrets/SOPS must keep one writer and provide

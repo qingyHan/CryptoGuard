@@ -129,23 +129,30 @@ class BacktestDataServiceTest {
                 any(), any(), any());
     }
 
-    @Test
-    void tradeDataIsReadFromTheDeduplicatedDwdLayer() {
+    @ParameterizedTest
+    @CsvSource({"BAR,0,000", "BAR,1,001", "TICK,0,000", "TICK,1,001"})
+    void tradeCountAndDataUseTheSameDeduplicatedDwdRange(String mode, long offsetMillis, String fraction) {
         BacktestDataService service = new BacktestDataService(clickHouseRepository, clickHouseJdbcTemplate, limits);
         BacktestParams params = BacktestParams.builder()
-                .symbol("BTC-USDT").engineMode("TICK").dataSource("TRADE")
-                .startTime(1_700_000_000_000L).endTime(1_700_086_400_000L)
+                .symbol("BTC-USDT").engineMode(mode).dataSource("TRADE")
+                .startTime(1_700_000_000_000L + offsetMillis).endTime(1_700_000_001_000L + offsetMillis)
                 .build();
         when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class), any(), any(), any())).thenReturn(0L);
 
         service.loadHistoricalKlines(params, new BacktestDataMeta());
 
         // C-07：legacy trade_details 是普通 MergeTree，重放的重复行会让回测重复成交
+        String range = "FROM dwd_trade_norm FINAL WHERE std_symbol = ? "
+                + "AND event_time >= toDateTime64(?, 9, 'UTC') AND event_time <= toDateTime64(?, 9, 'UTC')";
+        String start = "2023-11-14 22:13:20." + fraction + "000000";
+        String end = "2023-11-14 22:13:21." + fraction + "000000";
+        verify(clickHouseJdbcTemplate).queryForObject(
+                contains("SELECT count() " + range), eq(Long.class), eq("BTC-USDT"), eq(start), eq(end));
         org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(clickHouseJdbcTemplate).query(sql.capture(),
                 org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<Object>>any(),
-                any(), any(), any());
-        assertTrue(sql.getValue().contains("FROM dwd_trade_norm FINAL"));
+                eq("BTC-USDT"), eq(start), eq(end));
+        assertTrue(sql.getValue().contains(range));
         assertTrue(sql.getValue().contains("ORDER BY event_time ASC, exchange ASC, event_id ASC"));
     }
 

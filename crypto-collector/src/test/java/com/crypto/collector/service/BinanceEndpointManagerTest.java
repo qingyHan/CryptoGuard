@@ -3,12 +3,17 @@ package com.crypto.collector.service;
 import com.crypto.collector.config.BinanceProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
+import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+@Isolated
 class BinanceEndpointManagerTest {
 
     private BinanceEndpointManager manager;
@@ -29,6 +34,34 @@ class BinanceEndpointManagerTest {
 
         mappingClient = mock(SymbolMappingClient.class);
         manager = new BinanceEndpointManager(props, mappingClient);
+    }
+
+    @Test
+    void subscriptionsUseTheSameRawIdentityRegardlessOfJvmLanguage() {
+        Locale previous = Locale.getDefault();
+        Locale display = Locale.getDefault(Locale.Category.DISPLAY);
+        Locale format = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            assertEquals("LINKUSDT", manager.normalizeBinanceSubscriptionSymbol("link/usdt"));
+            assertEquals("wss://stream.binance.com:9443/ws/linkusdt@trade",
+                    manager.buildWsUrl("wss://stream.binance.com:9443", "LINK_USDT"));
+        } finally {
+            Locale.setDefault(previous);
+            Locale.setDefault(Locale.Category.DISPLAY, display);
+            Locale.setDefault(Locale.Category.FORMAT, format);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ETHDAI, ETH-DAI", "BTCBUSD, BTC-BUSD", "ETHTUSD, ETH-TUSD", "LINKUSDC, LINK-USDC"})
+    void suppressionAndRecoveryShareTheEventIdentityWhenMappingIsUnavailable(String raw, String standard) {
+        props.setSymbolAvailabilityStaleThreshold(1);
+
+        manager.markSymbolStale(raw, null);
+        assertTrue(manager.isSourceSuppressedForSymbol(standard));
+        manager.markSymbolFresh(raw, standard);
+        assertFalse(manager.isSourceSuppressedForSymbol(standard));
     }
 
     // ========== buildWsUrl ==========

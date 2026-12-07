@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveMarketBackdrop, serveWorkspaceShell } from './samples'
 
 /**
@@ -242,8 +243,7 @@ test.describe('workspace', () => {
   for (const theme of ['dark', 'light'] as const) {
     test(`meets WCAG 2.1 AA in the ${theme} theme, with the account menu and the palette open`, async ({ page }) => {
       await serveAuth(page)
-      await page.goto('/settings')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/settings', theme)
       await expect(page.getByRole('region', { name: '账户' }).getByText('值守分析员')).toBeVisible()
       const axe = (): AxeBuilder => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
 
@@ -349,8 +349,7 @@ test.describe('pulse strip', () => {
     test(`opens the status center from its summary, meeting WCAG 2.1 AA in the ${theme} theme`, async ({ page }) => {
       await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
       await serveWorkspaceShell(page)
-      await page.goto('/settings')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/settings', theme)
 
       const strip = page.getByRole('region', { name: '脉搏条' })
       const summary = strip.getByRole('button', { name: /^系统状态：/ })
@@ -379,8 +378,7 @@ test.describe('administrator settings', () => {
       await serveWorkspaceShell(page)
       await page.route('**/api/admin/settings/ai', (route) => fulfillWith(route, 'admin/ai.ready'))
       await page.route('**/api/admin/system/consoles', (route) => fulfillWith(route, 'admin/consoles.ok'))
-      await page.goto('/settings')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/settings', theme)
 
       await expect(page.getByRole('region', { name: 'AI 与模型' }).getByText('配置齐备，尚未验证连接')).toBeVisible()
       await expect(page.getByRole('link', { name: /^打开 Flink Web UI\s?（新标签页）$/ })).toBeVisible()

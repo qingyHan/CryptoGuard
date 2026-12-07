@@ -9,6 +9,17 @@ import java.util.List;
 class CollectorLoadProfileApplierTest {
 
     @Test
+    void anUnconfirmedRuntimeMustReapplyEvenWhenItsRememberedFieldsMatchTheTarget() {
+        var target = new CollectorLoadProfileState(List.of("ETH-USDT"), List.of(), List.of(), false, false);
+        List<CollectorLoadProfileState> switched = new ArrayList<>();
+        List<CollectorLoadProfileState> committed = new ArrayList<>();
+        var result = CollectorLoadProfileApplier.apply(target, target, true, switched::add, committed::add);
+        Assertions.assertTrue(result.applied());
+        Assertions.assertEquals(List.of(target), switched);
+        Assertions.assertEquals(List.of(target), committed);
+    }
+
+    @Test
     void applyShouldSkipSwitchAndCommitWhenProfileUnchanged() {
         CollectorLoadProfileState profile = profile(
                 List.of("BTC-USDT"),
@@ -22,7 +33,7 @@ class CollectorLoadProfileApplierTest {
         CollectorLoadProfileApplier.ApplyResult result = CollectorLoadProfileApplier.apply(
                 profile,
                 profile,
-                "steady",
+                false,
                 switched::add,
                 committed::add);
 
@@ -53,7 +64,7 @@ class CollectorLoadProfileApplierTest {
         CollectorLoadProfileApplier.ApplyResult result = CollectorLoadProfileApplier.apply(
                 previous,
                 target,
-                "ingress:ingress_pressure",
+                false,
                 switched::add,
                 committed::add);
 
@@ -85,7 +96,7 @@ class CollectorLoadProfileApplierTest {
         CollectorLoadProfileApplier.ApplyResult result = CollectorLoadProfileApplier.apply(
                 previous,
                 target,
-                "ingress:ingress_pressure",
+                false,
                 switched::add,
                 profile -> {
                     committed.add(profile);
@@ -124,7 +135,7 @@ class CollectorLoadProfileApplierTest {
         CollectorLoadProfileApplier.ApplyResult result = CollectorLoadProfileApplier.apply(
                 previous,
                 target,
-                "ingress:ingress_pressure",
+                false,
                 profile -> {
                     switched.add(profile);
                     if (profile.equals(target)) {
@@ -164,7 +175,7 @@ class CollectorLoadProfileApplierTest {
         CollectorLoadProfileApplier.ApplyResult result = CollectorLoadProfileApplier.apply(
                 previous,
                 target,
-                "ingress:ingress_pressure",
+                false,
                 profile -> {
                     if (profile.equals(previous)) {
                         throw rollbackSwitchFailure;
@@ -209,7 +220,7 @@ class CollectorLoadProfileApplierTest {
         CollectorLoadProfileApplier.ApplyResult result = CollectorLoadProfileApplier.apply(
                 previous,
                 target,
-                "ingress:ingress_pressure",
+                false,
                 profile -> {
                     if (profile.equals(target)) {
                         throw switchFailure;

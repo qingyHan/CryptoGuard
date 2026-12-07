@@ -327,13 +327,13 @@ class BacktestJobServiceTest {
         AtomicBoolean firstRead = new AtomicBoolean(true);
         Thread canceller = Thread.currentThread();
         doAnswer(invocation -> {
-            var snapshot = store.find(submitted.jobId());
+            var snapshot = store.findAccessible(submitted.jobId(), 42L, 7L, false);
             if (Thread.currentThread() == canceller && firstRead.getAndSet(false)) {
                 startWorker.countDown();
                 assertThat(persisting.await(5, TimeUnit.SECONDS)).isTrue();
             }
             return snapshot;
-        }).when(racingStore).find(submitted.jobId());
+        }).when(racingStore).findAccessible(submitted.jobId(), 42L, 7L, false);
 
         try {
             BacktestJob answered = service.cancel(submitted.jobId());

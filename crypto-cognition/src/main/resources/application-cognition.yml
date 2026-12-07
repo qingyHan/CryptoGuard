@@ -3,6 +3,8 @@
 # ==============================================================================
 cognition:
   enabled: true
+  reports:
+    mail-from: ${COGNITION_REPORT_MAIL_FROM:${spring.mail.username:}}
   internal-api-token: ${JAVA_API_INTERNAL_TOKEN:}
   internal-api-rotation-token: ${JAVA_API_INTERNAL_TOKEN_ROTATION:}
   py:

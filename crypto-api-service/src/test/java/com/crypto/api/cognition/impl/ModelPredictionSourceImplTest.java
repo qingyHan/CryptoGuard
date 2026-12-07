@@ -1,5 +1,6 @@
 package com.crypto.api.cognition.impl;
 
+import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -20,9 +21,9 @@ import static org.mockito.Mockito.*;
 
 class ModelPredictionSourceImplTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-    private final ModelPredictionSourceImpl source = new ModelPredictionSourceImpl(jdbc);
+    private final ModelPredictionSourceImpl source = new ModelPredictionSourceImpl(new FeatureModelRepository(jdbc));
     private final MarketEvent event = MarketEvent.builder().symbol("BTC-USDT")
-            .triggerTime(LocalDateTime.parse("2026-09-16T08:00:00")).build();
+            .triggerTime(LocalDateTime.parse("2026-09-16T08:00:00.123456")).build();
 
     @Test
     void serializesTheSamePredictionFixtureConsumedByVue() throws Exception {
@@ -38,7 +39,8 @@ class ModelPredictionSourceImplTest {
         when(row.getObject("ts", java.time.LocalDateTime.class)).thenReturn(java.time.LocalDateTime.ofInstant(
                 Instant.parse(expected.path("ts").asText()), java.time.ZoneOffset.UTC));
         when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<Map<String, Object>>>any(),
-                eq("BTC-USDT"), eq("2026-09-16 08:00:00.000"))).thenAnswer(invocation -> {
+                eq("BTC-USDT"), eq("2026-09-16 08:00:00.123456"),
+                eq("BTC-USDT"), eq("2026-09-16 08:00:00.123456"))).thenAnswer(invocation -> {
             RowMapper<Map<String, Object>> mapper = invocation.getArgument(1);
             return List.of(mapper.mapRow(row, 0));
         });

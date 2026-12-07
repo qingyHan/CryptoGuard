@@ -22,18 +22,57 @@ jobs:
           java-version: '21'
           cache: maven
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
 
+      - name: Prepare pinned MyBatis maintenance artifact
+        run: python3 tools/quality/bootstrap_mybatis_backport.py
+
       - name: Java reactor tests, packages, coverage reports and ratcheted coverage floors
-        run: mvn clean install
+        run: |
+          revision=$(git rev-parse --verify HEAD)
+          mvn clean install "-Dbuild.revision=$revision"
 
       - name: Redis 7 quote projection integration gate
         run: python3 tools/quality/verify_market_quote_redis.py
 
-      - name: MySQL versioned migration integration gate
-        run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=MysqlMigrationIntegrationTest test
+      - name: MySQL clean initialization integration gate
+        run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=MysqlInitializationIntegrationTest test
+
+      - name: MySQL notification and authentication transaction integration gate
+        run: |
+          set -euo pipefail
+          MYSQL_IMAGE='mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b'
+          docker run -d --name transaction-mysql -p 127.0.0.1::3306 \
+            -e MYSQL_DATABASE=crypto_analysis -e MYSQL_ROOT_HOST=% \
+            -e MYSQL_ROOT_PASSWORD=fixture-transaction-root \
+            -e MYSQL_MIGRATION_USER=fixture_schema_owner \
+            -e MYSQL_MIGRATION_PASSWORD=fixture-transaction-owner \
+            -e MYSQL_APP_PASSWORD=fixture-transaction-app \
+            -v "$PWD/docker/mysql/init-schema.sh:/docker-entrypoint-initdb.d/20-cryptoguard.sh:ro" \
+            -v "$PWD/docker/mysql/init/schema.sql:/opt/cryptoguard/schema.sql:ro" \
+            "$MYSQL_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+          trap 'docker rm -fv transaction-mysql >/dev/null 2>&1 || true' EXIT
+          mysql_ready() {
+            docker exec -e MYSQL_PWD=fixture-transaction-app transaction-mysql \
+              mysql --protocol=tcp -h 127.0.0.1 -u crypto_app crypto_analysis \
+              -e 'SELECT 1 FROM v_unread_alerts_summary LIMIT 0'
+          }
+          for attempt in {1..60}; do
+            if mysql_ready >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          mysql_ready
+          port=$(docker port transaction-mysql 3306/tcp | awk -F: '{print $NF}')
+          mvn -B -ntp -pl crypto-api-service -Pintegration-tests \
+            -Dtest=AlertDeliveryMysqlIntegrationTest,AuthTransactionMysqlIntegrationTest \
+            "-Dtest.alert.mysql.url=jdbc:mysql://127.0.0.1:${port}/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true" \
+            -Dtest.alert.mysql.user=root -Dtest.alert.mysql.password=fixture-transaction-root test
 
       - name: MySQL backtest commit and cancellation integration gate
         run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=JdbcBacktestJobStoreIntegrationTest test
@@ -41,57 +80,26 @@ jobs:
       - name: MySQL paper feed recovery and concurrency integration gate
         run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=PaperTradingFeedIntegrationTest test
 
-      - name: ClickHouse versioned migration integration gate
+      - name: ClickHouse clean initialization integration gate
         run: |
           set -euo pipefail
-          docker build -f docker/clickhouse/Dockerfile.migrator -t crypto-clickhouse-migrator:ci .
-          docker network create clickhouse-migration-test
-          cleanup() {
-            docker rm -f migration-clickhouse >/dev/null 2>&1 || true
-            docker network rm clickhouse-migration-test >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-          docker run -d --name migration-clickhouse --network clickhouse-migration-test \
-            -e CLICKHOUSE_PASSWORD=migration-test-password clickhouse/clickhouse-server:24.11
+          docker run -d --name bootstrap-clickhouse \
+            -e CLICKHOUSE_DB=release_schema -e CLICKHOUSE_PASSWORD=fixture-clickhouse-only \
+            -v "$PWD/docker/clickhouse/init-schema.sh:/docker-entrypoint-initdb.d/20-cryptoguard.sh:ro" \
+            -v "$PWD/docker/clickhouse/init/schema-00-layered.sql:/opt/cryptoguard/schema.sql:ro" \
+            clickhouse/clickhouse-server:24.11
+          trap 'docker rm -fv bootstrap-clickhouse >/dev/null 2>&1 || true' EXIT
           ch() {
-            docker exec migration-clickhouse clickhouse-client --host migration-clickhouse \
-              --password migration-test-password "$@"
-          }
-          migrate() {
-            docker run --rm --network clickhouse-migration-test \
-              -e CLICKHOUSE_HOST=migration-clickhouse -e CLICKHOUSE_DB=release_schema \
-              -e CLICKHOUSE_PASSWORD=migration-test-password crypto-clickhouse-migrator:ci
+            docker exec -i bootstrap-clickhouse clickhouse-client --password fixture-clickhouse-only "$@"
           }
           for attempt in {1..30}; do
-            if ch --query 'SELECT 1' >/dev/null 2>&1; then break; fi
+            if [[ $(ch --database release_schema --query 'EXISTS TABLE v_ads_feature_snapshot_at' 2>/dev/null) == 1 ]]; then break; fi
             sleep 2
           done
-          ch --query 'SELECT 1'
-          # 先建立上一版已登记的历史，验证真正的升级而不只是当前版本重复安装。
-          docker run --rm --network clickhouse-migration-test \
-            -e CLICKHOUSE_HOST=migration-clickhouse -e CLICKHOUSE_DB=release_schema \
-            -e CLICKHOUSE_PASSWORD=migration-test-password --entrypoint /bin/sh \
-            crypto-clickhouse-migrator:ci -c '
-              mkdir /tmp/prior-migrations
-              for schema in /migrations/schema-*.sql; do
-                if [ "${schema##*/}" \< schema-v202611210001-quarantine-retention.sql ]; then
-                  cp "$schema" /tmp/prior-migrations/
-                fi
-              done
-              /bin/sh /usr/local/bin/clickhouse-migrate /tmp/prior-migrations
-            '
-          ch --query "SELECT throwIf(position(create_table_query, 'toIntervalDay(60)') = 0) FROM system.tables WHERE database = 'release_schema' AND name = 'ads_dq_event_quarantine'"
-          ch --query "INSERT INTO release_schema.ads_dq_event_quarantine (std_symbol, event_time, quarantined_at, reason_code, raw_event_json) VALUES ('AUDIT-USDT', now(), now(), 'UPGRADE_TEST', '{}')"
-          migrate
-          ch --query "SELECT throwIf(position(create_table_query, 'toIntervalDay(90)') = 0) FROM system.tables WHERE database = 'release_schema' AND name = 'ads_dq_event_quarantine'"
-          [[ $(ch --query 'SELECT count() FROM release_schema.ads_dq_event_quarantine') -eq 1 ]]
-          expected=$(find docker/clickhouse/init -name 'schema-*.sql' | wc -l)
-          [[ $(ch --query 'SELECT count() FROM release_schema.schema_migration_history') -eq $expected ]]
-          [[ $(ch --query "SELECT count() FROM system.databases WHERE name = 'crypto_data'") -eq 0 ]]
-          ch --query 'INSERT INTO release_schema.ads_dq_metrics_1m SELECT now(), 0, 0, 0, 1, 0, 0'
-          migrate
-          [[ $(ch --query 'SELECT count() FROM release_schema.schema_migration_history') -eq $expected ]]
-          [[ $(ch --query 'SELECT count() FROM release_schema.ads_dq_metrics_1m') -eq 1 ]]
+          [[ $(ch --database release_schema --query 'EXISTS TABLE v_ads_feature_snapshot_at') == 1 ]]
+          [[ $(ch --query "SELECT count() FROM system.databases WHERE name = 'crypto_data'") == 0 ]]
+          [[ $(ch --database release_schema --query 'EXISTS TABLE schema_migration_history') == 0 ]]
+          [[ $(ch --query "SELECT count() FROM system.tables WHERE database = 'release_schema' AND name = 'ads_dq_event_quarantine' AND position(create_table_query, 'toIntervalDay(90)') > 0") == 1 ]]
           ch --multiquery <<'SQL'
           INSERT INTO release_schema.ads_model_signal_1m
             (std_symbol, ts, model_name, signal, model_version, feature_version)
@@ -109,96 +117,55 @@ jobs:
       - name: ClickHouse repository and replay JDBC integration gate
         run: >-
           mvn -pl crypto-api-service -Pintegration-tests
-          '-Dtest=ClickHouseRepositoryIntegrationTest#modelAndOnChainReadsUseWinningVersionsBeforeLimitingOrAggregating+revisedDecisionsKeepTheirInputsActiveProjectionAndOutcomes,ReplayValidationToolIntegrationTest'
+          '-Dtest=ClickHouseRepositoryIntegrationTest#modelAndOnChainReadsUseWinningVersionsBeforeLimitingOrAggregating+revisedDecisionsKeepTheirInputsActiveProjectionAndOutcomes+historicalModelDecisionsRequireTheFirstDatabaseAcknowledgement+narrativeReportStorageKeepsAudienceWindowCoverageAndAggregationQualification,ReplayValidationToolIntegrationTest'
           test
 
-      - name: MySQL migrator image build and hardened Flyway execution
+      - name: Install pinned Grype OCI scanner
         run: |
           set -euo pipefail
-          MYSQL_IMAGE='mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b'
-          docker build -f docker/mysql/Dockerfile.migrator -t crypto-mysql-migrator:ci .
-          docker network create migration-test
-          docker run -d --name migration-mysql --network migration-test \
-            -p 127.0.0.1::3306 \
-            -e MYSQL_ROOT_PASSWORD=migration-test-password \
-            -e MYSQL_DATABASE=crypto_analysis \
-            "$MYSQL_IMAGE"
-          cleanup() {
-            docker rm -f migration-mysql >/dev/null 2>&1 || true
-            docker network rm migration-test >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-          for attempt in $(seq 1 60); do
-            if docker exec migration-mysql mysqladmin ping \
-              -uroot -pmigration-test-password --silent; then
-              break
-            fi
-            if [ "$attempt" -eq 60 ]; then
-              docker logs migration-mysql
-              exit 1
-            fi
-            sleep 2
-          done
-          docker exec -i \
-            -e MYSQL_PWD=migration-test-password \
-            migration-mysql mysql -uroot <<'SQL'
-          CREATE USER 'migration_runner'@'%' IDENTIFIED BY 'migration-test-ddl-password';
-          GRANT ALL PRIVILEGES ON crypto_analysis.* TO 'migration_runner'@'%';
-          SQL
-          for command in migrate validate; do
-            docker run --rm --network migration-test \
-              --user 10001:10001 \
-              --read-only \
-              --tmpfs /tmp:rw,noexec,nosuid,size=32m \
-              --cap-drop ALL \
-              --security-opt no-new-privileges \
-              -e 'FLYWAY_URL=jdbc:mysql://migration-mysql:3306/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true' \
-              -e FLYWAY_USER=migration_runner \
-              -e FLYWAY_PASSWORD=migration-test-ddl-password \
-              crypto-mysql-migrator:ci "$command"
-          done
+          scanner="$RUNNER_TEMP/grype_0.122.1_linux_amd64.tar.gz"
+          curl --fail --show-error --silent --location --max-time 120 --retry 3 \
+            --output "$scanner" \
+            https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_amd64.tar.gz
+          printf '%s  %s\n' 'f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538' "$scanner" \
+            | sha256sum --check
+          tar -xzf "$scanner" -C "$RUNNER_TEMP" grype
 
-          port=$(docker port migration-mysql 3306/tcp | awk -F: '{print $NF}')
-          mvn -B -ntp -pl crypto-api-service -Dtest=AlertDeliveryMysqlIntegrationTest \
-            "-Dtest.alert.mysql.url=jdbc:mysql://127.0.0.1:${port}/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true" \
-            -Dtest.alert.mysql.user=root -Dtest.alert.mysql.password=migration-test-password test
-
-      - name: MySQL migrator multi-architecture OCI layout
+      - name: API runtime multi-architecture OCI audit
         run: |
           set -euo pipefail
-          docker buildx build \
-            --platform linux/amd64,linux/arm64 \
-            --file docker/mysql/Dockerfile.migrator \
-            --output type=oci,dest="$RUNNER_TEMP/mysql-migrator.oci.tar" \
-            .
-          python3 - <<'PY'
-          import json
-          import os
-          import tarfile
+          revision=$(git rev-parse --verify HEAD)
+          evidence="$RUNNER_TEMP/api-runtime-audit"
+          archive="$RUNNER_TEMP/api-runtime.oci.tar"
+          mkdir -p "$evidence"
+          docker buildx build --target api-runtime --build-arg "BUILD_REVISION=$revision" \
+            --platform linux/amd64,linux/arm64 --provenance=mode=min \
+            --file crypto-api-service/Dockerfile --metadata-file "$evidence/buildx.json" \
+            --output "type=oci,dest=$archive" .
+          release_digest=$(jq -er '."containerimage.digest"' "$evidence/buildx.json")
+          jars=(crypto-api-service/target/crypto-api-service-*.jar)
+          test "${#jars[@]}" -eq 1
+          status=0
+          python3 tools/quality/scan_api_oci.py "$archive" "$evidence/scan" "$RUNNER_TEMP/grype" \
+            --source-jar "${jars[0]}" --source-revision "$revision" \
+            --release-index-digest "$release_digest" || status=$?
+          printf '%s\n' "$status" > "$evidence/raw-policy-exit.txt"
+          case "$status" in
+            0) ;;
+            1) echo '::warning::API OCI raw scan found release blockers. Publish only after exact-artifact review.' ;;
+            *) exit "$status" ;;
+          esac
 
-          archive = os.path.join(os.environ["RUNNER_TEMP"], "mysql-migrator.oci.tar")
-          with tarfile.open(archive) as tar:
-              index = json.load(tar.extractfile("index.json"))
-
-              def collect_platforms(descriptors):
-                  platforms = set()
-                  for descriptor in descriptors:
-                      platform = descriptor.get("platform", {})
-                      if platform.get("os") == "linux" and platform.get("architecture"):
-                          platforms.add((platform["os"], platform["architecture"]))
-                          continue
-                      digest = descriptor["digest"].removeprefix("sha256:")
-                      child = json.load(tar.extractfile(f"blobs/sha256/{digest}"))
-                      platforms.update(collect_platforms(child.get("manifests", [])))
-                  return platforms
-
-              platforms = collect_platforms(index["manifests"])
-          assert platforms == {("linux", "amd64"), ("linux", "arm64")}, platforms
-          PY
+      - name: Preserve API runtime OCI audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-runtime-audit
+          path: ${{ runner.temp }}/api-runtime-audit
 
       - name: Bootstrap model artifact contract
         run: |
-          python3 -m pip install --requirement tools/model/requirements-runtime.lock
+          python3 -m pip install --require-hashes --only-binary=:all: --requirement tools/model/requirements-runtime.lock
           python3 tools/model/verify_signal_model.py --strict --models-dir crypto-api-service/src/main/resources/models
 
       - name: Training dataset and label contract
@@ -220,10 +187,24 @@ jobs:
 
       - name: API image build and packaged trainer smoke
         run: |
-          docker build --target api-runtime -f crypto-api-service/Dockerfile -t crypto-api:runtime-ci .
+          set -euo pipefail
+          revision=$(git rev-parse --verify HEAD)
+          docker build --target api-runtime --build-arg "BUILD_REVISION=$revision" \
+            -f crypto-api-service/Dockerfile -t crypto-api:runtime-ci .
+          bash tools/quality/verify_api_image_revision.sh "$revision" crypto-api:runtime-ci
           docker run --rm --entrypoint sh crypto-api:runtime-ci -c '! command -v python3'
-          docker build --target model-training-runtime -f crypto-api-service/Dockerfile -t crypto-api:model-training-ci .
-          docker run --rm --entrypoint /usr/local/bin/python3 crypto-api:model-training-ci /app/tools/model/train_signal_model.py --help
+          docker build --target model-training-runtime --build-arg "BUILD_REVISION=$revision" \
+            -f crypto-api-service/Dockerfile -t crypto-api:model-training-ci .
+          bash tools/quality/verify_api_image_revision.sh "$revision" crypto-api:model-training-ci
+          docker run --rm --network none \
+            --mount "type=bind,source=$PWD/tools/model/verify_signal_model.py,target=/app/tools/model/verify_signal_model.py,readonly" \
+            -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 \
+            --entrypoint sh crypto-api:model-training-ci -ec '
+              output_dir=$(mktemp -d)
+              python3 /app/tools/model/train_signal_model.py \
+                --source synthetic --samples 1500 --seed 42 --output-dir "$output_dir"
+              python3 /app/tools/model/verify_signal_model.py --strict --models-dir "$output_dir"
+            '
 
       - name: SpotBugs priority and warning-count ratchet
         run: |
@@ -286,6 +267,34 @@ jobs:
             --path-prefix /api/monitor \
             --fail-on-risky
 
+      - name: Java Maven dependency advisory gate
+        id: java-dependency-audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit_dir="$RUNNER_TEMP/java-dependency-audit"
+          scanner="$RUNNER_TEMP/osv-scanner-linux-amd64"
+          mkdir -p "$audit_dir"
+          curl --fail --location --silent --show-error --connect-timeout 15 --max-time 120 \
+            --output "$scanner" \
+            https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
+          echo 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  '"$scanner" | \
+            sha256sum --check | tee "$audit_dir/scanner-checksum.txt"
+          chmod +x "$scanner"
+          "$scanner" --version | tee "$audit_dir/scanner-version.txt"
+          mvn -B -ntp -T 1 org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree \
+            -DoutputType=json -DoutputEncoding=UTF-8 -DoutputFile=target/maven-audit-tree.json \
+            2>&1 | tee "$audit_dir/maven-tree.log"
+          python3 -B tools/quality/audit_java_dependencies.py --scanner "$scanner" --output "$audit_dir"
+
+      - name: Archive Java dependency audit evidence
+        if: always() && steps.java-dependency-audit.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: java-dependency-audit
+          path: ${{ runner.temp }}/java-dependency-audit
+          if-no-files-found: error
+
   frontend:
     name: Frontend quality and browser regression
     runs-on: ubuntu-latest
@@ -300,6 +309,11 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: crypto-frontend/package-lock.json
+
+      - name: Audit frontend dependency lock
+        run: |
+          mkdir -p test-reports
+          npm audit --package-lock-only --ignore-scripts --audit-level=info --json > test-reports/npm-audit.json
 
       - name: Install dependencies
         run: npm ci
@@ -328,12 +342,14 @@ jobs:
       - name: Full frontend Playwright regression
         run: npm run test:e2e
 
-      - name: Preserve frontend browser evidence
+      - name: Preserve frontend test and audit evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: frontend-browser-evidence
-          path: crypto-frontend/test-results/
+          path: |
+            crypto-frontend/test-results/
+            crypto-frontend/test-reports/npm-audit.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -369,17 +385,28 @@ jobs:
           cache-dependency-path: |
             crypto-cognition-py/pyproject.toml
             crypto-cognition-py/uv.lock
+            crypto-cognition-sdk/uv.lock
 
       - name: Install uv
-        run: python -m pip install uv==0.12.3
+        run: python -m pip install uv==0.12.19
+
+      - name: Audit sidecar and SDK locks
+        working-directory: .
+        run: |
+          mkdir -p test-reports
+          uv audit --project crypto-cognition-py --locked --python-version 3.12 --python-platform linux --output-format json > test-reports/sidecar-audit.json
+          uv audit --project crypto-cognition-sdk --locked --python-version 3.12 --python-platform linux --output-format json > test-reports/sdk-audit.json
 
       - name: Install dependencies
-        run: uv sync --frozen --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Ruff static analysis
         run: |
           uv run --frozen --extra dev ruff check src tests promptfoo
           uv run --frozen --extra dev ruff format --check src tests promptfoo
+
+      - name: Sidecar type checking
+        run: uv run --locked --extra dev python -m mypy src
 
       - name: Pytest (unit, external services skipped)
         run: uv run --frozen --extra dev python -m pytest
@@ -387,10 +414,20 @@ jobs:
       - name: SDK install and smoke tests
         working-directory: crypto-cognition-sdk
         run: |
-          pip install -e ".[dev]"
-          python -m ruff check src tests examples
-          python -m ruff format --check src tests examples
-          python -m pytest tests/ -q
+          uv sync --locked --extra dev
+          uv run --frozen --extra dev ruff check src tests examples
+          uv run --frozen --extra dev ruff format --check src tests examples
+          uv run --locked --extra dev python -m mypy src
+          uv run --frozen --extra dev python -m pytest tests/ -q
+
+      - name: Preserve Python audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-audit-evidence
+          path: test-reports/*-audit.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   script-gates:
     name: Script syntax smoke
@@ -404,18 +441,42 @@ jobs:
 
       - uses: Azure/setup-kubectl@c0c8b32d33a5244f1e5947304550403b63930415
         with:
-          version: 'v1.33.3'
+          version: 'v1.36.1'
 
       - name: Assert pinned kubectl version
         shell: pwsh
         run: |
-          $version = kubectl version --client -o json | ConvertFrom-Json
-          if ($version.clientVersion.gitVersion -cne "v1.33.3") {
-            throw "unexpected kubectl version: $($version.clientVersion.gitVersion)"
+          $kubectl = (Get-Command kubectl -CommandType Application).Source
+          $digest = (Get-FileHash -LiteralPath $kubectl).Hash.ToLowerInvariant()
+          if ($digest -cne '538f4229eee91a17b34724da7daade7687393d6988e33b723c6c306572c13900') {
+            throw "unexpected kubectl v1.36.1 Windows amd64 SHA-256: $digest"
+          }
+          # Pin the client and bundled Kustomize separately from the native OpenAPI fixture.
+          $version = & $kubectl version --client -o json | ConvertFrom-Json
+          if ($version.clientVersion.gitVersion -cne 'v1.36.1' -or $version.kustomizeVersion -cne 'v5.8.1') {
+            throw "unexpected kubectl version: $($version.clientVersion.gitVersion), Kustomize $($version.kustomizeVersion)"
           }
 
       - name: Install governance test dependencies
         run: python -m pip install pytest PyYAML
+
+      - name: Prepare pinned Kubernetes extension schemas
+        shell: pwsh
+        run: |
+          $schemaDir = Join-Path $env:RUNNER_TEMP 'offline-crd-schemas'
+          New-Item -ItemType Directory -Path $schemaDir | Out-Null
+          $schemaAssets = [ordered]@{
+            'gateway-api-v1.6.1.yaml' = 'https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.1/standard-install.yaml'
+            'envoy-gateway-v1.10.0-crds.yaml' = 'https://github.com/envoyproxy/gateway/releases/download/v1.10.0/envoy-gateway-crds.yaml'
+            'cert-manager-v1.21.2.yaml' = 'https://github.com/cert-manager/cert-manager/releases/download/v1.21.2/cert-manager.crds.yaml'
+          }
+          foreach ($asset in $schemaAssets.GetEnumerator()) {
+            Invoke-WebRequest -Uri $asset.Value -OutFile (Join-Path $schemaDir $asset.Key)
+          }
+          $env:GOBIN = Join-Path $env:RUNNER_TEMP 'offline-kube-tools'
+          go install github.com/google/gnostic@v0.7.0
+          if ($LASTEXITCODE -ne 0) { throw 'gnostic installation failed' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $env:GOBIN
 
       - name: Repository governance tests
         run: >-
@@ -439,14 +500,17 @@ jobs:
           $port = 18080
           $readyFile = Join-Path $env:RUNNER_TEMP 'offline-kube-discovery.ready'
           $kubeconfig = Join-Path $env:RUNNER_TEMP 'offline-kubeconfig.yaml'
+          $invalidManifest = Join-Path $env:RUNNER_TEMP 'invalid-schema-probe.yaml'
+          $schemaDir = Join-Path $env:RUNNER_TEMP 'offline-crd-schemas'
           $discovery = Start-Process python -PassThru -NoNewWindow `
             -ArgumentList @(
               'tests/fake_kubernetes_discovery_server.py',
               '--port', "$port",
-              '--ready-file', $readyFile
+              '--ready-file', ('"' + $readyFile + '"'),
+              '--crd-schema-dir', ('"' + $schemaDir + '"')
             )
           try {
-            for ($attempt = 1; $attempt -le 100; $attempt++) {
+            for ($attempt = 1; $attempt -le 300; $attempt++) {
               if (Test-Path $readyFile) { break }
               if ($discovery.HasExited) { throw 'offline Kubernetes discovery server exited' }
               Start-Sleep -Milliseconds 100
@@ -473,7 +537,6 @@ jobs:
           current-context: offline
           "@ | Set-Content -LiteralPath $kubeconfig -Encoding utf8NoBOM
             $env:KUBECONFIG = $kubeconfig
-            $invalidManifest = Join-Path $env:RUNNER_TEMP 'invalid-schema-probe.yaml'
             @"
           apiVersion: v1
           kind: ConfigMap
@@ -482,9 +545,9 @@ jobs:
             namespace: crypto
           unknownFieldMustBeRejected: true
           "@ | Set-Content -LiteralPath $invalidManifest -Encoding utf8NoBOM
-            kubectl apply --dry-run=client --validate=strict -f $invalidManifest *> $null
-            if ($LASTEXITCODE -eq 0) {
-              throw "strict validation accepted an unknown Kubernetes field"
+            $validation = (kubectl apply --dry-run=client --validate=strict -f $invalidManifest 2>&1 | Out-String)
+            if ($LASTEXITCODE -eq 0 -or $validation -notmatch 'unknown field "unknownFieldMustBeRejected"') {
+              throw "strict validation did not reject the unknown Kubernetes field: $validation"
             }
 
             ./deploy/scripts/Test-K8sProductionReadiness.ps1 `
@@ -495,11 +558,8 @@ jobs:
               -CollectorImageDigest ("sha256:" + ("2" * 64)) `
               -FrontendImageDigest ("sha256:" + ("3" * 64)) `
               -CognitionPyImageDigest ("sha256:" + ("4" * 64)) `
-              -MysqlMigratorImageDigest ("sha256:" + ("5" * 64)) `
               -MysqlJdbcUrl "jdbc:mysql://mysql.prod.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY" `
-              -FlywayUrl "jdbc:mysql://mysql.prod.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY" `
               -MysqlEgressCidr "10.20.30.0/24" `
-              -MysqlMigrationUser "migration_runner" `
               -MysqlMigrationDefiner "migration_runner@%" `
               -ClickHouseHost "clickhouse.prod.invalid" `
               -ClickHouseEgressCidr "10.21.0.0/24" `
@@ -514,8 +574,29 @@ jobs:
               -CorsAllowedOrigins "https://crypto.prod.invalid" `
               -CollectorCorsAllowedOrigins "https://collector.prod.invalid" `
               -MysqlUseSsl "true"
-            if (-not (Test-Path deploy/releases/prod/manifests.yaml)) {
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path deploy/releases/prod/manifests.yaml)) {
               throw "materializer did not produce the production bundle"
+            }
+            kubectl apply --dry-run=client --validate=strict -f deploy/k8s/platform/gatewayclass.yaml
+            if ($LASTEXITCODE -ne 0) { throw 'GatewayClass client dry-run failed' }
+            $gatewayClass = Get-Content -LiteralPath deploy/k8s/platform/gatewayclass.yaml -Raw
+            $invalid = $gatewayClass -replace '(?m)^  controllerName: .+$', '  controllerName: [not-a-string]'
+            Set-Content -LiteralPath $invalidManifest -Value $invalid -Encoding utf8NoBOM
+            $validation = (kubectl apply --dry-run=client --validate=strict -f $invalidManifest 2>&1 | Out-String)
+            if ($LASTEXITCODE -eq 0 -or $validation -notmatch 'GatewayClass\.spec\.controllerName.*expected "string"') {
+              throw "strict validation did not reject the GatewayClass controllerName type: $validation"
+            }
+            $documents = @((Get-Content -LiteralPath deploy/releases/prod/manifests.yaml -Raw) -split '(?m)^---\s*$')
+            $documents += $gatewayClass
+            foreach ($kind in @('GatewayClass', 'Gateway', 'HTTPRoute', 'BackendTrafficPolicy', 'Certificate')) {
+              $document = $documents | Where-Object { $_ -match "(?m)^kind: $kind\s*$" } | Select-Object -First 1
+              if ($null -eq $document) { throw "production render is missing $kind" }
+              $invalid = $document -replace '(?m)^spec:\s*$', "spec:`n  unknownFieldMustBeRejected: true"
+              Set-Content -LiteralPath $invalidManifest -Value $invalid -Encoding utf8NoBOM
+              $validation = (kubectl apply --dry-run=client --validate=strict -f $invalidManifest 2>&1 | Out-String)
+              if ($LASTEXITCODE -eq 0 -or $validation -notmatch 'unknown field "unknownFieldMustBeRejected"') {
+                throw "strict validation did not reject the unknown $kind field: $validation"
+              }
             }
           } finally {
             if ($null -ne $discovery -and -not $discovery.HasExited) {
@@ -525,6 +606,8 @@ jobs:
             Remove-Item deploy/releases/prod/manifests.yaml -ErrorAction SilentlyContinue
             Remove-Item $readyFile, $kubeconfig, $invalidManifest -ErrorAction SilentlyContinue
           }
+          # The final kubectl exit code is from an expected schema rejection.
+          exit 0
 
       - name: Pinned kubectl stage overlay render
         shell: pwsh
@@ -532,14 +615,17 @@ jobs:
           $port = 18081
           $readyFile = Join-Path $env:RUNNER_TEMP 'offline-stage-kube-discovery.ready'
           $kubeconfig = Join-Path $env:RUNNER_TEMP 'offline-stage-kubeconfig.yaml'
+          $invalidManifest = Join-Path $env:RUNNER_TEMP 'invalid-stage-schema-probe.yaml'
+          $schemaDir = Join-Path $env:RUNNER_TEMP 'offline-crd-schemas'
           $discovery = Start-Process python -PassThru -NoNewWindow `
             -ArgumentList @(
               'tests/fake_kubernetes_discovery_server.py',
               '--port', "$port",
-              '--ready-file', $readyFile
+              '--ready-file', ('"' + $readyFile + '"'),
+              '--crd-schema-dir', ('"' + $schemaDir + '"')
             )
           try {
-            for ($attempt = 1; $attempt -le 100; $attempt++) {
+            for ($attempt = 1; $attempt -le 300; $attempt++) {
               if (Test-Path $readyFile) { break }
               if ($discovery.HasExited) { throw 'offline Kubernetes discovery server exited' }
               Start-Sleep -Milliseconds 100
@@ -566,7 +652,6 @@ jobs:
           current-context: offline
           "@ | Set-Content -LiteralPath $kubeconfig -Encoding utf8NoBOM
             $env:KUBECONFIG = $kubeconfig
-            $invalidManifest = Join-Path $env:RUNNER_TEMP 'invalid-stage-schema-probe.yaml'
             @"
           apiVersion: v1
           kind: ConfigMap
@@ -575,9 +660,9 @@ jobs:
             namespace: crypto
           unknownFieldMustBeRejected: true
           "@ | Set-Content -LiteralPath $invalidManifest -Encoding utf8NoBOM
-            kubectl apply --dry-run=client --validate=strict -f $invalidManifest *> $null
-            if ($LASTEXITCODE -eq 0) {
-              throw "strict validation accepted an unknown Kubernetes field"
+            $validation = (kubectl apply --dry-run=client --validate=strict -f $invalidManifest 2>&1 | Out-String)
+            if ($LASTEXITCODE -eq 0 -or $validation -notmatch 'unknown field "unknownFieldMustBeRejected"') {
+              throw "strict validation did not reject the unknown Kubernetes field: $validation"
             }
 
             $rendered = (kubectl kustomize deploy/k8s/overlays/stage) -join "`n"
@@ -588,9 +673,7 @@ jobs:
               '${CRYPTO_STAGE_COLLECTOR_IMAGE_DIGEST}' = 'sha256:' + ('2' * 64)
               '${CRYPTO_STAGE_FRONTEND_IMAGE_DIGEST}' = 'sha256:' + ('3' * 64)
               '${CRYPTO_STAGE_COGNITION_PY_IMAGE_DIGEST}' = 'sha256:' + ('4' * 64)
-              '${CRYPTO_STAGE_MYSQL_MIGRATOR_IMAGE_DIGEST}' = 'sha256:' + ('5' * 64)
               '${STAGE_MYSQL_JDBC_URL}' = 'jdbc:mysql://mysql.stage.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY'
-              '${STAGE_FLYWAY_URL}' = 'jdbc:mysql://mysql.stage.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY'
               '${STAGE_CORS_ALLOWED_ORIGINS}' = 'https://crypto.stage.invalid'
               '${STAGE_COLLECTOR_CORS_ALLOWED_ORIGINS}' = 'https://collector.stage.invalid'
               '${STAGE_INGRESS_HOST}' = 'crypto.stage.invalid'

@@ -3,6 +3,7 @@ package com.crypto.api.controller;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.common.utils.DateTimeUtil;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -241,7 +242,7 @@ public class ArbitrageController {
     }
 
     /**
-     * FR-23：毛价差（独立作业）与净价差（主链）不能放在一起平均或比大小，按口径分别给出均值与最大值；
+     * 毛价差（独立作业）与净价差（主链）不能放在一起平均或比大小，按口径分别给出均值与最大值；
      * 某一口径没有样本时为 null。
      */
     private void putSpreadStats(Map<String, Object> row, List<Map<String, Object>> items) {

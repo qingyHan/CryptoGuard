@@ -1,11 +1,17 @@
 package com.crypto.api.controller;
 
+import com.crypto.api.service.DqRemediationEvidence;
+import com.crypto.common.control.DqRemediationControl;
+import com.crypto.common.monitoring.DqOutlierObservation;
+import com.crypto.api.testsupport.DqMeasureFixtures;
 import com.crypto.api.config.AuditLogPersistService;
 import com.crypto.api.config.SecurityConfig;
+import com.crypto.api.config.SourceHealthProperties;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.service.DqAutonomyMonitorService;
+import com.crypto.api.service.DqAnalysisService;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.service.KafkaTopicMonitorService;
@@ -19,8 +25,11 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -31,6 +40,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,12 +59,34 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = MonitorController.class)
-@Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class, SourceHealthEvidenceService.class })
+@WebMvcTest(controllers = { MonitorController.class, DqAnalysisController.class })
+@EnableConfigurationProperties(SourceHealthProperties.class)
+@Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class, SourceHealthEvidenceService.class, io.micrometer.core.instrument.simple.SimpleMeterRegistry.class })
 class MonitorControllerIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private DqAnalysisService dqAnalysisService;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/analysis/quality-report", "/api/analysis/dq/quarantine"})
+    void dqAnalysisRequiresAuthentication(String path) throws Exception {
+        mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/analysis/quality-report", "/api/analysis/dq/quarantine"})
+    @WithMockUser(roles = "USER")
+    void dqAnalysisRemainsReadableForRegularUsers(String path) throws Exception {
+        when(dqAnalysisService.qualityReport(120, false)).thenReturn(Map.of());
+        when(dqAnalysisService.quarantine(null, null, null, 120, false)).thenReturn(Map.of());
+
+        mockMvc.perform(get(path))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+    }
 
     @MockitoBean
     private StringRedisTemplate stringRedisTemplate;
@@ -127,9 +159,10 @@ class MonitorControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.selectedSources[0]").value("okx"))
                 .andExpect(jsonPath("$.data.selectedSources[1]").value("binance"))
                 .andExpect(jsonPath("$.data.connectedSources[0]").value("okx"))
-                .andExpect(jsonPath("$.data.connectedSourceCount").value(1))
-                .andExpect(jsonPath("$.data.selectedSourceCoverage").value(0.5))
-                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.connected").value(false));
+                .andExpect(jsonPath("$.data.connectedSourceCount").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data.selectedSourceCoverage").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data.connectivityAvailable").value(false))
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.connected").doesNotHaveJsonPath());
     }
 
     @Test
@@ -138,14 +171,16 @@ class MonitorControllerIntegrationTest {
         when(stringValueOperations.get("monitor:source:health:global")).thenReturn("""
                 {
                   "activeSymbols": 4,
+                  "trackedSymbols": 4,
+                  "healthySymbols": 4,
                   "updatedAt": %d,
                   "degradedSymbols": 0,
                   "globalCoverage": 1.0,
                   "minHealthyCoverage": 0.666,
-                  "sourceActiveSymbols": {"okx": 4, "binance": 0}
+                  "sourceActiveSymbols": {"okx": 4, "binance": 0, "bybit": 0}
                 }
                 """.formatted(System.currentTimeMillis()));
-        // okx 心跳新鲜 → 不 stale；binance 无心跳记录 → stale。
+        // 无心跳记录表示未知，不能据此断言心跳超时。
         when(stringValueOperations.get("monitor:source:last_seen:okx")).thenReturn(String.valueOf(System.currentTimeMillis()));
         when(stringValueOperations.get("monitor:source:last_seen:binance")).thenReturn(null);
 
@@ -154,9 +189,10 @@ class MonitorControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.selectedSourceConnectivity.okx.connected").value(true))
                 .andExpect(jsonPath("$.data.selectedSourceConnectivity.okx.stale").value(false))
-                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.connected").value(false))
-                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.stale").value(true))
-                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.lastSeenAgeMs").value(-1));
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.connected").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.stale").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.qualityStatus").value("MISSING_HEARTBEAT"))
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.lastSeenAgeMs").doesNotHaveJsonPath());
     }
 
     @Test
@@ -166,6 +202,7 @@ class MonitorControllerIntegrationTest {
         HashOperations<String, Object, Object> hash = mock(HashOperations.class);
         when(stringRedisTemplate.opsForHash()).thenReturn(hash);
         when(hash.entries(com.crypto.common.constants.RedisKeys.DQ_AVG_SCORE)).thenReturn(Map.of());
+        when(hash.multiGet(DqOutlierObservation.KEY, DqOutlierObservation.FIELDS)).thenReturn(Arrays.asList(null, null));
 
         // FR-48：采集端两分钟无评分时，均值、缺失率、异常率、覆盖率都未知
         mockMvc.perform(get("/api/monitor/dq"))
@@ -184,8 +221,11 @@ class MonitorControllerIntegrationTest {
         HashOperations<String, Object, Object> hash = mock(HashOperations.class);
         when(stringRedisTemplate.opsForHash()).thenReturn(hash);
         when(hash.entries(com.crypto.common.constants.RedisKeys.DQ_AVG_SCORE)).thenReturn(Map.of("a", "0.8", "b", "0.6"));
-        when(stringValueOperations.get(com.crypto.common.constants.RedisKeys.DQ_MISSING_RATE)).thenReturn("0.1");
-        when(stringValueOperations.get(com.crypto.common.constants.RedisKeys.DQ_OUTLIER_RATE)).thenReturn("0");
+        when(stringValueOperations.get(com.crypto.common.constants.RedisKeys.SOURCE_HEALTH_GLOBAL)).thenReturn("""
+                {"trackedSymbols":10,"activeSymbols":10,"healthySymbols":9,"degradedSymbols":1,
+                 "globalCoverage":0.9,"minHealthyCoverage":0.666,"sourceActiveSymbols":{"okx":9,"binance":9,"bybit":9},"updatedAt":%d}
+                """.formatted(System.currentTimeMillis()));
+        when(hash.multiGet(DqOutlierObservation.KEY, DqOutlierObservation.FIELDS)).thenReturn(List.of("10", "0"));
 
         mockMvc.perform(get("/api/monitor/dq"))
                 .andExpect(status().isOk())
@@ -193,6 +233,24 @@ class MonitorControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.avgScore").value(0.7))
                 .andExpect(jsonPath("$.data.outlierRate").value(0.0))
                 .andExpect(jsonPath("$.data.coverage").value(0.9));
+    }
+
+    @Test
+    @WithMockUser
+    @SuppressWarnings("unchecked")
+    void dqDoesNotPublishARateWhenTheOutlierObservationIsIncompleteOrInconsistent() throws Exception {
+        HashOperations<String, Object, Object> hash = mock(HashOperations.class);
+        when(stringRedisTemplate.opsForHash()).thenReturn(hash);
+        when(hash.entries(com.crypto.common.constants.RedisKeys.DQ_AVG_SCORE)).thenReturn(Map.of("a", "0.8"));
+        when(hash.multiGet(DqOutlierObservation.KEY, DqOutlierObservation.FIELDS))
+                .thenReturn(Arrays.asList("10", null), List.of("10", "11"));
+
+        for (int sample = 0; sample < 2; sample++) {
+            mockMvc.perform(get("/api/monitor/dq"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.avgScore").value(0.8))
+                    .andExpect(jsonPath("$.data.outlierRate").doesNotExist());
+        }
     }
 
     @Test
@@ -320,7 +378,7 @@ class MonitorControllerIntegrationTest {
                         0L,
                         0L,
                         new ReleaseGateService.CollectorLoadProfileCheck(
-                                "applied", true, "", "", 1_776_419_940_000L),
+                                "applied", true, "", "", 1_776_419_940_000L, true),
                         List.of()),
                 new ReleaseGateService.FreshnessCheck(
                         true,
@@ -495,29 +553,27 @@ class MonitorControllerIntegrationTest {
     @WithMockUser
     void dqRemediationShouldExposeCurrentCollectorPlan() throws Exception {
         when(dqIncidentMonitorService.getCurrentRemediationPlan()).thenReturn(new DqIncidentMonitorService.DqRemediationPlan(
-                true,
-                "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS",
-                "SYMBOL",
-                "ALERT",
-                "BYBIT",
-                List.of("BTC-USDT", "ETH-USDT"),
-                true,
-                false,
-                "dqIncident=ALERT,exchange=BYBIT",
-                "quarantineBurst=23/20",
-                23L,
-                "INVALID_PRICE",
-                300_000L,
-                1_776_420_000_000L,
-                1_776_420_300_000L,
-                List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L))));
+                new DqRemediationControl(DqRemediationControl.PROTOCOL_VERSION,
+                DqMeasureFixtures.measures("BYBIT", List.of("BTC-USDT", "ETH-USDT"), true, false, 1_776_420_000_000L, 1_776_420_300_000L), "dqIncident=ALERT,exchange=BYBIT", "ALERT", 1_776_420_000_000L, 1_776_420_000_000L, 1_776_420_300_000L),
+                "quarantineBurst=23/20", 23L, "INVALID_PRICE", List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L)), DqIncidentMonitorService.RemediationOrigin.AUTOMATIC,
+                new DqRemediationEvidence(DqRemediationEvidence.Pressure.ACTIVE,
+                        DqRemediationEvidence.Targets.NOT_REQUIRED, "BYBIT")));
 
         mockMvc.perform(get("/api/monitor/dq/remediation"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.active").value(true))
                 .andExpect(jsonPath("$.data.action").value("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"))
-                .andExpect(jsonPath("$.data.exchange").value("BYBIT"))
+                .andExpect(jsonPath("$.data.protocolVersion").value(2))
+                .andExpect(jsonPath("$.data.exchange").value(""))
+                .andExpect(jsonPath("$.data.scope").value("MULTIPLE"))
+                .andExpect(jsonPath("$.data.measures[0].kind").value("SUPPRESS_SYMBOLS"))
+                .andExpect(jsonPath("$.data.measures[0].exchange").value("BYBIT"))
+                .andExpect(jsonPath("$.data.measures[0].suppressedSymbols[0]").value("BTC-USDT"))
+                .andExpect(jsonPath("$.data.measures[0].issuedAt").value(1_776_420_000_000L))
+                .andExpect(jsonPath("$.data.measures[0].expireAt").value(1_776_420_300_000L))
+                .andExpect(jsonPath("$.data.measures[1].kind").value("REDUCE_LOAD"))
+                .andExpect(jsonPath("$.data.control").doesNotExist())
                 .andExpect(jsonPath("$.data.forceLoadShedding").value(true));
     }
 
@@ -573,6 +629,22 @@ class MonitorControllerIntegrationTest {
                 .andExpect(jsonPath("$.data[0].action").value("PAUSE_EXCHANGE_AND_REDUCE_LOAD"))
                 .andExpect(jsonPath("$.data[0].scope").value("EXCHANGE"))
                 .andExpect(jsonPath("$.data[0].pauseExchange").value(true));
+    }
+
+    @Test
+    @WithMockUser(roles = "OPS")
+    void unconfirmedManualWriteReturnsUnavailableRatherThanAnAppliedResponse() throws Exception {
+        when(dqIncidentMonitorService.applyManualOverride(any())).thenThrow(new com.crypto.api.exception.BusinessException(
+                com.crypto.api.exception.BizCode.SERVICE_UNAVAILABLE, "请求可能已生效，但关联状态尚未确认；请刷新核对后再操作"));
+        mockMvc.perform(post("/api/monitor/dq/remediation/manual").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"note":"synthetic containment","ticketId":"CASE-1","exchange":"BINANCE",
+                                 "suppressedSymbols":["BTC-USDT"],"forceLoadShedding":true,"holdMs":60000}
+                                """))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(10004))
+                .andExpect(jsonPath("$.message").value("请求可能已生效，但关联状态尚未确认；请刷新核对后再操作"))
+                .andExpect(jsonPath("$.data").doesNotExist());
     }
 
     @Test
@@ -702,6 +774,16 @@ class MonitorControllerIntegrationTest {
     @WithMockUser
     void dqOperatorRecordsAreForbiddenToRegularUsers(String path) throws Exception {
         mockMvc.perform(get(path)).andExpect(status().isForbidden());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/api/monitor/dq/remediation/manual", "/api/monitor/dq/remediation/manual/release",
+            "/api/monitor/dq/incident/ack"})
+    @WithMockUser
+    void dqWriteOperationsAreForbiddenToRegularUsers(String path) throws Exception {
+        mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
     }
 
     @Test

@@ -13,6 +13,7 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -133,7 +134,7 @@ public class BinanceDepthWebSocketClient extends WebSocketClient {
 
         return DepthEvent.builder()
                 .symbol(SymbolUtils.normalizeSymbol(sourceSymbol))
-                .sourceSymbol(sourceSymbol.toUpperCase())
+                .sourceSymbol(sourceSymbol.toUpperCase(Locale.ROOT))
                 .exchange("binance")
                 .eventTime(eventTime != null ? eventTime : now)
                 .eventTimeSource(eventTime != null ? "EXCHANGE" : "RECEIVED")

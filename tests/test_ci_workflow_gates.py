@@ -69,22 +69,11 @@ def test_ci_runs_repository_governance_tests():
     )
 
 
-def test_ci_qualifies_mysql_migrations_with_dedicated_principal_and_multiarch_base():
-    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    migrator = (ROOT / "docker" / "mysql" / "Dockerfile.migrator").read_text(
-        encoding="utf-8"
-    )
-
-    assert "CREATE USER 'migration_runner'@'%'" in workflow
-    assert "GRANT ALL PRIVILEGES ON crypto_analysis.*" in workflow
-    assert "-e FLYWAY_USER=migration_runner" in workflow
-    assert "-e FLYWAY_USER=root" not in workflow
-    assert "--platform linux/amd64,linux/arm64" in workflow
-    assert (
-        "flyway/flyway:13.2.0-alpine@"
-        "sha256:f3b8f682e55a0cde89a13ad432e27f9df75902da50bc9a205344475756936ae0"
-        in migrator
-    )
+def test_ci_runs_real_database_initialization():
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "MysqlInitializationIntegrationTest test" in workflow
+    assert "ClickHouse clean initialization integration gate" in workflow
+    assert "docker/clickhouse/init-schema.sh:/docker-entrypoint-initdb.d/" in workflow
 
 
 def test_ci_provides_local_discovery_for_offline_kubectl_client_dry_runs():
@@ -118,8 +107,14 @@ def test_offline_kubectl_validation_uses_pinned_openapi_and_negative_probe():
     )
     assert 'path == "/openapi/v2"' in discovery
     assert "OPENAPI_SHA256" in discovery
-    assert "unknownFieldMustBeRejected" in workflow
-    assert workflow.count("strict validation accepted an unknown Kubernetes field") == 2
+    assert workflow.count('unknown field "unknownFieldMustBeRejected"') == 3
+    assert workflow.count("strict validation did not reject the unknown Kubernetes field") == 2
+    assert "strict validation did not reject the GatewayClass controllerName type" in workflow
+    assert (
+        "'GatewayClass', 'Gateway', 'HTTPRoute', 'BackendTrafficPolicy', 'Certificate'"
+        in workflow
+    )
+    assert workflow.count("'--crd-schema-dir'") == 2
 
 
 def test_windows_script_gate_pins_kubectl_and_forbids_powershell_skips():
@@ -128,7 +123,9 @@ def test_windows_script_gate_pins_kubectl_and_forbids_powershell_skips():
     assert "script-gates:" in workflow
     assert "runs-on: windows-latest" in workflow
     assert "Azure/setup-kubectl@c0c8b32d33a5244f1e5947304550403b63930415" in workflow
-    assert "version: 'v1.33.3'" in workflow
+    assert "version: 'v1.36.1'" in workflow
+    assert "538f4229eee91a17b34724da7daade7687393d6988e33b723c6c306572c13900" in workflow
+    assert "$version.kustomizeVersion -cne 'v5.8.1'" in workflow
     assert "unexpected kubectl version" in workflow
     assert workflow.count("CRYPTO_REQUIRE_PWSH: '1'") == 2
     assert "name: Pinned kubectl production overlay render" in workflow
@@ -160,13 +157,15 @@ def test_surefire_preserves_jacoco_agent_instead_of_overwriting_argline():
     """Mockito/ByteBuddy agent 必须追加到 JaCoCo 生成的 argLine。"""
     root_pom = (ROOT / "pom.xml").read_text(encoding="utf-8")
 
-    assert "<argLine>@{argLine} -javaagent:" in root_pom
+    assert '<argLine>@{argLine} "-javaagent:' in root_pom
 
 
 def test_ci_runs_one_java_reactor_install_with_coverage_and_spotbugs_ratchets():
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
-    assert "run: mvn clean install" in workflow
+    install = 'mvn clean install "-Dbuild.revision=$revision"'
+    assert workflow.count(install) == 1
+    assert workflow.index("python3 tools/quality/bootstrap_mybatis_backport.py") < workflow.index(install)
     assert "mvn -pl crypto-api-service -am test" not in workflow
     assert "mvn -pl crypto-collector -am test" not in workflow
     assert "mvn -pl crypto-flink-jobs -am test" not in workflow
@@ -182,16 +181,18 @@ def test_ci_enforces_declared_frontend_and_python_static_quality_gates():
     # C-15 / N-19：重建后的 lint 脚本名为 lint（lint:check 已不存在，CI 原先在这一步失败）
     assert "npm run lint\n" in workflow
     assert "npm run format:check" in workflow
-    assert "python -m pip install uv==0.12.3" in workflow
-    assert "uv sync --frozen --extra dev" in workflow
+    assert "python -m pip install uv==0.12.19" in workflow
+    assert "uv sync --locked --extra dev" in workflow
     assert "crypto-cognition-py/pyproject.toml" in workflow
+    assert "uv audit --project crypto-cognition-py --locked" in workflow
+    assert "uv audit --project crypto-cognition-sdk --locked" in workflow
     assert "uv run --frozen --extra dev ruff check src tests promptfoo" in workflow
     assert (
         "uv run --frozen --extra dev ruff format --check src tests promptfoo"
         in workflow
     )
-    assert "python -m ruff check src tests examples" in workflow
-    assert "python -m ruff format --check src tests examples" in workflow
+    assert "uv run --frozen --extra dev ruff check src tests examples" in workflow
+    assert "uv run --frozen --extra dev ruff format --check src tests examples" in workflow
     assert "python tools/quality/source_conventions.py" in workflow
 
 

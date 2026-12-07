@@ -5,6 +5,7 @@ import com.crypto.flink.job.CrossExchangeArbitrageJob.ArbitrageAlert;
 import com.crypto.flink.job.CrossExchangeArbitrageJob.SpreadMonitorFunction;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.streaming.api.operators.KeyedProcessOperator;
+import org.apache.flink.streaming.api.watermark.Watermark;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 import org.apache.flink.streaming.util.KeyedOneInputStreamOperatorTestHarness;
 import org.junit.jupiter.api.AfterEach;
@@ -34,16 +35,10 @@ import static org.junit.jupiter.api.Assertions.*;
 public class CrossExchangeArbitrageJobTest {
 
     private KeyedOneInputStreamOperatorTestHarness<String, TradeEvent, ArbitrageAlert> testHarness;
-    private SpreadMonitorFunction monitorFunction;
 
     @BeforeEach
     void setUp() throws Exception {
-        // 设置阈值为 0.3% (0.003)，最小持续时间为 5秒 (5000ms)
-        monitorFunction = new SpreadMonitorFunction(0.003, 5000);
-        KeyedProcessOperator<String, TradeEvent, ArbitrageAlert> operator = new KeyedProcessOperator<>(monitorFunction);
-        
-        // 仿真流的主键为 symbol, 类型为 Types.STRING
-        testHarness = new KeyedOneInputStreamOperatorTestHarness<>(operator, TradeEvent::getSymbol, Types.STRING);
+        testHarness = newHarness();
         testHarness.open();
     }
 
@@ -236,9 +231,77 @@ public class CrossExchangeArbitrageJobTest {
         assertEquals(2, alerts.size(), "由于 stale 机制清除并重新开启了 Episode，应当触发第 2 次报警");
     }
 
-    /**
-     * 辅助工具方法：从 Flink 仿真输出队列中提取并转换所有的 ArbitrageAlert 主流输出对象
-     */
+    @Test
+    void preservesEpisodeAcrossCommitWaitAndCheckpointRestore() throws Exception {
+        long start = 1_710_000_000_000L;
+        testHarness.setStateTtlProcessingTime(0L);
+        processQuote(testHarness, start, "BINANCE", "10000");
+        processQuote(testHarness, start + 1_000L, "OKX", "10040");
+        var snapshot = testHarness.snapshot(1L, 1L);
+
+        try (var restored = newHarness()) {
+            restored.initializeState(snapshot);
+            restored.open();
+            assertEquals(1, restored.numEventTimeTimers());
+            restored.setProcessingTime(120_001L);
+            restored.setStateTtlProcessingTime(120_001L);
+            processQuote(restored, start + 6_000L, "OKX", "10040");
+            List<ArbitrageAlert> alerts = extractAlerts(restored.getOutput());
+            assertEquals(1, alerts.size());
+            assertEquals(start + 6_000L, alerts.getFirst().getDetectedAt());
+            assertEquals(5_000L, alerts.getFirst().getDurationMs());
+
+            restored.setProcessingTime(240_002L);
+            restored.setStateTtlProcessingTime(240_002L);
+            processQuote(restored, start + 7_000L, "BINANCE", "10000");
+            processQuote(restored, start + 8_000L, "OKX", "10040");
+            processQuote(restored, start + 13_000L, "OKX", "10040");
+            assertEquals(1, extractAlerts(restored.getOutput()).size());
+            assertEquals(1, restored.numEventTimeTimers());
+        }
+    }
+
+    @Test
+    void cleansAtWatermarkBoundaryAndAcceptsOnlyStillFreshLateQuotes() throws Exception {
+        long start = 1_710_000_000_000L;
+        processQuote(testHarness, start, "BINANCE", "10000");
+        processQuote(testHarness, start + 1_000L, "OKX", "10040");
+
+        testHarness.processWatermark(new Watermark(start + 11_000L));
+        assertEquals(1, testHarness.numEventTimeTimers());
+        testHarness.processWatermark(new Watermark(start + 11_001L));
+        assertEquals(0, testHarness.numEventTimeTimers());
+        processQuote(testHarness, start + 1_000L, "OKX", "10040");
+        assertEquals(0, testHarness.numEventTimeTimers());
+
+        processQuote(testHarness, start + 2_000L, "BINANCE", "10000");
+        assertEquals(1, testHarness.numEventTimeTimers());
+        processQuote(testHarness, start + 12_000L, "OKX", "10040");
+        processQuote(testHarness, start + 13_000L, "BINANCE", "10000");
+        processQuote(testHarness, start + 17_000L, "OKX", "10040");
+        List<ArbitrageAlert> alerts = extractAlerts(testHarness.getOutput());
+        assertEquals(1, alerts.size());
+        assertEquals(start + 17_000L, alerts.getFirst().getDetectedAt());
+    }
+
+    private static KeyedOneInputStreamOperatorTestHarness<String, TradeEvent, ArbitrageAlert> newHarness()
+            throws Exception {
+        var operator = new KeyedProcessOperator<>(new SpreadMonitorFunction(0.003, 5_000L));
+        return new KeyedOneInputStreamOperatorTestHarness<>(operator, TradeEvent::getSymbol, Types.STRING);
+    }
+
+    private static void processQuote(KeyedOneInputStreamOperatorTestHarness<String, TradeEvent, ArbitrageAlert> harness,
+                                     long eventTime, String exchange, String price) throws Exception {
+        TradeEvent event = TradeEvent.builder()
+                .symbol("BTC-USDT")
+                .sourceExchange(exchange)
+                .price(new BigDecimal(price))
+                .eventTime(eventTime)
+                .build();
+        harness.processElement(event, eventTime);
+    }
+
+    /** 从 Flink 仿真输出队列中提取主流预警。 */
     private List<ArbitrageAlert> extractAlerts(ConcurrentLinkedQueue<Object> output) {
         List<ArbitrageAlert> alerts = new ArrayList<>();
         for (Object obj : output) {

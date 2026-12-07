@@ -1,14 +1,13 @@
 package com.crypto.api.service.kpi;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.cognition.logging.CognitionKpiResponse;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /** 查询用户决策反馈指标。 */
-@Slf4j
 @Component
 public class FeedbackKpiQuery {
 
@@ -21,11 +20,11 @@ public class FeedbackKpiQuery {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
     }
 
-    public CognitionKpiResponse query() {
-        return queryFeedbackKpi();
+    public CognitionKpiResponse query(long tenantId) {
+        return queryFeedbackKpi(tenantId);
     }
 
-    private CognitionKpiResponse queryFeedbackKpi() {
+    private CognitionKpiResponse queryFeedbackKpi(long tenantId) {
         String sql = "SELECT " +
                 "    median(decision_latency_ms) as mttd_ms, " +
                 "    count() as total_decisions, " +
@@ -34,7 +33,7 @@ public class FeedbackKpiQuery {
                 "    countIf(decision_action = 'UNSURE' OR decision_action = 'HOLD') as unsure_count, " +
                 "    if(count() = 0, 0.0, toFloat64(countIf(decision_action = 'ACCEPT')) / count()) " +
                 "      as accepted_recommendation_rate " +
-                "  FROM cog_feedback_log";
+                "  FROM cog_feedback_log WHERE tenant_id = ?";
 
         try {
             return clickHouseJdbcTemplate.query(sql, rs -> {
@@ -50,11 +49,9 @@ public class FeedbackKpiQuery {
                             .build();
                 }
                 return emptyCognitionKpi();
-            });
-        } catch (Exception e) {
-            log.warn("从 ClickHouse 查询追因反馈 KPI 指标失败，反馈指标降级为 0: reason={}",
-                    exceptionType(e));
-            return emptyCognitionKpi();
+            }, tenantId);
+        } catch (RuntimeException failure) {
+            throw new ClickHouseQueryException("queryFeedbackKpi", failure);
         }
     }
 
@@ -71,7 +68,4 @@ public class FeedbackKpiQuery {
                 .build();
     }
 
-    private static String exceptionType(Throwable failure) {
-        return failure == null ? "UnknownFailure" : failure.getClass().getSimpleName();
-    }
 }

@@ -3,10 +3,12 @@ package com.crypto.collector.service;
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
-import com.crypto.common.utils.JsonUtil;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -34,6 +36,63 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class DataCollectorServiceSwitchTest {
+    private enum ReadFailure { UNAVAILABLE, MALFORMED_JSON, INCOMPLETE_RELEASE, DUPLICATE_ACTIVE }
+
+    @Test
+    void aControlReadFailureAtTheOriginalDeadlineRestoresTheConfiguredProfile() {
+        ReflectionTestUtils.setField(service, "loadSheddingEnabled", false);
+        long now = System.currentTimeMillis();
+        var expired = DqRemediationCommand.fromPayload(DqRemediationFixtures.complete(Map.of("active", true, "expireAt", now - 1L,
+                "action", "SUPPRESS_SYMBOLS", "exchange", "BINANCE", "suppressedSymbols", List.of("BTC-USDT"),
+                "updatedAt", now - 20_000L)), now - 10_000L);
+        ReflectionTestUtils.setField(service, "currentDqRemediation", expired);
+        ReflectionTestUtils.setField(service, "activeBinanceSymbols", List.of("ethusdt"));
+        when(stringValueOperations.get("control:collector:dq:remediation:current"))
+                .thenThrow(new IllegalStateException("synthetic unavailable control"));
+        service.reconcileLoadShedding();
+        Assertions.assertEquals(List.of("btcusdt", "ethusdt"), service.getActiveBinanceSymbols());
+        var current = (DqRemediationCommand) ReflectionTestUtils.getField(service, "currentDqRemediation");
+        Assertions.assertNotNull(current);
+        Assertions.assertFalse(current.active());
+        Assertions.assertEquals(DqRemediationCommand.ReadStatus.UNAVAILABLE, current.readStatus());
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReadFailure.class)
+    void failedOrMalformedControlReadKeepsConfirmedSuppressionUntilItsOriginalDeadline(ReadFailure failure) {
+        ReflectionTestUtils.setField(service, "loadSheddingEnabled", false);
+        var registry = new SimpleMeterRegistry();
+        service.setLoadProfileMetrics(new CollectorLoadProfileMetrics(registry));
+        long deadline = System.currentTimeMillis() + 120_000L;
+        String valid = DqRemediationFixtures.json(Map.of(
+                "active", true, "action", "SUPPRESS_SYMBOLS", "exchange", "BINANCE", "scope", "SYMBOL",
+                "suppressedSymbols", List.of("BTC-USDT"), "expireAt", deadline, "updatedAt", System.currentTimeMillis()));
+        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(valid);
+        service.reconcileLoadShedding();
+        Assertions.assertEquals(List.of("ethusdt"), service.getActiveBinanceSymbols());
+        if (failure == ReadFailure.UNAVAILABLE) when(stringValueOperations.get("control:collector:dq:remediation:current"))
+                .thenThrow(new IllegalStateException("synthetic unavailable control"));
+        else when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(switch (failure) {
+            case MALFORMED_JSON -> "{broken";
+            case INCOMPLETE_RELEASE -> "{\"active\":false}";
+            case DUPLICATE_ACTIVE -> valid.substring(0, valid.length() - 1) + ",\"active\":false}";
+            case UNAVAILABLE -> throw new IllegalStateException("Unavailable reads use the exception stub");
+        });
+        service.reconcileLoadShedding();
+        service.reconcileLoadShedding();
+        var retained = (DqRemediationCommand) ReflectionTestUtils.getField(service, "currentDqRemediation");
+        Assertions.assertNotNull(retained);
+        Assertions.assertTrue(retained.active());
+        Assertions.assertEquals(deadline, retained.expireAt());
+        Assertions.assertEquals(DqRemediationCommand.ReadStatus.UNAVAILABLE, retained.readStatus());
+        Assertions.assertEquals(List.of("ethusdt"), service.getActiveBinanceSymbols());
+        Assertions.assertEquals(2.0d, registry.counter("collector.remediation.read.failures").count());
+        Assertions.assertFalse(retained.afterReadFailure(deadline).active());
+        if (failure == ReadFailure.UNAVAILABLE) org.mockito.Mockito.doReturn(null).when(stringValueOperations).get("control:collector:dq:remediation:current");
+        else when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(null);
+        service.reconcileLoadShedding();
+        Assertions.assertEquals(List.of("btcusdt", "ethusdt"), service.getActiveBinanceSymbols());
+    }
 
     @Mock
     private BinanceEndpointManager binanceEndpointManager;
@@ -56,8 +115,8 @@ class DataCollectorServiceSwitchTest {
     @Mock
     private DataCollectorService.SubscriptionSwitcher subscriptionSwitcher;
 
-    @Mock
-    private CollectorLoadProfileMetrics loadProfileMetrics;
+    @org.mockito.Spy
+    private CollectorLoadProfileMetrics loadProfileMetrics = new CollectorLoadProfileMetrics(new SimpleMeterRegistry());
 
     private DataCollectorService service;
 
@@ -193,7 +252,7 @@ class DataCollectorServiceSwitchTest {
     @Test
     void reconcileLoadSheddingShouldApplyExternalSuppressionWithoutForcingGlobalLoadShedding() throws Exception {
         ReflectionTestUtils.setField(service, "loadSheddingEnabled", false);
-        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(JsonUtil.toJson(Map.of(
+        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(DqRemediationFixtures.json(Map.of(
                 "active", true,
                 "action", "SUPPRESS_SYMBOLS",
                 "exchange", "BINANCE",
@@ -218,7 +277,7 @@ class DataCollectorServiceSwitchTest {
     @Test
     void reconcileLoadSheddingShouldForceReducedProfileWhenExternalRemediationRequiresIt() throws Exception {
         ReflectionTestUtils.setField(service, "loadSheddingEnabled", false);
-        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(JsonUtil.toJson(Map.of(
+        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(DqRemediationFixtures.json(Map.of(
                 "active", true,
                 "action", "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS",
                 "exchange", "BYBIT",
@@ -243,7 +302,7 @@ class DataCollectorServiceSwitchTest {
     @Test
     void reconcileLoadSheddingShouldPauseExchangeWhenRemediationRequiresFullExchangeStop() throws Exception {
         ReflectionTestUtils.setField(service, "loadSheddingEnabled", false);
-        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(JsonUtil.toJson(Map.ofEntries(
+        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(DqRemediationFixtures.json(Map.ofEntries(
                 Map.entry("active", true),
                 Map.entry("action", "PAUSE_EXCHANGE_AND_REDUCE_LOAD"),
                 Map.entry("scope", "EXCHANGE"),
@@ -272,10 +331,12 @@ class DataCollectorServiceSwitchTest {
         configureActiveProfile(jsonService);
         ReflectionTestUtils.setField(jsonService, "loadSheddingEnabled", false);
         when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn("""
-                {"active":true,"action":"SUPPRESS_SYMBOLS","exchange":"BINANCE",
+                {"protocolVersion":2,"measures":[{"kind":"SUPPRESS_SYMBOLS","exchange":"BINANCE",
+                 "suppressedSymbols":["BTC-USDT"],"issuedAt":1700000000000,"expireAt":4102444800000}],
+                 "active":true,"action":"SUPPRESS_SYMBOLS","scope":"SYMBOL","exchange":"BINANCE","pauseExchange":false,
                  "suppressedSymbols":["BTC-USDT"],"forceLoadShedding":false,
                  "reason":"dqIncident=WATCH,exchange=BINANCE","incidentStatus":"WATCH",
-                 "expireAt":4102444800000,"updatedAt":1700000000000}
+                 "expireAt":4102444800000,"updatedAt":1700000000000,"evaluatedAt":1700000000000}
                 """);
 
         jsonService.reconcileLoadShedding();

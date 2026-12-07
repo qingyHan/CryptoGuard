@@ -4,6 +4,8 @@ x-default-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
+x-flink-runtime-image: &flink-runtime-image crypto-flink-runtime:2.0.2-java21.0.13.1_2-log4j2.25.6
+
 services:
   # ========================================
   # Kafka 7.8.0
@@ -61,7 +63,7 @@ services:
     container_name: crypto-kafka-topic-init
     command: ["bash", "/scripts/init-topics.sh"]
     environment:
-      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
     volumes:
       - ./docker/kafka/init-topics.sh:/scripts/init-topics.sh:ro
     networks:
@@ -82,6 +84,8 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
+      MYSQL_MIGRATION_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}
+      MYSQL_MIGRATION_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}
       MYSQL_DATABASE: crypto_analysis
       TZ: Asia/Shanghai
       LANG: C.UTF-8
@@ -89,11 +93,8 @@ services:
       - "127.0.0.1:23307:3306"
     volumes:
       - mysql-data:/var/lib/mysql
-      # Database/schema DDL and application principals are provisioned by the
-      # one-shot mysql-principal-init and mysql-migrator services below. Keeping
-      # the server entrypoint free of project scripts makes a fresh-volume
-      # bootstrap deterministic and avoids requiring migration credentials in
-      # the database container itself.
+      - ./docker/mysql/init-schema.sh:/docker-entrypoint-initdb.d/20-cryptoguard.sh:ro
+      - ./docker/mysql/init/schema.sql:/opt/cryptoguard/schema.sql:ro
     command: >
       --default-authentication-plugin=mysql_native_password 
       --character-set-server=utf8mb4 
@@ -103,41 +104,13 @@ services:
       - crypto-network
     healthcheck:
       test:
-        [
-          "CMD",
-          "mysql",
-          "-u",
-          "root",
-          "-p${MYSQL_ROOT_PASSWORD}",
-          "-e",
-          "SELECT 1",
-        ]
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$$MYSQL_APP_PASSWORD" mysql --host=mysql --user=crypto_app
+          --database="$$MYSQL_DATABASE" --execute='SELECT 1 FROM v_unread_alerts_summary LIMIT 0'
       interval: 10s
       timeout: 5s
       retries: 10
-    logging: *default-logging
-
-  mysql-principal-init:
-    image: mysql:8.0
-    container_name: crypto-mysql-principal-init
-    environment:
-      MYSQL_HOST: mysql
-      MYSQL_PORT: 3306
-      MYSQL_DATABASE: crypto_analysis
-      MYSQL_ADMIN_USER: root
-      MYSQL_ADMIN_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_MIGRATION_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}
-      MYSQL_MIGRATION_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}
-      MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
-    entrypoint: ["/bin/sh", "/usr/local/bin/reconcile-app-principal.sh"]
-    volumes:
-      - ./docker/mysql/init/reconcile-app-principal.sh:/usr/local/bin/reconcile-app-principal.sh:ro
-    networks:
-      - crypto-network
-    depends_on:
-      mysql:
-        condition: service_healthy
-    restart: "no"
     logging: *default-logging
 
   # ========================================
@@ -158,38 +131,22 @@ services:
       - "127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      # 首次启动时自动执行 /docker-entrypoint-initdb.d/*.sql：启用 pgvector 扩展 + 建 cog_case_library
+      # 空卷首次启动时建立向量案例库、对话会话和检查点。
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
     networks:
       - crypto-network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d crypto_analysis"]
+      test:
+        - CMD-SHELL
+        - >-
+          [ "$$(PGPASSWORD="$$POSTGRES_PASSWORD" psql --host=postgres --username="$$POSTGRES_USER"
+          --dbname="$$POSTGRES_DB" --tuples-only --no-align --command="SELECT
+          to_regclass('public.cog_case_library') IS NOT NULL AND
+          to_regclass('public.cog_chat_turn') IS NOT NULL AND
+          to_regclass('ai_checkpoint.checkpoints') IS NOT NULL")" = t ]
       interval: 10s
       timeout: 5s
       retries: 5
-    logging: *default-logging
-
-  # ========================================
-  # MySQL Schema Migrator（Flyway；有序版本迁移，禁止自动 baseline/repair）
-  # ========================================
-  mysql-migrator:
-    build:
-      context: .
-      dockerfile: docker/mysql/Dockerfile.migrator
-    image: crypto-mysql-migrator:1.0.0
-    container_name: crypto-mysql-migrator
-    environment:
-      FLYWAY_URL: jdbc:mysql://mysql:3306/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true
-      FLYWAY_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}
-      FLYWAY_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}
-    networks:
-      - crypto-network
-    depends_on:
-      mysql:
-        condition: service_healthy
-      mysql-principal-init:
-        condition: service_completed_successfully
-    restart: "no"
     logging: *default-logging
 
   # ========================================
@@ -209,37 +166,25 @@ services:
       - "127.0.0.1:${CLICKHOUSE_NATIVE_HOST_PORT:-19001}:9000"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
+      - ./docker/clickhouse/init-schema.sh:/docker-entrypoint-initdb.d/20-cryptoguard.sh:ro
+      - ./docker/clickhouse/init/schema-00-layered.sql:/opt/cryptoguard/schema.sql:ro
       - ./docker/clickhouse/users.d/default-user-overrides.xml:/etc/clickhouse-server/users.d/zz-default-user-overrides.xml:ro
-      # MergeTree 启动容错（broken parts 阈值放宽到 500，防硬重启卡死整表/全库元数据查询）
-      - ./docker/clickhouse/config.d/merge_tree.xml:/etc/clickhouse-server/config.d/zz-merge-tree.xml:ro
       # Docker Desktop 小内存环境下让全局 MemoryTracker 周期性与实际 RSS 对齐，
       # 避免 tracker 长时间虚高后拒绝轻量 JDBC 连接和后台 merge。
       - ./docker/clickhouse/config.d/local_memory.xml:/etc/clickhouse-server/config.d/zz-local-memory.xml:ro
     networks:
       - crypto-network
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://clickhouse:8123/ping"]
+      test:
+        - CMD-SHELL
+        - >-
+          wget --spider -q http://clickhouse:8123/ping &&
+          [ "$$(clickhouse-client --host clickhouse --database "$$CLICKHOUSE_DB"
+          --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD"
+          --query 'EXISTS TABLE v_ads_feature_snapshot_at')" = 1 ]
       interval: 10s
       timeout: 5s
       retries: 5
-    logging: *default-logging
-
-  clickhouse-migrator:
-    build:
-      context: .
-      dockerfile: docker/clickhouse/Dockerfile.migrator
-    container_name: crypto-clickhouse-migrator
-    environment:
-      CLICKHOUSE_HOST: clickhouse
-      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-crypto_data}
-      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
-    networks:
-      - crypto-network
-    depends_on:
-      clickhouse:
-        condition: service_healthy
-    restart: "no"
     logging: *default-logging
 
   # ========================================
@@ -287,7 +232,7 @@ services:
     build:
       context: ./docker/flink
       dockerfile: Dockerfile
-    image: crypto-flink-runtime:2.0.0-java21
+    image: *flink-runtime-image
     container_name: crypto-flink-volume-init
     user: "0:0"
     entrypoint: ["/bin/sh", "-c"]
@@ -309,7 +254,7 @@ services:
     build:
       context: ./docker/flink
       dockerfile: Dockerfile
-    image: crypto-flink-runtime:2.0.0-java21
+    image: *flink-runtime-image
     container_name: crypto-flink-jobmanager
     # machine 重启后自动恢复 Flink 流处理层，避免数据管道停摆
     restart: unless-stopped
@@ -322,8 +267,8 @@ services:
       - ./crypto-flink-jobs/target:/opt/flink/usrlib
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
       - ./docker/flink/log4j-console.properties:/opt/flink/conf/log4j-console.properties:ro
-      - flink-checkpoints:/opt/flink/checkpoints:U
-      - flink-savepoints:/opt/flink/savepoints:U
+      - flink-checkpoints:/opt/flink/checkpoints
+      - flink-savepoints:/opt/flink/savepoints
     deploy:
       resources:
         limits:
@@ -334,6 +279,8 @@ services:
     networks:
       - crypto-network
     depends_on:
+      clickhouse:
+        condition: service_healthy
       flink-volume-init:
         condition: service_completed_successfully
       kafka:
@@ -342,8 +289,6 @@ services:
         condition: service_completed_successfully
       mysql:
         condition: service_healthy
-      clickhouse-migrator:
-        condition: service_completed_successfully
       redis:
         condition: service_healthy
     logging: *default-logging
@@ -352,7 +297,7 @@ services:
   # Flink TaskManager (Flink 2.0 + Java 21 官方镜像)
   # ========================================
   flink-taskmanager:
-    image: crypto-flink-runtime:2.0.0-java21
+    image: *flink-runtime-image
     container_name: crypto-flink-taskmanager
     restart: unless-stopped
     command: taskmanager
@@ -363,8 +308,8 @@ services:
     volumes:
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
       - ./docker/flink/log4j-console.properties:/opt/flink/conf/log4j-console.properties:ro
-      - flink-checkpoints:/opt/flink/checkpoints:U
-      - flink-savepoints:/opt/flink/savepoints:U
+      - flink-checkpoints:/opt/flink/checkpoints
+      - flink-savepoints:/opt/flink/savepoints
     deploy:
       resources:
         limits:
@@ -385,7 +330,7 @@ services:
     logging: *default-logging
 
   flink-taskmanager-2:
-    image: crypto-flink-runtime:2.0.0-java21
+    image: *flink-runtime-image
     container_name: crypto-flink-taskmanager-2
     # The second worker is an explicit scale-out option. Keeping it outside the
     # default profile prevents a low-memory workstation from starting two JVMs.
@@ -399,8 +344,8 @@ services:
     volumes:
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
       - ./docker/flink/log4j-console.properties:/opt/flink/conf/log4j-console.properties:ro
-      - flink-checkpoints:/opt/flink/checkpoints:U
-      - flink-savepoints:/opt/flink/savepoints:U
+      - flink-checkpoints:/opt/flink/checkpoints
+      - flink-savepoints:/opt/flink/savepoints
     deploy:
       resources:
         limits:
@@ -425,14 +370,14 @@ services:
   # 守护模式下周期检查 RUNNING 作业数，JobManager 重启/作业丢失后自动补提。
   # ========================================
   flink-job-submitter:
-    image: crypto-flink-runtime:2.0.0-java21
+    image: *flink-runtime-image
     container_name: crypto-flink-job-submitter
     command: ["/bin/bash", "/opt/flink/scripts/submit-jobs.sh"]
     environment:
       FLINK_API: http://flink-jobmanager:8081
       FLINK_JOBMANAGER: flink-jobmanager:8081
       FLINK_JAR_PATH: /opt/flink/usrlib/crypto-flink-jobs-1.0.0-shaded.jar
-      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
       FEATURE_KLINE_TOPIC: ${FEATURE_KLINE_TOPIC:-crypto-kline}
       FEATURE_TIMEFRAMES: ${FEATURE_TIMEFRAMES:-1m}
       FEATURE_LOOKBACK_BARS: ${FEATURE_LOOKBACK_BARS:-120}
@@ -516,7 +461,7 @@ services:
       # 需要排查时用 LOGGING_LEVEL_COM_CRYPTO=DEBUG 临时调高。
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
       LOGGING_LEVEL_COM_CRYPTO: ${LOGGING_LEVEL_COM_CRYPTO:-INFO}
-      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
       # Redis配置 - 用于监控统计
       REDIS_HOST: redis
       REDIS_PORT: 6379
@@ -525,6 +470,7 @@ services:
       # 容器内访问 API 服务（用于符号映射）
       SYMBOL_MAPPING_API_URL: http://crypto-api:8080/api/internal/symbol-mappings
       SYMBOL_MAPPING_AUTH_TOKEN: ${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}
+      SOURCE_HEALTH_STALE_MS: ${SOURCE_HEALTH_STALE_MS:-180000}
       # Binance 主端点与 vision 备用端点使用同一来源身份；区域端点不作为 binance.com 的回退。
       BINANCE_WS_BASE_URL: wss://stream.binance.com:9443
       # /: depth collector is opt-in, but the runtime switch must reach the container.
@@ -604,6 +550,9 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
       # 人工受控训练默认关闭；启用仍只能注册 CANDIDATE，不会自动审批或晋升。
       CRYPTO_MODEL_TRAINING_ENABLED: ${CRYPTO_MODEL_TRAINING_ENABLED:-false}
+      MODEL_FEATURE_PROCESSING_DELAY_MS: ${MODEL_FEATURE_PROCESSING_DELAY_MS:-120000}
+      SOURCE_HEALTH_STALE_MS: ${SOURCE_HEALTH_STALE_MS:-180000}
+      SOURCE_HEALTH_MINOR_DEGRADED_RATIO: ${SOURCE_HEALTH_MINOR_DEGRADED_RATIO:-0.05}
       CRYPTO_MODEL_TRAINING_PYTHON_EXECUTABLE: ${CRYPTO_MODEL_TRAINING_PYTHON_EXECUTABLE:-/usr/local/bin/python3}
       CRYPTO_MODEL_TRAINING_ARTIFACT_ROOT: var/model-training
       CRYPTO_MODEL_TRAINING_TIMEOUT_MS: ${CRYPTO_MODEL_TRAINING_TIMEOUT_MS:-300000}
@@ -613,7 +562,7 @@ services:
       REDIS_PORT: 6379
       REDIS_PASSWORD: "${REDIS_PASSWORD}"
       # Kafka配置
-      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
       # JVM配置
       JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx1280m -XX:+UseG1GC}
       # 浏览器可访问的控制台地址；默认不配置，不从容器内地址推导。
@@ -641,7 +590,10 @@ services:
       COGNITION_PY_BASE_URL: ${COGNITION_PY_BASE_URL:-http://crypto-cognition-py:8090}
       COGNITION_PY_ENABLED: ${COGNITION_PY_ENABLED:-true}
       COGNITION_PY_TIMEOUT_MS: ${COGNITION_PY_TIMEOUT_MS:-60000}
+      COGNITION_CHAT_TURN_TIMEOUT_MS: ${COGNITION_CHAT_TURN_TIMEOUT_MS:-105000}
+      COGNITION_PY_STREAM_HANDSHAKE_TIMEOUT_MS: ${COGNITION_PY_STREAM_HANDSHAKE_TIMEOUT_MS:-${COGNITION_PY_TIMEOUT_MS:-60000}}
       COGNITION_PY_STREAM_IDLE_TIMEOUT_MS: ${COGNITION_PY_STREAM_IDLE_TIMEOUT_MS:-180000}
+      COGNITION_REPORT_RUN_TIMEOUT_MS: ${COGNITION_REPORT_RUN_TIMEOUT_MS:-${COGNITION_PY_TIMEOUT_MS:-60000}}
       COGNITION_PY_INTERNAL_TOKEN: ${COGNITION_PY_INTERNAL_TOKEN:?Set COGNITION_PY_INTERNAL_TOKEN in .env}
       COGNITION_PRINCIPAL_SIGNING_SECRET: ${COGNITION_PRINCIPAL_SIGNING_SECRET:?Set COGNITION_PRINCIPAL_SIGNING_SECRET in .env}
       COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION: ${COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION:-}
@@ -693,19 +645,15 @@ services:
       FUNDING_HISTORY_BASIS_WARNING_RATE: ${FUNDING_HISTORY_BASIS_WARNING_RATE:-0.005}
       FUNDING_HISTORY_BASIS_CRITICAL_RATE: ${FUNDING_HISTORY_BASIS_CRITICAL_RATE:-0.010}
     volumes:
-      - ./deploy/reports:/app/reports:U
-      - model-training-artifacts:/app/var/model-training:U
+      - ./deploy/reports:/app/reports:ro
+      - model-training-artifacts:/app/var/model-training
     networks:
       - crypto-network
     depends_on:
       mysql:
         condition: service_healthy
-      mysql-migrator:
-        condition: service_completed_successfully
       clickhouse:
         condition: service_healthy
-      clickhouse-migrator:
-        condition: service_completed_successfully
       redis:
         condition: service_healthy
       kafka:
@@ -743,6 +691,8 @@ services:
       ENV: ${COGNITION_PY_ENV:-dev}
       LOG_LEVEL: ${COGNITION_PY_LOG_LEVEL:-info}
       WORKERS: ${COGNITION_PY_WORKERS:-1}
+      COGNITION_PY_TIMEOUT_MS: ${COGNITION_PY_TIMEOUT_MS:-60000}
+      COGNITION_CHAT_TURN_TIMEOUT_MS: ${COGNITION_CHAT_TURN_TIMEOUT_MS:-105000}
       COGNITION_CEP_DEFAULT_SYMBOL: ${COGNITION_CEP_DEFAULT_SYMBOL:-BTC-USDT}
       COGNITION_CEP_DEFAULT_SEQUENCE_WINDOW_MINUTES: ${COGNITION_CEP_DEFAULT_SEQUENCE_WINDOW_MINUTES:-10}
       # LLM API (OpenAI-compatible)
@@ -798,8 +748,6 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
-      clickhouse-migrator:
-        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health', timeout=4)"]
@@ -810,8 +758,8 @@ services:
     logging: *default-logging
 
   # ========================================
-  # 前端服务 (Nginx + 多阶段构建)
-  # 无需本地 npm，Docker 自动构建前端
+  # 前端服务：Nginx 托管预构建的 dist。
+  # 本地入口按需构建 dist，发布构建使用已通过门禁的 dist。
   # ========================================
   crypto-frontend:
     build:

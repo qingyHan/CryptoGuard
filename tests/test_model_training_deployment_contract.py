@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import yaml
@@ -17,7 +18,8 @@ def test_api_image_packages_controlled_trainer_and_locked_runtime() -> None:
     )
 
     assert "COPY tools/model/requirements-runtime.lock" in dockerfile
-    assert "pip install --no-cache-dir --requirement" in dockerfile
+    assert "--require-hashes --only-binary=:all:" in dockerfile
+    assert "python3 -m pip check" in dockerfile
     assert (
         "COPY --chown=appuser:appgroup tools/model/train_signal_model.py" in dockerfile
     )
@@ -29,13 +31,21 @@ def test_api_image_packages_controlled_trainer_and_locked_runtime() -> None:
     assert "CRYPTO_MODEL_TRAINING_ENABLED=false" in dockerfile
     assert "RUN java -version >/dev/null 2>&1" in dockerfile
     assert "python3 /app/tools/model/train_signal_model.py --help" in dockerfile
-    assert "FROM python:3.12.11-slim-bookworm AS model-training-runtime" in dockerfile
-    assert dockerfile.rfind("FROM java-runtime AS api-runtime") > dockerfile.rfind(
-        "FROM python:3.12.11-slim-bookworm AS model-training-runtime"
+    python_base = re.search(
+        r"^FROM python:3\.12\.\d+-slim-bookworm@sha256:[a-f0-9]{64} AS model-training-runtime$",
+        dockerfile,
+        re.MULTILINE,
     )
+    assert python_base is not None
+    targets = re.findall(r"^FROM .+ AS ([\w-]+)$", dockerfile, re.MULTILINE)
+    assert targets[-1] == "api-runtime"
+
+    requirements = lock.replace("\\\n", "").splitlines()
+    entries = [line for line in requirements if line.strip() and not line.startswith("#")]
+    assert entries
     assert all(
-        line.startswith(("#", "\n")) or "==" in line
-        for line in lock.splitlines(keepends=True)
+        re.fullmatch(r"[\w-]+==[\w.]+(?:\s+--hash=sha256:[a-f0-9]{64})+", line)
+        for line in entries
     )
 
 
@@ -89,13 +99,26 @@ def test_required_ci_builds_api_image_and_smokes_packaged_trainer() -> None:
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
     assert "API image build and packaged trainer smoke" in workflow
+    assert 'mvn clean install "-Dbuild.revision=$revision"' in workflow
     assert "docker build --target api-runtime" in workflow
     assert "! command -v python3" in workflow
     assert "docker build --target model-training-runtime" in workflow
-    assert (
-        "docker run --rm --entrypoint /usr/local/bin/python3 crypto-api:model-training-ci "
-        "/app/tools/model/train_signal_model.py --help"
-    ) in workflow
+    for image in ("runtime-ci", "model-training-ci"):
+        assert (
+            f'bash tools/quality/verify_api_image_revision.sh "$revision" crypto-api:{image}'
+            in workflow
+        )
+    assert "docker run --rm --network none" in workflow
+    assert "--source synthetic" in workflow
+    assert "python3 /app/tools/model/verify_signal_model.py --strict" in workflow
+
+    backend_steps = yaml.safe_load(workflow)["jobs"]["backend"]["steps"]
+    audit = next(step["run"] for step in backend_steps if step.get("name") == "API runtime multi-architecture OCI audit")
+    assert "--platform linux/amd64,linux/arm64" in audit
+    assert 'scan_api_oci.py "$archive"' in audit
+    assert '--source-jar "${jars[0]}" --source-revision "$revision"' in audit
+    assert '--release-index-digest "$release_digest"' in audit
+    assert "raw-policy-exit.txt" in audit
 
 
 def test_kubernetes_keeps_training_disabled_with_writable_artifact_mount() -> None:

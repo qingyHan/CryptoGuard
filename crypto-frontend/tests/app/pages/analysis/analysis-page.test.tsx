@@ -1,11 +1,10 @@
-import 'vitest-canvas-mock'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { analysisQueries } from '@/domains/analysis'
-import { analysisCapture, envelopeOf } from '@test/fixtures/analysis'
+import { analysisCapture, envelopeOf, riskWithKnownPosition, riskWithUnknownPosition } from '@test/fixtures/analysis'
 import { installViewport } from '@test/intersection'
 import { respondWith } from '@test/msw/samples'
 import { server } from '@test/msw/server'
@@ -19,6 +18,7 @@ beforeAll(async () => {
     import('@/pages/analysis/QualitySection'),
     import('@/pages/analysis/AttributionSection'),
     import('@/shared/charts/chart-model'),
+    import('@/shared/ui/dialog/dialog-impl'),
   ])
 }, 30_000)
 
@@ -72,7 +72,7 @@ interface Served {
   asked: string[]
 }
 
-/** The workspace and every analysis read of BTC-USDT, as captured; records each path asked. */
+/** Serves the workspace and analysis of BTC-USDT, and records each requested path. */
 function serveAnalysis(options: { admin?: boolean } = {}): Served {
   const asked: string[] = []
   const record = (path: string, data: unknown) =>
@@ -87,7 +87,7 @@ function serveAnalysis(options: { admin?: boolean } = {}): Served {
     http.get('/api/market/kline', () => respondWith('market/kline.btc')),
     record('/api/analysis/report/:symbol', analysisCapture('report')),
     record('/api/analysis/timeframe/confluence', analysisCapture('confluence')),
-    record('/api/analysis/risk/decision', analysisCapture('risk')),
+    record('/api/analysis/risk/decision', riskWithUnknownPosition()),
     record('/api/analysis/model/signals', {
       timeframe: '1m',
       effectiveModel: 'rule-baseline',
@@ -126,7 +126,7 @@ describe('deep analysis', () => {
     await waitFor(() => {
       expect(within(band).getByRole('link', { name: /^多周期：数据不足，覆盖 1 \/ 4 个周期/ })).toBeInTheDocument()
     })
-    expect(await within(band).findByRole('link', { name: '风控：阻断，门禁 警告' })).toHaveAttribute(
+    expect(await within(band).findByRole('link', { name: '风控：仅观察，门禁 未知' })).toHaveAttribute(
       'href',
       '#analysis-risk',
     )
@@ -140,7 +140,7 @@ describe('deep analysis', () => {
     serveAnalysis()
     const { queryClient, platform } = await renderAnalysis()
     const band = screen.getByRole('list', { name: '结论' })
-    expect(await within(band).findByRole('link', { name: '风控：阻断，门禁 警告' })).toBeInTheDocument()
+    expect(await within(band).findByRole('link', { name: '风控：仅观察，门禁 未知' })).toBeInTheDocument()
     server.use(
       http.get('/api/analysis/risk/decision', () =>
         HttpResponse.json({ code: 403, message: 'Access Denied', success: false }, { status: 403 }),
@@ -154,18 +154,7 @@ describe('deep analysis', () => {
 
   it('shows the whole risk decision with its gate in words and colour, not a pass it was not told [D-A7-14]', async () => {
     serveAnalysis()
-    const risk = analysisCapture('risk')
-    server.use(
-      http.get('/api/analysis/risk/decision', () =>
-        ok({
-          ...risk,
-          preTradeGate: { status: 'PASS', allowed: true, reasons: [] },
-          portfolioRisk: { ...risk.portfolioRisk, projectedExposurePct: 50, valueAtRisk95: 66, gateReasons: [] },
-          riskConfig: { ...risk.riskConfig, configVersion: 'risk-v2' },
-          accountSnapshot: { available: true, provider: 'TEST_EXCHANGE' },
-        }),
-      ),
-    )
+    server.use(http.get('/api/analysis/risk/decision', () => ok(riskWithKnownPosition())))
     await renderAnalysis()
     const gate = await within(panel('实时风控决策')).findByRole('region', { name: '预交易门禁' })
     expect(gate).toHaveTextContent('预交易门禁 通过')
@@ -174,16 +163,20 @@ describe('deep analysis', () => {
     expect(view).toHaveTextContent('VaR 95$66.00')
     expect(view).toHaveTextContent('配置版本risk-v2')
     expect(view).toHaveTextContent('账户适配器TEST_EXCHANGE · 已接入')
+    expect(view).toHaveTextContent('意图 开多')
   })
 
   it('a warned or blocked gate shows its reasons; an unreported gate is not a pass', async () => {
     serveAnalysis()
+    const risk = analysisCapture('risk')
+    const { accountSnapshot } = riskWithKnownPosition()
+    server.use(http.get('/api/analysis/risk/decision', () => ok({ ...risk, accountSnapshot })))
     const first = await renderAnalysis()
     const gate = await within(panel('实时风控决策')).findByRole('region', { name: '预交易门禁' })
     expect(gate).toHaveTextContent('预交易门禁 警告')
     expect(gate).toHaveTextContent('主因：相关性压力系数生效')
     expect(panel('实时风控决策')).toHaveTextContent('多周期共振不可执行（INSUFFICIENT_DATA）')
-    expect(panel('实时风控决策')).toHaveTextContent('未接入实盘账户：未配置外部账户适配器，使用配置中的权益。')
+    expect(panel('实时风控决策')).toHaveTextContent('账户适配器TEST_EXCHANGE · 已接入')
 
     first.unmount()
     server.use(http.get('/api/analysis/risk/decision', () => ok({ decisionStatus: 'READY' })))
@@ -191,12 +184,64 @@ describe('deep analysis', () => {
     expect(await screen.findByText('预交易门禁：后端没有报告门禁状态，不能视为通过。')).toBeInTheDocument()
   })
 
+  it('keeps the market observation but does not allow orders when the account position is unknown', async () => {
+    serveAnalysis()
+    server.use(http.get('/api/analysis/risk/decision', () => ok(riskWithUnknownPosition())))
+    await renderAnalysis()
+    const view = panel('实时风控决策')
+    const gate = await within(view).findByRole('region', { name: '预交易门禁' })
+    expect(gate).toHaveTextContent('预交易门禁 未知（不允许下单）')
+    expect(gate).toHaveTextContent('主因：账户持仓未知')
+    expect(view).toHaveTextContent('意图 不交易 · 行情方向 上涨 · 置信度 82.6 / 100')
+    expect(view).toHaveTextContent('组合敞口未提供（预警 50% · 上限 65%）')
+    expect(view).toHaveTextContent('VaR 95未提供')
+    expect(view).toHaveTextContent('ES 95未提供')
+    expect(view).toHaveTextContent('账户权益未提供')
+    expect(view).toHaveTextContent('配置版本risk-v2')
+    expect(view).toHaveTextContent('配置来源MYSQL')
+    expect(view).toHaveTextContent('账户适配器TEST_EXCHANGE · 持仓不可用')
+    expect(view).toHaveTextContent('账户持仓不可用。账户快照无效。')
+    expect(view).toHaveTextContent('建议名义本金未提供')
+    expect(within(view).queryByRole('list', { name: '订单意图价格梯' })).not.toBeInTheDocument()
+    expect(view).not.toHaveTextContent('可执行')
+    expect(gate).not.toHaveTextContent('通过')
+    expect(screen.getByRole('link', { name: '风控：仅观察，门禁 未知' })).toBeInTheDocument()
+  })
+
+  it('withdraws a previous pass on configuration failure and displays only the successful retry', async () => {
+    const user = userEvent.setup()
+    serveAnalysis()
+    server.use(http.get('/api/analysis/risk/decision', () => ok(riskWithKnownPosition())))
+    const { queryClient, platform } = await renderAnalysis()
+    const view = panel('实时风控决策')
+    expect(await within(view).findByRole('region', { name: '预交易门禁' })).toHaveTextContent('预交易门禁 通过')
+    expect(screen.getByRole('link', { name: '风控：可执行，门禁 通过' })).toBeInTheDocument()
+    server.use(
+      http.get('/api/analysis/risk/decision', () =>
+        HttpResponse.json({ code: 503, message: '依赖服务暂不可用，请稍后重试' }, { status: 503 }),
+      ),
+    )
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: analysisQueries.riskDecision(platform, 'BTC-USDT').queryKey })
+    })
+    const error = await within(view).findByRole('alert')
+    expect(error).toHaveTextContent('风控决策读取失败')
+    expect(within(view).queryByRole('region', { name: '预交易门禁' })).not.toBeInTheDocument()
+    expect(view).not.toHaveTextContent('可执行')
+    expect(screen.getByRole('link', { name: '风控：未读取，门禁未知' })).toBeInTheDocument()
+    expect(panel('技术面')).toHaveTextContent('震荡')
+    server.use(http.get('/api/analysis/risk/decision', () => ok(riskWithUnknownPosition())))
+    await user.click(within(error).getByRole('button', { name: '重试' }))
+    expect(await within(view).findByRole('region', { name: '预交易门禁' })).toHaveTextContent('门禁 未知（不允许下单）')
+    expect(within(view).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('reads the technicals in words: direction with its arrow, sentiment, five levels, too few samples', async () => {
     serveAnalysis()
     const report = analysisCapture('report')
     server.use(
       http.get('/api/analysis/report/:symbol', () =>
-        ok({ ...report, indicators: { ...report.indicators, kdj: { k: 50, d: 50, j: 50 } } }),
+        ok({ ...report, indicators: { ...report.indicators, kdj: null } }),
       ),
     )
     await renderAnalysis()
@@ -277,7 +322,22 @@ describe('deep analysis', () => {
       await user.click(screen.getByText('市场上下文'))
       // Opening it reads two endpoints and draws their charts; under a loaded full run that can take
       // longer than the default second, so it is given a few.
-      await screen.findByRole('region', { name: '链上交易所流向' }, { timeout: 5_000 })
+      await screen.findByRole(
+        'region',
+        { name: '链上交易所流向' },
+        {
+          timeout: 5_000,
+          onTimeout: (error) => {
+            const context = screen.getByText('市场上下文').closest('details')
+            error.message += `\nMarket context: ${JSON.stringify({
+              open: context?.open,
+              text: context?.textContent?.slice(0, 2_000),
+              requested: served.asked,
+            })}`
+            return error
+          },
+        },
+      )
       await screen.findByRole('region', { name: '相关性矩阵' }, { timeout: 5_000 })
       expect(served.asked).toContain('/api/analysis/onchain/exchange-flow')
       expect(served.asked).toContain('/api/analysis/correlation')

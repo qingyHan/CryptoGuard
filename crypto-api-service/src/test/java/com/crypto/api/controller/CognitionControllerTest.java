@@ -1,8 +1,11 @@
 package com.crypto.api.controller;
 
+import com.crypto.api.config.GlobalExceptionHandler;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
+import com.crypto.api.dto.cognition.WhyAnalysisView;
+import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.KpiEventService;
 import com.crypto.api.service.CognitionKpiQueryService;
@@ -11,6 +14,7 @@ import com.crypto.api.service.kpi.AgentExperienceKpiQuery;
 import com.crypto.api.service.kpi.DecisionQualityKpiQuery;
 import com.crypto.api.service.kpi.FeedbackKpiQuery;
 import com.crypto.api.service.kpi.PaperTradingKpiQuery;
+import com.crypto.api.service.support.PaperTradingPersistenceService;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.logging.CognitionKpiResponse;
 import com.crypto.cognition.logging.DecisionQualitySourceKpi;
@@ -18,6 +22,8 @@ import com.crypto.cognition.logging.FeedbackLogger;
 import com.crypto.cognition.logging.FeedbackRequest;
 import com.crypto.cognition.logging.FeedbackEvent;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
@@ -27,18 +33,41 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.core.task.TaskRejectedException;
+import org.springframework.core.task.support.TaskExecutorAdapter;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.request.ServletWebRequest;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.context.request.async.CallableProcessingInterceptor;
+import org.springframework.web.context.request.async.WebAsyncUtils;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import com.crypto.api.security.AuthContext;
 import com.crypto.cognition.logging.DecisionPrincipal;
 import com.crypto.api.cognition.outbound.CognitionPyClient;
+import com.crypto.api.cognition.outbound.CognitionStreamResponse;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.CepRuleDryRunService;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.cognition.sandbox.ReplayShareService;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 
@@ -58,15 +87,23 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.crypto.api.testsupport.MockitoGenericSupport.anyResultSetExtractor;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
  * CognitionController 单元测试类。
@@ -78,6 +115,7 @@ class CognitionControllerTest {
     private ObjectMapper objectMapper;
     private FeedbackLogger feedbackLogger;
     private JdbcTemplate clickHouseJdbcTemplate;
+    private PaperTradingPersistenceService paperTradingPersistenceService;
     private KpiEventService kpiEventService;
     private CognitionPyClient cognitionPyClient;
     private CepRuleCompiler cepRuleCompiler;
@@ -98,6 +136,7 @@ class CognitionControllerTest {
         alertService = mock(AlertService.class);
         feedbackLogger = mock(FeedbackLogger.class);
         clickHouseJdbcTemplate = mock(JdbcTemplate.class);
+        paperTradingPersistenceService = mock(PaperTradingPersistenceService.class);
         kpiEventService = mock(KpiEventService.class);
         cognitionPyClient = mock(CognitionPyClient.class);
         cepRuleCompiler = mock(CepRuleCompiler.class);
@@ -132,7 +171,8 @@ class CognitionControllerTest {
                         new FeedbackKpiQuery(clickHouseJdbcTemplate),
                         new AgentExperienceKpiQuery(clickHouseJdbcTemplate),
                         new DecisionQualityKpiQuery(clickHouseJdbcTemplate),
-                        new PaperTradingKpiQuery(clickHouseJdbcTemplate)),
+                        new PaperTradingKpiQuery(clickHouseJdbcTemplate),
+                        paperTradingPersistenceService),
                 kpiEventService,
                 cognitionPyClient,
                 cepRuleCompiler,
@@ -177,7 +217,7 @@ class CognitionControllerTest {
         assertEquals(1001L, payload.get("userId"));
         verify(kpiEventService).recordEvent(
                 eq("agent_chat_response"), eq("request-0001"), eq("ETH-USDT"),
-                eq(null), anyLong(), anyMap());
+                eq(null), anyLong(), anyMap(), eq(1L));
         assertEquals("ETH-USDT", payload.get("symbol"));
     }
 
@@ -264,7 +304,7 @@ class CognitionControllerTest {
         request.setMessage("请诊断当前行情");
 
         var chatResponse = controller.runChatSession(request);
-        var streamResponse = controller.streamChatSession(request);
+        var streamResponse = streamChat(request);
 
         assertEquals(400, chatResponse.getStatusCode().value());
         assertNotNull(chatResponse.getBody());
@@ -293,6 +333,61 @@ class CognitionControllerTest {
     }
 
     @Test
+    void exhaustedChatWaitHintShouldReturnCanonicalTimeoutWithoutSidecarCall() {
+        var request = new CognitionController.ChatRequest();
+        request.setSessionId("session-timeout");
+        request.setMessage("请诊断当前行情");
+        request.setRequestId("request-timeout");
+        request.setMaxWaitMs(15_000L);
+
+        var chat = controller.runChatSession(request);
+        var stream = streamChat(request);
+
+        assertEquals(504, chat.getStatusCode().value());
+        assertEquals(CognitionRequestBudget.DEADLINE_EXCEEDED_CODE, chat.getBody().getMessage());
+        assertEquals(504, stream.getStatusCode().value());
+        assertEquals(CognitionRequestBudget.DEADLINE_EXCEEDED_CODE,
+                stream.getHeaders().getFirst("X-Cognition-Error"));
+        assertNull(stream.getBody());
+        verifyNoInteractions(cognitionPyClient);
+    }
+
+    @Test
+    void chatRoutesShouldBindHintMinusCleanupAndTransportReserve() {
+        var request = new CognitionController.ChatRequest();
+        request.setSessionId("session-budget");
+        request.setMessage("请诊断当前行情");
+        request.setRequestId("request-budget");
+        request.setMaxWaitMs(20_000L);
+        when(cognitionPyClient.post(eq("/api/cognition/agent/chat"), any()))
+                .thenAnswer(invocation -> {
+                    assertChatBudgetAndIdentity(invocation.getArgument(1));
+                    return objectMapper.createObjectNode();
+                });
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any()))
+                .thenAnswer(invocation -> {
+                    assertChatBudgetAndIdentity(invocation.getArgument(1));
+                    throw new CognitionPyClient.CognitionPyException(
+                            "stream", 504, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE, null);
+                });
+
+        assertEquals(200, controller.runChatSession(request).getStatusCode().value());
+        assertEquals(504, streamChat(request).getStatusCode().value());
+        assertNull(CognitionRequestBudget.current());
+    }
+
+    private static void assertChatBudgetAndIdentity(Map<String, Object> payload) {
+        var budget = CognitionRequestBudget.current();
+        assertNotNull(budget);
+        long workMs = Long.parseLong(budget.wireValue()) - System.currentTimeMillis();
+        assertTrue(workMs > 0 && workMs <= 5_000);
+        assertEquals("session-budget", payload.get("sessionId"));
+        assertEquals("request-budget", payload.get("requestId"));
+        assertEquals(1001L, payload.get("userId"));
+        assertFalse(payload.containsKey("maxWaitMs"));
+    }
+
+    @Test
     void deleteSessionShouldPreserveSidecarRunningTurnConflict() {
         when(cognitionPyClient.delete(anyString()))
                 .thenThrow(new CognitionPyClient.CognitionPyException(
@@ -316,34 +411,90 @@ class CognitionControllerTest {
         verifyNoInteractions(cognitionPyClient);
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            application/json | true
+            text/plain, application/*;q=0.5 | true
+            text/plain | false
+            application/*;q=0.5, application/json;q=0 | false
+            invalid-media-type | false
+            """)
+    void streamChatShouldRejectIncompatibleAcceptBeforeCallingSidecar(String accept, boolean jsonAllowed)
+            throws Exception {
+        var response = cognitionHttp().perform(post("/api/cognition/chat/stream")
+                        .header(HttpHeaders.ACCEPT, accept)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"sessionId":"session-media-test","requestId":"request-media-test","message":"研判"}
+                                """))
+                .andExpect(status().isNotAcceptable())
+                .andExpect(header().string(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE))
+                .andExpect(header().string(HttpHeaders.VARY, HttpHeaders.ACCEPT));
+        if (jsonAllowed) {
+            response.andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(jsonPath("$.code").value(406))
+                    .andExpect(jsonPath("$.message").isNotEmpty())
+                    .andExpect(jsonPath("$.timestamp").exists());
+        } else {
+            response.andExpect(content().string(""));
+        }
+        verifyNoInteractions(cognitionPyClient);
+    }
+
+    private MockMvc cognitionHttp() {
+        return MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .addInterceptors(new CognitionStreamResponse.CleanupInterceptor())
+                .build();
+    }
+
+    private ResponseEntity<StreamingResponseBody> streamChat(CognitionController.ChatRequest request) {
+        return controller.streamChatSession(request, new MockHttpServletRequest(), new MockHttpServletResponse());
+    }
+
     @Test
-    void streamChatShouldProxySidecarBytesAndForwardRequestId() throws Exception {
+    void streamChatShouldFlushBeforeCompletionAndForwardRequestId() throws Exception {
         CognitionController.ChatRequest request = new CognitionController.ChatRequest();
         request.setSessionId("session-stream-1");
         request.setMessage("请诊断当前行情");
         request.setRequestId("request-stream-1");
         @SuppressWarnings("unchecked")
         HttpResponse<java.io.InputStream> upstream = mock(HttpResponse.class);
-        var upstreamBytes = "event: done\\ndata: {\\\"sequence\\\":1}\\n\\n".getBytes(StandardCharsets.UTF_8);
+        var upstreamBytes = "event: done\ndata: {\"sequence\":1}\n\n".getBytes(StandardCharsets.UTF_8);
         when(upstream.body()).thenReturn(new ByteArrayInputStream(upstreamBytes));
+        var flushed = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
         doAnswer(invocation -> {
             java.io.InputStream input = invocation.getArgument(0);
             java.io.OutputStream output = invocation.getArgument(1);
+            java.io.Flushable downstream = invocation.getArgument(2);
             input.transferTo(output);
-            output.flush();
+            downstream.flush();
+            flushed.countDown();
+            assertTrue(finish.await(5, TimeUnit.SECONDS), "stream must complete after the flush assertion");
             return null;
-        }).when(cognitionPyClient).transferStream(any(), any());
+        }).when(cognitionPyClient).transferStream(any(), any(), any());
         when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any())).thenReturn(upstream);
 
-        org.springframework.http.ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody>
-                response = controller.streamChatSession(request);
-        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
-        assertNotNull(response.getBody());
-        response.getBody().writeTo(output);
-
-        assertEquals(200, response.getStatusCode().value());
-        assertEquals("text/event-stream", response.getHeaders().getContentType().toString());
-        assertEquals("event: done\\ndata: {\\\"sequence\\\":1}\\n\\n", output.toString(StandardCharsets.UTF_8));
+        MockMvc mvc = cognitionHttp();
+        MvcResult streaming;
+        try {
+            streaming = mvc.perform(post("/api/cognition/chat/stream")
+                            .accept(MediaType.TEXT_EVENT_STREAM)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsBytes(request)))
+                    .andExpect(request().asyncStarted())
+                    .andReturn();
+            assertTrue(flushed.await(5, TimeUnit.SECONDS));
+            assertTrue(streaming.getResponse().isCommitted());
+            assertFalse(WebAsyncUtils.getAsyncManager(streaming.getRequest()).hasConcurrentResult());
+        } finally {
+            finish.countDown();
+        }
+        mvc.perform(asyncDispatch(streaming))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(content().bytes(upstreamBytes));
         ArgumentCaptor<Object> payloadCaptor = ArgumentCaptor.forClass(Object.class);
         verify(cognitionPyClient).postStream(eq("/api/cognition/agent/chat/stream"), payloadCaptor.capture());
         @SuppressWarnings("unchecked")
@@ -360,10 +511,31 @@ class CognitionControllerTest {
         when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any()))
                 .thenThrow(new CognitionPyClient.CognitionPyException("stream", 503, "unavailable", null));
 
-        var response = controller.streamChatSession(request);
+        var response = streamChat(request);
 
         assertEquals(503, response.getStatusCode().value());
         assertNull(response.getBody());
+    }
+
+    @Test
+    void streamChatShouldPreserveRecognizedDeadlineAndReleasePermit() {
+        var request = new CognitionController.ChatRequest();
+        request.setMessage("请诊断当前行情");
+        request.setRequestId("request-stream-deadline");
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any()))
+                .thenThrow(new CognitionPyClient.CognitionPyException(
+                        "stream", 504, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE, null))
+                .thenThrow(new CognitionPyClient.CognitionPyException("stream", 504, "gateway_timeout", null))
+                .thenThrow(new CognitionPyClient.CognitionPyException(
+                        "stream", 504, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE, null));
+
+        var response = streamChat(request);
+        assertEquals(504, response.getStatusCode().value());
+        assertEquals(CognitionRequestBudget.DEADLINE_EXCEEDED_CODE,
+                response.getHeaders().getFirst("X-Cognition-Error"));
+        assertNull(response.getBody());
+        assertEquals(503, streamChat(request).getStatusCode().value());
+        assertEquals(504, streamChat(request).getStatusCode().value());
     }
 
     @Test
@@ -374,7 +546,7 @@ class CognitionControllerTest {
         when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any()))
                 .thenThrow(new CognitionPyClient.CognitionPyException("stream", 422, "invalid request", null));
 
-        var response = controller.streamChatSession(request);
+        var response = streamChat(request);
 
         assertEquals(422, response.getStatusCode().value());
         assertNull(response.getBody());
@@ -389,7 +561,7 @@ class CognitionControllerTest {
                 .thenThrow(new CognitionPyClient.CognitionPyException(
                         "stream", 401, "invalid_internal_token", null));
 
-        var response = controller.streamChatSession(request);
+        var response = streamChat(request);
 
         assertEquals(503, response.getStatusCode().value());
         assertEquals("invalid_internal_token", response.getHeaders().getFirst("X-Cognition-Error"));
@@ -406,7 +578,7 @@ class CognitionControllerTest {
                 .thenThrow(new CognitionPyClient.CognitionPyException(
                         "stream", 409, "chat_turn_in_progress", "17", null));
 
-        var response = controller.streamChatSession(request);
+        var response = streamChat(request);
 
         assertEquals(409, response.getStatusCode().value());
         assertEquals("chat_turn_in_progress", response.getHeaders().getFirst("X-Cognition-Error"));
@@ -422,7 +594,8 @@ class CognitionControllerTest {
                         new FeedbackKpiQuery(clickHouseJdbcTemplate),
                         new AgentExperienceKpiQuery(clickHouseJdbcTemplate),
                         new DecisionQualityKpiQuery(clickHouseJdbcTemplate),
-                        new PaperTradingKpiQuery(clickHouseJdbcTemplate)),
+                        new PaperTradingKpiQuery(clickHouseJdbcTemplate),
+                        paperTradingPersistenceService),
                 kpiEventService, cognitionPyClient, cepRuleCompiler, cepRuleDryRunService,
                 counterfactualReplayService, replayShareService,
                 new DqDiagnosisService(cognitionSidecarGateway, mock(CognitionSidecarOutcomeRecorder.class)),
@@ -433,23 +606,98 @@ class CognitionControllerTest {
         doAnswer(invocation -> {
             java.io.InputStream input = invocation.getArgument(0);
             java.io.OutputStream output = invocation.getArgument(1);
+            java.io.Flushable downstream = invocation.getArgument(2);
             input.transferTo(output);
-            output.flush();
+            downstream.flush();
             return null;
-        }).when(cognitionPyClient).transferStream(any(), any());
+        }).when(cognitionPyClient).transferStream(any(), any(), any());
         when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any())).thenReturn(upstream);
         CognitionController.ChatRequest request = new CognitionController.ChatRequest();
         request.setMessage("请诊断当前行情");
         request.setRequestId("request-admission-0001");
 
-        var first = controller.streamChatSession(request);
-        var rejected = controller.streamChatSession(request);
+        var first = streamChat(request);
+        var rejected = streamChat(request);
         assertEquals(429, rejected.getStatusCode().value());
 
         first.getBody().writeTo(new java.io.ByteArrayOutputStream());
-        var admittedAfterRelease = controller.streamChatSession(request);
+        var admittedAfterRelease = streamChat(request);
         assertEquals(200, admittedAfterRelease.getStatusCode().value());
         admittedAfterRelease.getBody().writeTo(new java.io.ByteArrayOutputStream());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void abandonedMvcBodyMustCloseUpstreamAndReturnPermit(boolean asyncSupported) throws Exception {
+        var closed = new AtomicInteger();
+        @SuppressWarnings("unchecked")
+        HttpResponse<java.io.InputStream> upstream = mock(HttpResponse.class);
+        when(upstream.body()).thenAnswer(invocation -> new ByteArrayInputStream(new byte[0]) {
+            @Override
+            public void close() {
+                closed.incrementAndGet();
+            }
+        });
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any())).thenReturn(upstream);
+
+        var mvc = cognitionHttp();
+        var adapter = mvc.getDispatcherServlet().getWebApplicationContext().getBean(RequestMappingHandlerAdapter.class);
+        adapter.setTaskExecutor(new TaskExecutorAdapter(task -> {
+            throw new TaskRejectedException("Test stream executor is unavailable");
+        }));
+        var request = new CognitionController.ChatRequest();
+        request.setSessionId("session-executor-test");
+        request.setRequestId("request-stream-executor");
+        request.setMessage("synthetic");
+
+        // 超过单用户的两个名额，确保 Spring 结束每个未执行的请求后归还了名额。
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            var result = mvc.perform(post("/api/cognition/chat/stream")
+                            .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsBytes(request))
+                            .with(servletRequest -> {
+                                servletRequest.setAsyncSupported(asyncSupported);
+                                return servletRequest;
+                            }))
+                    .andReturn();
+            assertEquals(asyncSupported, result.getRequest().isAsyncStarted());
+            if (asyncSupported) {
+                var manager = WebAsyncUtils.getAsyncManager(result.getRequest());
+                assertInstanceOf(TaskRejectedException.class, manager.getConcurrentResult());
+                result.getRequest().getAsyncContext().complete();
+            } else {
+                assertInstanceOf(IllegalStateException.class, result.getResolvedException());
+            }
+            assertEquals(attempt, closed.get());
+        }
+        verify(cognitionPyClient, times(3)).postStream(eq("/api/cognition/agent/chat/stream"), any());
+        verify(cognitionPyClient, never()).transferStream(any(), any(), any());
+    }
+
+    @Test
+    void timedOutStreamMustRejectLateWriterAndCloseOnce() throws Exception {
+        var input = mock(java.io.InputStream.class);
+        @SuppressWarnings("unchecked")
+        HttpResponse<java.io.InputStream> upstream = mock(HttpResponse.class);
+        when(upstream.body()).thenReturn(input);
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any())).thenReturn(upstream);
+        var request = new CognitionController.ChatRequest();
+        request.setSessionId("session-timeout-test");
+        request.setRequestId("request-stream-timeout");
+        request.setMessage("synthetic");
+        var servletRequest = new MockHttpServletRequest();
+        var body = assertInstanceOf(CognitionStreamResponse.class,
+                controller.streamChatSession(request, servletRequest, new MockHttpServletResponse()).getBody());
+        var webRequest = new ServletWebRequest(servletRequest);
+        java.util.concurrent.Callable<Void> task = () -> null;
+
+        assertSame(CallableProcessingInterceptor.RESULT_NONE, body.handleTimeout(webRequest, task));
+        body.afterCompletion(webRequest, task);
+        assertThrows(AsyncRequestNotUsableException.class,
+                () -> body.writeTo(new java.io.ByteArrayOutputStream()));
+        verify(input).close();
+        verify(cognitionPyClient, never()).transferStream(any(), any(), any());
     }
 
     @Test
@@ -459,7 +707,7 @@ class CognitionControllerTest {
         AlertRecord record = AlertRecord.builder()
                 .id(id)
                 .alertId("alert-123")
-                .alertType(AlertType.PRICE_SPIKE)
+                .tenantId(1L).userId(1001L).dedupCount(3).alertType(AlertType.PRICE_SPIKE)
                 .symbol("BTC_USDT")
                 .triggerTime(LocalDateTime.now())
                 .message("Price pump alert")
@@ -473,13 +721,13 @@ class CognitionControllerTest {
         when(whyEngineService.analyze(any(MarketEvent.class))).thenReturn(whyResponse);
 
         // When
-        ApiResponse<WhyResponse> response = controller.getWhyAnalysis("123");
+        ApiResponse<WhyAnalysisView> response = controller.getWhyAnalysis("123");
 
         // Then
         assertEquals(200, response.getCode());
         assertEquals("Success", response.getMessage());
         assertNotNull(response.getData());
-        assertEquals(whyResponse.getSummary(), response.getData().getSummary());
+        assertEquals(whyResponse.getSummary(), response.getData().summary());
         assertNoFallbackMetadata(response);
 
         ArgumentCaptor<MarketEvent> triggerCaptor = ArgumentCaptor.forClass(MarketEvent.class);
@@ -488,6 +736,11 @@ class CognitionControllerTest {
         assertEquals("alert-123", trigger.getEventId());
         assertEquals("PRICE_SPIKE", trigger.getEventType());
         assertEquals("BTC_USDT", trigger.getSymbol());
+        assertEquals(1L, trigger.getCaseReference().tenantId());
+        assertEquals(3L, trigger.getCaseReference().eventRevision());
+        assertEquals(1001L, trigger.getCaseOwnerId());
+        assertEquals(1001L, trigger.getCaseReader().userId());
+        assertFalse(trigger.getCaseReader().admin());
 
         verify(alertService).updateAlertExplanation(id, whyResponse.getSummary());
     }
@@ -499,7 +752,7 @@ class CognitionControllerTest {
         AlertRecord record = AlertRecord.builder()
                 .id(789L)
                 .alertId(uuid)
-                .alertType(AlertType.VOLUME_ANOMALY)
+                .tenantId(1L).userId(1001L).dedupCount(3).alertType(AlertType.VOLUME_ANOMALY)
                 .symbol("ETH_USDT")
                 .triggerTime(LocalDateTime.now())
                 .message("Volume spike alert")
@@ -514,12 +767,12 @@ class CognitionControllerTest {
         when(whyEngineService.analyze(any(MarketEvent.class))).thenReturn(whyResponse);
 
         // When
-        ApiResponse<WhyResponse> response = controller.getWhyAnalysis(uuid);
+        ApiResponse<WhyAnalysisView> response = controller.getWhyAnalysis(uuid);
 
         // Then
         assertEquals(200, response.getCode());
         assertNotNull(response.getData());
-        assertEquals(whyResponse.getSummary(), response.getData().getSummary());
+        assertEquals(whyResponse.getSummary(), response.getData().summary());
         assertNoFallbackMetadata(response);
 
         verify(alertService).updateAlertExplanation(789L, whyResponse.getSummary());
@@ -530,7 +783,7 @@ class CognitionControllerTest {
         AlertRecord record = AlertRecord.builder()
                 .id(124L)
                 .alertId("alert-without-time")
-                .alertType(AlertType.PRICE_SPIKE)
+                .tenantId(1L).userId(1001L).dedupCount(3).alertType(AlertType.PRICE_SPIKE)
                 .symbol("BTC_USDT")
                 .build();
         when(alertService.getAlertById(124L)).thenReturn(record);
@@ -542,29 +795,34 @@ class CognitionControllerTest {
         verifyNoInteractions(whyEngineService);
     }
 
-    private ApiResponse<WhyResponse> whyFor(WhyResponse whyResponse) {
-        AlertRecord record = AlertRecord.builder().id(321L).alertId("alert-321").alertType(AlertType.PRICE_SPIKE)
+    private void stubWhy(WhyResponse whyResponse) {
+        AlertRecord record = AlertRecord.builder().id(321L).alertId("alert-321").tenantId(1L).userId(1001L).dedupCount(3).alertType(AlertType.PRICE_SPIKE)
                 .symbol("BTC-USDT").triggerTime(LocalDateTime.now()).message("m").metadata(new HashMap<>()).build();
         when(alertService.getAlertById(321L)).thenReturn(record);
         when(whyEngineService.analyze(any(MarketEvent.class))).thenReturn(whyResponse);
-        return controller.getWhyAnalysis("321");
     }
 
     @Test
-    void whyFallbackIsNamedOnTheEnvelope() {
-        // FR-37：此前降级只写在 data 的蛇形字段 execution_path / degraded_reason，信封 source 恒空
-        ApiResponse<WhyResponse> response = whyFor(WhyResponse.builder().summary("模板总结")
+    void whyFallbackIsNamedOnlyOnTheEnvelope() throws Exception {
+        stubWhy(WhyResponse.builder().summary("模板总结").correlationId("why-321")
+                .collectionStatus(Map.of("klines", "UNAVAILABLE"))
                 .executionPath("DETERMINISTIC_FALLBACK").degradedReason("Python sidecar returned invalid response").build());
 
-        assertEquals("DETERMINISTIC_FALLBACK", response.getSource());
-        assertEquals("Python sidecar returned invalid response", response.getFallbackReason());
-        assertEquals("DETERMINISTIC_FALLBACK", response.getData().getExecutionPath(), "data 内的原字段保留一个版本");
+        cognitionHttp().perform(get("/api/cognition/why/321"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.source").value("DETERMINISTIC_FALLBACK"))
+                .andExpect(jsonPath("$.fallbackReason").value("Python sidecar returned invalid response"))
+                .andExpect(jsonPath("$.data.summary").value("模板总结"))
+                .andExpect(jsonPath("$.data.correlation_id").value("why-321"))
+                .andExpect(jsonPath("$.data.collection_status.klines").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.execution_path").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data.degraded_reason").doesNotHaveJsonPath());
     }
 
     @Test
     void whyFromTheSidecarSaysSoWithoutAReason() {
-        ApiResponse<WhyResponse> response = whyFor(WhyResponse.builder().summary("模型总结")
-                .executionPath("SIDECAR").build());
+        stubWhy(WhyResponse.builder().summary("模型总结").executionPath("SIDECAR").build());
+        ApiResponse<WhyAnalysisView> response = controller.getWhyAnalysis("321");
 
         assertEquals("SIDECAR", response.getSource());
         assertNull(response.getFallbackReason());
@@ -643,6 +901,7 @@ class CognitionControllerTest {
         var feedback = ArgumentCaptor.forClass(FeedbackEvent.class);
         verify(feedbackLogger).logFeedbackAsync(feedback.capture());
         FeedbackEvent event = feedback.getValue();
+        assertEquals(1L, event.tenantId());
         assertEquals("alert-123", event.alertId());
         assertEquals("BTC-USDT", event.symbol());
         assertEquals(trigger, event.alertTime());
@@ -695,7 +954,8 @@ class CognitionControllerTest {
                         request.getSymbol(),
                         request.getLatencyMs(),
                         request.getClientTs(),
-                        request.getExtra()
+                        request.getExtra(),
+                        1L
                 );
 
         ApiResponse<Void> response = controller.trackKpiEvent(request);
@@ -707,7 +967,8 @@ class CognitionControllerTest {
                 request.getSymbol(),
                 request.getLatencyMs(),
                 request.getClientTs(),
-                request.getExtra()
+                request.getExtra(),
+                1L
         );
     }
 
@@ -728,7 +989,8 @@ class CognitionControllerTest {
                         request.getSymbol(),
                         request.getLatencyMs(),
                         request.getClientTs(),
-                        request.getExtra()
+                        request.getExtra(),
+                        1L
                 );
         Logger logger = (Logger) LoggerFactory.getLogger(CognitionController.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
@@ -945,7 +1207,7 @@ class CognitionControllerTest {
                 .paperTradingFixedHorizonRiskMetricType("MAX_ADVERSE_EXCURSION")
                 .build();
 
-        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor(), eq(1L)))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
                     ResultSetExtractor<?> extractor = invocation.getArgument(1);
@@ -1392,9 +1654,13 @@ class CognitionControllerTest {
 
     @Test
     void shouldFilterPaperTradingAndDecisionQualityKpiByDecisionContextScope() {
+        when(paperTradingPersistenceService.requireAccessibleAccountId("PAPER-1234567890"))
+                .thenReturn("paper-1234567890");
+        when(paperTradingPersistenceService.requireAccessibleAccountId("paper-1234567890"))
+                .thenReturn("paper-1234567890");
         AtomicInteger decisionQualityScopeQueryCount = new AtomicInteger(0);
         AtomicBoolean fixedHorizonScopeQueried = new AtomicBoolean(false);
-        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor(), eq(1L)))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
                     ResultSetExtractor<?> extractor = invocation.getArgument(1);
@@ -1488,7 +1754,7 @@ class CognitionControllerTest {
                 "system",
                 "manual",
                 "1m",
-                "paper-1234567890",
+                " PAPER-1234567890 ",
                 "30",
                 "72",
                 null,
@@ -1531,7 +1797,7 @@ class CognitionControllerTest {
     @Test
     void shouldFilterDecisionQualityKpiByOutcomeEvaluationWindowAnchor() {
         AtomicInteger decisionQualityScopeQueryCount = new AtomicInteger(0);
-        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor(), eq(1L)))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
                     ResultSetExtractor<?> extractor = invocation.getArgument(1);
@@ -1594,7 +1860,7 @@ class CognitionControllerTest {
                 "bad source'",
                 "bad/type",
                 "1 minute",
-                "account id"
+                null
         );
 
         assertEquals(200, response.getCode());
@@ -1610,161 +1876,141 @@ class CognitionControllerTest {
     }
 
     @Test
-    void shouldKeepFeedbackKpiWhenAgentEventQueryFails() {
-        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+    void shouldKeepObservedKpisWhenTheOptionalPaperTradingHorizonReadFails() throws Exception {
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor(), eq(1L)))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
-                    assertFalse(
-                            sql.contains("cog_feedback_log") && sql.contains("cog_kpi_event"),
-                            "feedback KPI query must not be coupled to optional agent KPI event table"
-                    );
-                    if (sql.contains("cog_feedback_log")) {
-                        ResultSetExtractor<?> extractor = invocation.getArgument(1);
-                        ResultSet rs = mock(ResultSet.class);
-                        when(rs.next()).thenReturn(true);
-                        when(rs.getLong("mttd_ms")).thenReturn(15000L);
-                        when(rs.getLong("total_decisions")).thenReturn(10L);
-                        when(rs.getLong("accept_count")).thenReturn(6L);
-                        when(rs.getLong("reject_count")).thenReturn(3L);
-                        when(rs.getLong("unsure_count")).thenReturn(1L);
-                        when(rs.getDouble("accepted_recommendation_rate")).thenReturn(0.6);
-                        return extractor.extractData(rs);
-                    }
-                    if (sql.contains("cog_kpi_event")) {
-                        throw new RuntimeException("optional KPI event table missing");
-                    }
-                    if (sql.contains("ads_decision_quality_fact")) {
-                        throw new RuntimeException("optional decision quality fact view missing");
-                    }
+                    assertFalse(sql.contains("cog_feedback_log") && sql.contains("cog_kpi_event"),
+                            "feedback KPI must use its own table");
                     if (sql.contains("ads_paper_trading_fixed_horizon_outcome_1m")) {
-                        throw new RuntimeException("optional fixed horizon view missing");
+                        throw new DataAccessResourceFailureException("fixed horizon read model unavailable");
                     }
-                    fail("Unexpected KPI SQL: " + sql);
-                    return null;
+                    ResultSetExtractor<?> extractor = invocation.getArgument(1);
+                    ResultSet rs = mock(ResultSet.class);
+                    if (sql.contains("cog_feedback_log")) {
+                        when(rs.next()).thenReturn(true);
+                        when(rs.getLong("total_decisions")).thenReturn(10L);
+                    }
+                    if (sql.contains("paper_trading_signal_count")) {
+                        when(rs.next()).thenReturn(true);
+                        when(rs.getLong("paper_trading_signal_count")).thenReturn(3L);
+                    }
+                    return extractor.extractData(rs);
                 });
 
-        ApiResponse<CognitionKpiResponse> response = controller.getKpiReport();
+        MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build()
+                .perform(get("/api/cognition/kpi"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalDecisions").value(10))
+                .andExpect(jsonPath("$.data.paperTradingSignalCount").value(3))
+                .andExpect(jsonPath("$.data.paperTradingFixedHorizonReadinessStatus").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.paperTradingFixedHorizonReadinessReason")
+                        .value("fixed_horizon_read_model_unavailable"));
+    }
 
-        assertEquals(200, response.getCode());
-        assertNotNull(response.getData());
-        assertEquals(15000, response.getData().getMttdMs());
-        assertEquals(10, response.getData().getTotalDecisions());
-        assertEquals(6, response.getData().getAcceptCount());
-        assertEquals(3, response.getData().getRejectCount());
-        assertEquals(1, response.getData().getUnsureCount());
-        assertEquals(0.6, response.getData().getAcceptedRecommendationRate(), 0.0001);
-        assertEquals(0, response.getData().getAgentChatCount());
-        assertEquals(0, response.getData().getAgentGroundedCount());
-        assertEquals(0, response.getData().getAgentMissingEvidenceCount());
-        assertEquals(0.0, response.getData().getAgentGroundedRate(), 0.0001);
-        assertEquals(0, response.getData().getAgentFeedbackCount());
-        assertEquals(0, response.getData().getAgentHelpfulCount());
-        assertEquals(0, response.getData().getAgentMisleadingCount());
-        assertEquals(0.0, response.getData().getAgentHelpfulRate(), 0.0001);
-        assertEquals(0, response.getData().getAgentAdoptedCount());
-        assertEquals(0, response.getData().getAgentIgnoredCount());
-        assertEquals(0.0, response.getData().getAgentAdoptionRate(), 0.0001);
-        assertEquals(0, response.getData().getDecisionQualityFactCount());
-        assertEquals(0, response.getData().getDecisionQualitySuggestionCount());
-        assertEquals(0, response.getData().getDecisionQualityFeedbackLinkedCount());
-        assertEquals(0, response.getData().getDecisionQualityOutcomeLinkedCount());
-        assertEquals(0, response.getData().getDecisionQualityEvidenceLinkedCount());
-        assertEquals(0.0, response.getData().getDecisionQualityFeedbackLinkedRate(), 0.0001);
-        assertEquals(0.0, response.getData().getDecisionQualityOutcomeLinkedRate(), 0.0001);
-        assertEquals(0.0, response.getData().getDecisionQualityEvidenceLinkedRate(), 0.0001);
-        assertEquals(0, response.getData().getDecisionQualityModelSignalSuggestionCount());
-        assertEquals(0, response.getData().getDecisionQualityModelSignalOutcomeLinkedCount());
-        assertEquals(0.0, response.getData().getDecisionQualityModelSignalOutcomeLinkedRate(), 0.0001);
-        assertEquals(0, response.getData().getPaperTradingSignalCount());
-        assertEquals(0, response.getData().getPaperTradingRealtimeCount());
-        assertEquals(0, response.getData().getPaperTradingManualCount());
-        assertEquals(0.0, response.getData().getPaperTradingRealtimeRate(), 0.0001);
-        assertEquals(0, response.getData().getPaperTradingOutcomeCount());
-        assertEquals(0.0, response.getData().getPaperTradingAvgReturnPct(), 0.0001);
-        assertEquals(0.0, response.getData().getPaperTradingAvgMaxDrawdownPct(), 0.0001);
-        assertEquals(0.0, response.getData().getPaperTradingAvgWinRatePct(), 0.0001);
-        assertEquals(0, response.getData().getPaperTradingFixedHorizonOutcomeCount());
-        assertEquals(0.0, response.getData().getPaperTradingFixedHorizonHitRate(), 0.0001);
-        assertKpiStringField(response.getData(), "paperTradingFixedHorizonReadinessStatus", "UNAVAILABLE");
-        assertKpiStringField(
-                response.getData(),
-                "paperTradingFixedHorizonReadinessReason",
-                "fixed_horizon_read_model_unavailable"
-        );
+    @ParameterizedTest
+    @CsvSource({"paperTradingAccountId", "decisionQualityAccountId"})
+    void shouldRejectUnavailableAccountBeforeAnyKpiRead(String filter) throws Exception {
+        when(paperTradingPersistenceService.requireAccessibleAccountId("private-account"))
+                .thenThrow(new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found"));
+
+        MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build()
+                .perform(get("/api/cognition/kpi").param(filter, "private-account"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(40002))
+                .andExpect(jsonPath("$.data").doesNotExist());
+        verifyNoInteractions(clickHouseJdbcTemplate);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "paperTradingAccountId, ' '",
+            "paperTradingAccountId, 'account id'",
+            "decisionQualityAccountId, ''",
+            "decisionQualityAccountId, 'account id'"
+    })
+    void shouldRejectMalformedAccountFilterWithoutBroadeningScope(String filter, String invalid) throws Exception {
+        MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build()
+                .perform(get("/api/cognition/kpi").param(filter, invalid))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.data").doesNotExist());
+        verifyNoInteractions(paperTradingPersistenceService, clickHouseJdbcTemplate);
     }
 
     @Test
-    void shouldReturnEmptyKpiOnException() {
-        // Given
+    void shouldReturnConfirmedEmptyKpiOnSuccessfulReads() throws Exception {
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor(), eq(1L)))
+                .thenAnswer(invocation -> {
+                    ResultSetExtractor<?> extractor = invocation.getArgument(1);
+                    return extractor.extractData(mock(ResultSet.class));
+                });
+
+        MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build()
+                .perform(get("/api/cognition/kpi"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalDecisions").value(0))
+                .andExpect(jsonPath("$.data.agentChatCount").value(0))
+                .andExpect(jsonPath("$.data.alertBriefCount").value(0))
+                .andExpect(jsonPath("$.data.decisionQualityFactCount").value(0))
+                .andExpect(jsonPath("$.data.decisionQualitySourceBreakdown").isEmpty())
+                .andExpect(jsonPath("$.data.decisionQualityHorizonBreakdown").isEmpty())
+                .andExpect(jsonPath("$.data.paperTradingSignalCount").value(0))
+                .andExpect(jsonPath("$.data.paperTradingFixedHorizonReadinessStatus").value("NO_SAMPLE"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "cog_feedback_log, 503, queryFeedbackKpi",
+            "agent_chat_response, 504, queryAgentChatKpi",
+            "alert_brief_generated, 503, queryAlertBriefKpi",
+            "decision_quality_fact_count, 503, queryDecisionQualityFactKpi",
+            "GROUP BY decision_source, 504, queryDecisionQualitySourceKpi",
+            "ads_decision_quality_horizon_fact, 503, queryDecisionQualityHorizonKpi",
+            "paper_trading_signal_count, 500, queryPaperTradingCumulativeKpi"
+    })
+    void shouldExposeKpiQueryFailureWithoutPublishingUntrustedData(
+            String sqlMarker, int httpStatus, String operation) {
         String sensitiveFailure =
                 "SELECT * FROM decision_quality WHERE token='must-not-log' AND payload='{secret}'";
-        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
-                .thenThrow(new RuntimeException(sensitiveFailure));
+        RuntimeException queryFailure = switch (httpStatus) {
+            case 503 -> new DataAccessResourceFailureException(sensitiveFailure);
+            case 504 -> new QueryTimeoutException(sensitiveFailure);
+            default -> new RuntimeException(sensitiveFailure);
+        };
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor(), eq(1L)))
+                .thenAnswer(invocation -> {
+                    String sql = invocation.getArgument(0);
+                    if (sql.contains(sqlMarker)) {
+                        throw queryFailure;
+                    }
+                    ResultSetExtractor<?> extractor = invocation.getArgument(1);
+                    return extractor.extractData(mock(ResultSet.class));
+                });
 
-        // When
-        @SuppressWarnings("unchecked")
-        ApiResponse<CognitionKpiResponse>[] responseHolder = new ApiResponse[1];
-        String logs = captureControllerLogs(() -> responseHolder[0] = controller.getKpiReport());
-        ApiResponse<CognitionKpiResponse> response = responseHolder[0];
-
-        // Then
-        assertEquals(200, response.getCode());
-        assertNotNull(response.getData());
-        assertEquals(0, response.getData().getMttdMs());
-        assertEquals(0, response.getData().getTotalDecisions());
-        assertEquals(0, response.getData().getAcceptCount());
-        assertEquals(0, response.getData().getRejectCount());
-        assertEquals(0, response.getData().getHoldCount());
-        assertEquals(0, response.getData().getUnsureCount());
-        assertEquals(0.0, response.getData().getAcceptedRecommendationRate(), 0.0001);
-        assertEquals(0, response.getData().getAgentChatCount());
-        assertEquals(0, response.getData().getAgentGroundedCount());
-        assertEquals(0, response.getData().getAgentMissingEvidenceCount());
-        assertEquals(0.0, response.getData().getAgentGroundedRate(), 0.0001);
-        assertEquals(0, response.getData().getAgentFeedbackCount());
-        assertEquals(0, response.getData().getAgentHelpfulCount());
-        assertEquals(0, response.getData().getAgentMisleadingCount());
-        assertEquals(0.0, response.getData().getAgentHelpfulRate(), 0.0001);
-        assertEquals(0, response.getData().getAgentAdoptedCount());
-        assertEquals(0, response.getData().getAgentIgnoredCount());
-        assertEquals(0.0, response.getData().getAgentAdoptionRate(), 0.0001);
-        assertEquals(0, response.getData().getDecisionQualityFactCount());
-        assertEquals(0, response.getData().getDecisionQualitySuggestionCount());
-        assertEquals(0, response.getData().getDecisionQualityFeedbackLinkedCount());
-        assertEquals(0, response.getData().getDecisionQualityOutcomeLinkedCount());
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        String logs = captureControllerLogs(() -> assertDoesNotThrow(() -> {
+            var result = mvc.perform(get("/api/cognition/kpi"))
+                    .andExpect(status().is(httpStatus))
+                    .andExpect(jsonPath("$.code").value(httpStatus))
+                    .andExpect(jsonPath("$.data").doesNotExist())
+                    .andExpect(content().string(not(containsString("must-not-log"))))
+                    .andReturn();
+            var failure = assertInstanceOf(ClickHouseQueryException.class, result.getResolvedException());
+            assertEquals(operation, failure.getSqlKey());
+        }));
         assertFalse(logs.contains("must-not-log"));
         assertFalse(logs.contains("SELECT *"));
-        assertTrue(logs.contains("RuntimeException"));
-        assertEquals(0, response.getData().getDecisionQualityEvidenceLinkedCount());
-        assertEquals(0.0, response.getData().getDecisionQualityFeedbackLinkedRate(), 0.0001);
-        assertEquals(0.0, response.getData().getDecisionQualityOutcomeLinkedRate(), 0.0001);
-        assertEquals(0.0, response.getData().getDecisionQualityEvidenceLinkedRate(), 0.0001);
-        assertEquals(0, response.getData().getDecisionQualityModelSignalSuggestionCount());
-        assertEquals(0, response.getData().getDecisionQualityModelSignalOutcomeLinkedCount());
-        assertEquals(0.0, response.getData().getDecisionQualityModelSignalOutcomeLinkedRate(), 0.0001);
-        assertEquals(0, response.getData().getPaperTradingSignalCount());
-        assertEquals(0, response.getData().getPaperTradingRealtimeCount());
-        assertEquals(0, response.getData().getPaperTradingManualCount());
-        assertEquals(0.0, response.getData().getPaperTradingRealtimeRate(), 0.0001);
-        assertEquals(0, response.getData().getPaperTradingOutcomeCount());
-        assertEquals(0.0, response.getData().getPaperTradingAvgReturnPct(), 0.0001);
-        assertEquals(0.0, response.getData().getPaperTradingAvgMaxDrawdownPct(), 0.0001);
-        assertEquals(0.0, response.getData().getPaperTradingAvgWinRatePct(), 0.0001);
-        assertKpiStringField(response.getData(), "paperTradingFixedHorizonReadinessStatus", "UNAVAILABLE");
-        assertKpiStringField(
-                response.getData(),
-                "paperTradingFixedHorizonReadinessReason",
-                "fixed_horizon_read_model_unavailable"
-        );
+        assertTrue(logs.contains(queryFailure.getClass().getSimpleName()));
     }
 
     @Test
     void shouldDiagnoseDqAnomaliesWithLlm() {
         // Given
         DqDiagnoseRequest request = new DqDiagnoseRequest();
-        request.setSymbol("BTC_USDT");
+        request.setSymbol("BTC-USDT");
         request.setSource("binance");
-        request.setEventTime(1234567890L);
+        request.setEventTime(1_710_000_000_000L);
         request.setTotalCount(100);
         request.setClockSkewCount(10);
         request.setAvgDqScore(0.85);
@@ -1774,6 +2020,7 @@ class CognitionControllerTest {
         sidecarResponse.setConfidence(0.95f);
         sidecarResponse.setSuggestedAction("throttle");
         sidecarResponse.setReason("Sidecar clock skew diagnosis");
+        sidecarResponse.setExecutionPath("SIDECAR");
         when(cognitionSidecarGateway.post(
                 eq("/api/cognition/dq/diagnose"),
                 any(DqDiagnoseRequest.class),
@@ -1792,19 +2039,19 @@ class CognitionControllerTest {
     }
 
     @Test
-    void shouldDiagnoseDqAnomaliesWithFallback() {
+    void sidecarUnavailableDoesNotProduceASuccessfulJavaDiagnosis() {
         // Given
         DqDiagnoseRequest request = new DqDiagnoseRequest();
-        request.setSymbol("BTC_USDT");
+        request.setSymbol("BTC-USDT");
         request.setSource("binance");
-        request.setEventTime(1234567890L);
+        request.setEventTime(1_710_000_000_000L);
         request.setTotalCount(100);
         request.setClockSkewCount(10);
         request.setLatencySpikeCount(2);
         request.setSeqGapCount(0);
         request.setAvgDqScore(0.85);
 
-        // 模拟 Sidecar 故障，验证确定性降级路径。
+        // 侧车故障应诚实失败，日志不包含上游消息。
         when(cognitionSidecarGateway.post(
                 eq("/api/cognition/dq/diagnose"),
                 any(DqDiagnoseRequest.class),
@@ -1812,18 +2059,11 @@ class CognitionControllerTest {
                 "authorization token='must-not-log' payload='{secret}'"));
 
         // When
-        @SuppressWarnings("unchecked")
-        ApiResponse<DqDiagnoseResponse>[] responseHolder = new ApiResponse[1];
-        String logs = captureControllerLogs(() -> responseHolder[0] = controller.diagnoseDqAnomalies(request));
-        ApiResponse<DqDiagnoseResponse> response = responseHolder[0];
+        String logs = captureControllerLogs(() -> {
+            var failure = assertThrows(CognitionDiagnosisException.class, () -> controller.diagnoseDqAnomalies(request));
+            assertEquals(CognitionDiagnosisException.Failure.UNAVAILABLE, failure.failure());
+        });
 
-        // Then
-        assertEquals(200, response.getCode());
-        assertNotNull(response.getData());
-        assertEquals("clock_skew", response.getData().getCause());
-        assertEquals(0.90f, response.getData().getConfidence(), 0.001);
-        assertEquals("throttle", response.getData().getSuggestedAction());
-        assertTrue(response.getData().getReason().contains("检测到大量时钟偏置异常"));
         assertFalse(logs.contains("must-not-log"));
         assertFalse(logs.contains("payload='{secret}'"));
         assertTrue(logs.contains("RuntimeException"));
@@ -1851,12 +2091,11 @@ class CognitionControllerTest {
         // Then
         assertEquals(200, response.getCode());
         assertNotNull(response.getData());
-        assertEquals("NullPointerException in diagnoseOps", response.getData().getCause());
-        assertEquals(0.98f, response.getData().getConfidence());
-        assertEquals("CHECK_CODE", response.getData().getSuggestedAction());
-        assertEquals(2, response.getData().getRemediationSteps().size());
-        // ops/diagnose 是 JAVA_ONLY：OpsCopilotService 从不请求 Python sidecar，
-        // 因此不得贴 java-fallback 标记，否则会把"从未发生的降级"写进审计字段。
+        assertEquals("NullPointerException in diagnoseOps", response.getData().cause());
+        assertEquals(0.98f, response.getData().confidence());
+        assertEquals("CHECK_CODE", response.getData().suggestedAction());
+        assertEquals(2, response.getData().remediationSteps().size());
+        // 控制器不捏造 Java 降级；执行路径由已验证的诊断结果和服务指标披露。
         assertNoFallbackMetadata(response);
     }
 
@@ -1950,6 +2189,7 @@ class CognitionControllerTest {
 
     private static String captureControllerLogs(Runnable action) {
         List<Logger> loggers = List.of(
+                (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class),
                 (Logger) LoggerFactory.getLogger(CognitionController.class),
                 (Logger) LoggerFactory.getLogger(CognitionKpiQueryService.class),
                 (Logger) LoggerFactory.getLogger(FeedbackKpiQuery.class),

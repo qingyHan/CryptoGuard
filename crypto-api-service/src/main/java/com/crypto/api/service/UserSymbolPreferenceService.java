@@ -17,6 +17,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -215,7 +216,7 @@ public class UserSymbolPreferenceService {
         if (raw == null || raw.isBlank()) {
             return null;
         }
-        String normalized = raw.trim().toUpperCase().replace('_', '-').replace('/', '-').replace(" ", "");
+        String normalized = raw.trim().toUpperCase(Locale.ROOT).replace('_', '-').replace('/', '-').replace(" ", "");
         if (!normalized.contains("-")) {
             if (normalized.endsWith("USDT") && normalized.length() > 4) {
                 normalized = normalized.substring(0, normalized.length() - 4) + "-USDT";
@@ -251,7 +252,7 @@ public class UserSymbolPreferenceService {
                 if (rawQuote == null) {
                     continue;
                 }
-                String quote = String.valueOf(rawQuote).trim().toUpperCase();
+                String quote = String.valueOf(rawQuote).trim().toUpperCase(Locale.ROOT);
                 if (!quote.isBlank()) {
                     quotes.add(quote);
                 }

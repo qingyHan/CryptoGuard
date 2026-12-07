@@ -6,6 +6,7 @@ import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.common.utils.DateTimeUtil;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
@@ -17,7 +18,6 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 /**
- * 回测任务（FR-13）：提交后立即返回任务 ID，在本实例的有界线程池中执行，状态落库供轮询与取消。
+ * 回测任务：提交后立即返回任务 ID，在本实例的有界线程池中执行，状态落库供轮询与取消。
  *
  * <ul>
  * <li>上限：每个用户进行中的任务数按库计数（跨实例）；本实例并发与排队由有界线程池限定，满则 503，不无限排队</li>
@@ -198,7 +198,7 @@ public class BacktestJobService {
             store.markCancelled(jobId, clock.get());
         }
         interruptLocal(jobId);
-        return store.find(jobId).orElseThrow();
+        return accessible(jobId);
     }
 
     private void run(String jobId, BacktestParams params, LocalJob handle) {
@@ -288,13 +288,9 @@ public class BacktestJobService {
     }
 
     private BacktestJob accessible(String jobId) {
-        Long tenantId = CurrentUserContext.requireTenantId();
-        BacktestJob job = store.find(jobId).orElse(null);
-        if (job == null || !Objects.equals(job.tenantId(), tenantId)
-                || (!CurrentUserContext.isAdmin() && !Objects.equals(job.userId(), CurrentUserContext.userIdOrNull()))) {
-            throw new BusinessException(BizCode.BACKTEST_JOB_NOT_FOUND, "backtest job not found");
-        }
-        return job;
+        return store.findAccessible(jobId, CurrentUserContext.requireTenantId(), CurrentUserContext.userIdOrNull(),
+                CurrentUserContext.isAdmin())
+                .orElseThrow(() -> new BusinessException(BizCode.BACKTEST_JOB_NOT_FOUND, "backtest job not found"));
     }
 
     private String toJson(BacktestParams params) {

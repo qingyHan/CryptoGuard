@@ -1,8 +1,12 @@
 package com.crypto.api.dto;
 
 import com.crypto.api.entity.StrategyConfig;
+import com.crypto.api.service.StrategyEvaluationObservations;
+import com.crypto.api.service.StrategyParameterRules;
 import com.crypto.common.utils.DateTimeUtil;
+
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Builder;
 import lombok.Value;
 
@@ -34,12 +38,19 @@ public class StrategyConfigView {
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     Instant updatedAt;
     /**
-     * 按引擎的参数规则检查出的问题（审查 R-06），与 {@code POST /strategies/validate} 的逐项格式相同；合规时为空。
+     * 按引擎的参数规则检查出的问题，与 {@code POST /strategies/validate} 的逐项格式相同；合规时为空。
      * 已启用而有问题的策略，引擎会跳过、不会触发。
      */
-    java.util.List<com.crypto.api.service.StrategyParameterRules.Problem> parameterProblems;
+    java.util.List<StrategyParameterRules.Problem> parameterProblems;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    StrategyEvaluationObservations.Observation evaluation;
 
     public static StrategyConfigView from(StrategyConfig strategyConfig) {
+        return from(strategyConfig, null);
+    }
+
+    public static StrategyConfigView from(StrategyConfig strategyConfig,
+            StrategyEvaluationObservations.Observation evaluation) {
         if (strategyConfig == null) {
             return null;
         }
@@ -65,8 +76,9 @@ public class StrategyConfigView {
                 .updatedAt(strategyConfig.getUpdatedAt() == null
                         ? null
                         : DateTimeUtil.utcDateTimeToInstant(strategyConfig.getUpdatedAt()))
-                .parameterProblems(com.crypto.api.service.StrategyParameterRules.check(
+                .parameterProblems(StrategyParameterRules.check(
                         strategyConfig.getStrategyType(), strategyConfig.getParameters()))
+                .evaluation(evaluation)
                 .build();
     }
 }

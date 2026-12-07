@@ -3,6 +3,7 @@ import { expect, type Page } from '@playwright/test'
 
 import { publish, serveBroker } from './broker'
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveArbitrage, serveWorkspaceShell } from './samples'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -54,8 +55,7 @@ test.describe('arbitrage', () => {
   for (const theme of ['dark', 'light'] as const) {
     test(`meets WCAG 2.1 AA with opportunities and a narrowed route in the ${theme} theme`, async ({ page }) => {
       await serveArbitragePage(page)
-      await page.goto('/arbitrage?buy=okx&sell=binance')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/arbitrage?buy=okx&sell=binance', theme)
       await expect(page.getByRole('table', { name: '套利机会' }).getByRole('row')).toHaveCount(2)
       expect((await axe(page)).violations).toEqual([])
     })

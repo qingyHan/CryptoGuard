@@ -1,11 +1,13 @@
 package com.crypto.cognition.evidence;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.entity.OnChainTransferEvent;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.cognition.evidence.model.*;
 import com.crypto.cognition.evidence.source.*;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -33,7 +35,7 @@ import java.util.function.Supplier;
  */
 @Slf4j
 @Component
-public class EvidenceGraphBuilder {
+public final class EvidenceGraphBuilder {
 
     private final KlineSource klineSource;
     private final OrderbookSource orderbookSource;
@@ -60,18 +62,21 @@ public class EvidenceGraphBuilder {
 
     private <T> CompletableFuture<T> collect(Supplier<T> supplier, T fallback, String label,
                                             EvidenceGraph graph, NodeType type) {
+        var budget = CognitionRequestBudget.current();
+        long limitNanos = TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS);
+        long timeoutNanos = budget == null ? limitNanos : Math.min(limitNanos, budget.remainingNanos());
         CompletableFuture<T> result = new CompletableFuture<>();
         Future<?> running;
         try {
             running = executor.submit(() -> {
                 try {
-                    result.complete(supplier.get());
+                    result.complete(budget == null ? supplier.get() : budget.run(supplier));
                 } catch (Throwable error) {
                     result.completeExceptionally(error);
                 }
             });
         } catch (RejectedExecutionException rejected) {
-            graph.getCollectionStatus().put(type.name(), "BUSY");
+            graph.recordCollectionStatus(type, "BUSY");
             recordSourceDegraded(type, "BUSY");
             log.warn("并发收集器 - {} 当前已满，使用降级值", label);
             return CompletableFuture.completedFuture(fallback);
@@ -80,7 +85,7 @@ public class EvidenceGraphBuilder {
             if (result.completeExceptionally(new TimeoutException(label + " timed out"))) {
                 running.cancel(true);
             }
-        }, TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        }, timeoutNanos, TimeUnit.NANOSECONDS);
         return result.handle((value, error) -> {
             if (error == null) {
                 boolean unavailable = value == null || (value instanceof Map<?, ?> map
@@ -88,7 +93,7 @@ public class EvidenceGraphBuilder {
                 boolean empty = value instanceof Collection<?> list && list.isEmpty()
                         || value instanceof Map<?, ?> map && map.isEmpty();
                 String status = unavailable ? "UNAVAILABLE" : empty ? "EMPTY" : "RETURNED";
-                graph.getCollectionStatus().put(type.name(), status);
+                graph.recordCollectionStatus(type, status);
                 if (unavailable) {
                     recordSourceDegraded(type, status);
                 }
@@ -97,7 +102,7 @@ public class EvidenceGraphBuilder {
             Throwable cause = error instanceof CompletionException && error.getCause() != null
                     ? error.getCause() : error;
             String status = cause instanceof TimeoutException ? "TIMEOUT" : "UNAVAILABLE";
-            graph.getCollectionStatus().put(type.name(), status);
+            graph.recordCollectionStatus(type, status);
             recordSourceDegraded(type, status);
             log.warn("并发收集器 - {} 超时或异常: {}", label, cause.getClass().getSimpleName());
             return fallback;
@@ -150,6 +155,8 @@ public class EvidenceGraphBuilder {
                 outcomeRecorderProvider == null ? null : outcomeRecorderProvider.getIfAvailable());
     }
 
+    @SuppressFBWarnings(value = "EI_EXPOSE_REP2",
+            justification = "ObjectMapper 是容器共享的序列化依赖，本类不修改其配置")
     public EvidenceGraphBuilder(
             KlineSource klineSource,
             OrderbookSource orderbookSource,
@@ -415,7 +422,7 @@ public class EvidenceGraphBuilder {
         Object provenance = source.get("provenance");
         if (provenance instanceof String s) {
             try {
-                return DataProvenance.valueOf(s.trim().toUpperCase());
+                return DataProvenance.valueOf(s.trim().toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException invalidProvenance) {
                 log.warn("Unknown evidence provenance '{}'; treating as UNKNOWN", s);
                 return DataProvenance.UNKNOWN;

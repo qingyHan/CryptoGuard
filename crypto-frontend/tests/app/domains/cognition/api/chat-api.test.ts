@@ -13,13 +13,20 @@ const SESSION = 'session-test0001'
 const STREAM = '/api/cognition/chat/stream'
 const CHAT = '/api/cognition/chat'
 
-function setup() {
+function setup(fetcher?: typeof fetch, renewal?: Parameters<typeof createSession>[0]['refresh']) {
   const refresh = vi.fn<(signal: AbortSignal) => Promise<{ token: string; subject: number | undefined } | null>>(
-    async () => ({ token: 'fresh-token', subject: 7 }),
+    renewal ?? (async () => ({ token: 'fresh-token', subject: 7 })),
   )
   const session = createSession({ refresh, channel: null, locks: null })
   session.signIn('token-1', 7, session.revision())
-  return { client: createHttpClient({ session }), refresh }
+  return { client: createHttpClient(fetcher === undefined ? { session } : { session, fetch: fetcher }), refresh }
+}
+
+function splitTurnBudget(body: unknown) {
+  if (typeof body !== 'object' || body === null || !('maxWaitMs' in body)) throw new Error('missing turn budget')
+  const { maxWaitMs, ...turn } = body
+  if (typeof maxWaitMs !== 'number' || !Number.isInteger(maxWaitMs)) throw new Error('invalid turn budget')
+  return { maxWaitMs, turn }
 }
 
 function turnOf(overrides: Partial<ChatTurn> = {}): ChatTurn & { events: StreamEvent[] } {
@@ -90,12 +97,16 @@ describe('askAgent · the stream', () => {
 
     expect(request?.headers.get('Authorization')).toBe('Bearer token-1')
     expect(request?.headers.get('Accept')).toBe('text/event-stream')
-    await expect(request?.json()).resolves.toEqual({
+    const sent: unknown = await request?.json()
+    const { maxWaitMs, turn } = splitTurnBudget(sent)
+    expect(turn).toEqual({
       sessionId: SESSION,
       requestId: 'request-0001',
       symbol: 'BTC-USDT',
       message: '概述 BTC-USDT',
     })
+    expect(maxWaitMs).toBeGreaterThan(0)
+    expect(maxWaitMs).toBeLessThanOrEqual(120_000)
   })
 
   it('reads the captured sidecar turn, telling of each event in order, and answers with its final [C-C7-60]', async () => {
@@ -270,7 +281,12 @@ describe('askAgent · refusals and the one fallback', () => {
     const reply = await askAgent(client, turnOf())
 
     expect(bodies).toHaveLength(2)
-    expect(bodies[1]).toEqual(bodies[0])
+    const initial = splitTurnBudget(bodies[0])
+    const resumed = splitTurnBudget(bodies[1])
+    expect(resumed.turn).toEqual(initial.turn)
+    expect(initial.maxWaitMs).toBeLessThanOrEqual(120_000)
+    expect(resumed.maxWaitMs).toBeGreaterThan(0)
+    expect(resumed.maxWaitMs).toBeLessThanOrEqual(initial.maxWaitMs)
     expect(reply).toMatchObject({
       answer: '降级回答',
       grounded: undefined,
@@ -321,7 +337,7 @@ describe('askAgent · refusals and the one fallback', () => {
     await askAgent(client, turnOf({ context: { kind: 'MARKET', alertId: undefined, evidenceNodeIds: [] } }))
 
     expect(bodies[0]).toMatchObject({ kind: 'ALERT', alertId: 'alert-1', evidenceNodeIds: ['kline-SOL-USDT-15'] })
-    expect(bodies[1]).toEqual(bodies[0])
+    expect(splitTurnBudget(bodies[1]).turn).toEqual(splitTurnBudget(bodies[0]).turn)
     expect(bodies[2]).toMatchObject({ kind: 'MARKET' })
     expect(bodies[2]).not.toHaveProperty('alertId')
     expect(bodies[2]).not.toHaveProperty('evidenceNodeIds')
@@ -338,6 +354,105 @@ describe('askAgent · refusals and the one fallback', () => {
       kind: 'unavailable',
       reason: 'server',
     })
+  })
+
+  it('limits SSE and its JSON fallback to one 120-second wait', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      const fetcher: typeof fetch = async (input, init) => {
+        const path = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url
+        if (path.endsWith(STREAM)) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 90_000))
+          return new Response(null, { status: 503 })
+        }
+        const signal = init?.signal
+        if (signal === undefined || signal === null || typeof init?.body !== 'string') {
+          throw new Error('the fallback requires a signal and body')
+        }
+        expect(splitTurnBudget(JSON.parse(init.body)).maxWaitMs).toBe(30_000)
+        return await new Promise<Response>((_, reject) => {
+          signal.addEventListener('abort', () => reject(new DOMException('Turn ended', 'AbortError')), { once: true })
+        })
+      }
+      const { client } = setup(fetcher)
+      const pending = failureOf(askAgent(client, turnOf()))
+      await vi.advanceTimersByTimeAsync(120_000)
+      await expect(pending).resolves.toMatchObject({ kind: 'interrupted', reason: 'chat_stream_timeout' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['SSE', 'JSON'])('discards a late %s success before the deadline timer can run', async (transport) => {
+    let now = 1_000
+    let sent = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      const fetcher: typeof fetch = async (input) => {
+        sent += 1
+        const path = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url
+        if (transport === 'JSON' && path.endsWith(STREAM)) {
+          return new Response(null, { status: 503 })
+        }
+        now += 120_001
+        return transport === 'SSE'
+          ? sse(goodTurn().join(''))
+          : HttpResponse.json({ code: 200, data: { sessionId: SESSION, answer: '超过期限的回答' } })
+      }
+      const { client } = setup(fetcher)
+
+      await expect(failureOf(askAgent(client, turnOf()))).resolves.toMatchObject({
+        kind: 'interrupted',
+        reason: 'chat_stream_timeout',
+      })
+      expect(sent).toBe(transport === 'SSE' ? 1 : 2)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('reports an explicit server deadline without replaying the request', async () => {
+    let fallback = 0
+    server.use(
+      http.post(
+        STREAM,
+        () => new HttpResponse(null, { status: 504, headers: { 'X-Cognition-Error': 'cognition_deadline_exceeded' } }),
+      ),
+      http.post(CHAT, () => {
+        fallback += 1
+        return HttpResponse.json({ code: 200, data: { answer: 'unexpected replay' } })
+      }),
+    )
+    const { client } = setup()
+    await expect(failureOf(askAgent(client, turnOf()))).resolves.toMatchObject({
+      kind: 'failed',
+      reason: 'cognition_deadline_exceeded',
+    })
+    expect(fallback).toBe(0)
+  })
+
+  it('ends the turn while session renewal is still in progress', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      let sent = 0
+      const fetcher: typeof fetch = async () => {
+        sent += 1
+        await new Promise<void>((resolve) => setTimeout(resolve, 119_000))
+        return new Response(null, { status: 401 })
+      }
+      const { client, refresh } = setup(fetcher, async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 3_000))
+        return { token: 'fresh-token', subject: 7 }
+      })
+      const pending = failureOf(askAgent(client, turnOf()))
+      await vi.advanceTimersByTimeAsync(120_000)
+      await expect(pending).resolves.toMatchObject({ kind: 'interrupted', reason: 'chat_stream_timeout' })
+      expect(refresh).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(sent).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('does not ask again after a network failure before any response [C-C7-66]', async () => {
@@ -394,6 +509,10 @@ describe('askAgent · refusals and the one fallback', () => {
 
     await expect(askAgent(client, turnOf())).resolves.toMatchObject({ answer: '结论：观望' })
     expect(refresh).toHaveBeenCalledTimes(1)
-    expect(bodies[1]).toEqual(bodies[0])
+    const initial = splitTurnBudget(bodies[0])
+    const renewed = splitTurnBudget(bodies[1])
+    expect(renewed.turn).toEqual(initial.turn)
+    expect(renewed.maxWaitMs).toBeGreaterThan(0)
+    expect(renewed.maxWaitMs).toBeLessThanOrEqual(initial.maxWaitMs)
   })
 })

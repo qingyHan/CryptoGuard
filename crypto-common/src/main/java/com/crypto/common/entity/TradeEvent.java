@@ -1,6 +1,9 @@
 package com.crypto.common.entity;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.crypto.common.lineage.SourcePosition;
+import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -26,13 +29,17 @@ import java.util.UUID;
 @Data
 @Builder
 @NoArgsConstructor
-@AllArgsConstructor
+@AllArgsConstructor(access = AccessLevel.PRIVATE)
 public class TradeEvent implements Serializable {
 
     private static final long serialVersionUID = 1L;
     public static final String SCHEMA_ID = "trade-event";
     private static final long MIN_SUPPORTED_EPOCH_MS = 946684800000L;
     private static final long MAX_SUPPORTED_EPOCH_MS = 32503680000000L;
+
+    /** 消费端 Kafka 元数据不属于对外发布的成交合同。 */
+    @JsonIgnore
+    private SourcePosition sourcePosition;
 
     /** 唯一成交契约标识；实时 Kafka、DWD 与湖仓归档使用同一个值。 */
     @JsonProperty("sv")
@@ -158,6 +165,21 @@ public class TradeEvent implements Serializable {
     @JsonProperty("rr")
     private String rawRef;
 
+    public SourcePosition getSourcePosition() {
+        return sourcePosition == null ? null : sourcePosition.copy();
+    }
+
+    public void setSourcePosition(SourcePosition position) {
+        this.sourcePosition = position == null ? null : position.copy();
+    }
+
+    public static class TradeEventBuilder {
+        public TradeEventBuilder sourcePosition(SourcePosition position) {
+            this.sourcePosition = position == null ? null : position.copy();
+            return this;
+        }
+    }
+
     /**
      * 补齐唯一 TradeEvent 契约的派生元数据。该方法就地更新当前对象，避免实时链与归档链
      * 维护两个事件类型或发生字段映射漂移。
@@ -275,7 +297,8 @@ public class TradeEvent implements Serializable {
                 && dqScore.compareTo(BigDecimal.ONE) <= 0)); // 评分必须在 [0,1]
     }
 
-    private static boolean isSupportedEpochMillis(Long value) {
+    /** 实时成交和归档共用的毫秒时间戳范围。 */
+    public static boolean isSupportedEpochMillis(Long value) {
         return value != null && value >= MIN_SUPPORTED_EPOCH_MS && value < MAX_SUPPORTED_EPOCH_MS;
     }
 }

@@ -1,0 +1,118 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: crypto-https-redirect
+spec:
+  parentRefs:
+    - name: crypto-gateway
+      sectionName: http
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 308
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: crypto-api
+spec:
+  parentRefs:
+    - name: crypto-gateway
+      sectionName: https
+  rules:
+    # Only public controller namespaces reach the API service.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/admin
+        - path:
+            type: PathPrefix
+            value: /api/alerts
+        - path:
+            type: PathPrefix
+            value: /api/analysis
+        - path:
+            type: PathPrefix
+            value: /api/arbitrage
+        - path:
+            type: PathPrefix
+            value: /api/auth
+        - path:
+            type: PathPrefix
+            value: /api/backtests
+        - path:
+            type: PathPrefix
+            value: /api/cognition
+        - path:
+            type: PathPrefix
+            value: /api/lineage
+        - path:
+            type: PathPrefix
+            value: /api/market
+        - path:
+            type: PathPrefix
+            value: /api/monitor
+        - path:
+            type: PathPrefix
+            value: /api/paper-trading
+        - path:
+            type: PathPrefix
+            value: /api/risk
+        - path:
+            type: PathPrefix
+            value: /api/strategies
+        - path:
+            type: PathPrefix
+            value: /api/symbol-config
+        - path:
+            type: PathPrefix
+            value: /api/user
+      timeouts:
+        request: 0s
+      backendRefs:
+        - name: crypto-api
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: crypto-streams
+spec:
+  parentRefs:
+    - name: crypto-gateway
+      sectionName: https
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /ws
+        - path:
+            type: Exact
+            value: /api/cognition/chat/stream
+          method: POST
+      timeouts:
+        request: 0s
+      backendRefs:
+        - name: crypto-api
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: crypto-frontend
+spec:
+  parentRefs:
+    - name: crypto-gateway
+      sectionName: https
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      timeouts:
+        request: 0s
+      backendRefs:
+        - name: crypto-frontend
+          port: 80

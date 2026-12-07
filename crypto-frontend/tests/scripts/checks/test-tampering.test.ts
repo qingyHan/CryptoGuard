@@ -69,6 +69,9 @@ describe('Vitest: the test context and expect cannot be used to rewrite a result
     "it('reads the signal', (ctx) => { expect(ctx.signal.aborted).toBe(false); expect(ctx['signal']).toBeDefined() })",
     "it('compares', (ctx) => { expect(ctx === undefined).toBe(false) })",
     "it.each([1, 2])('handles %i', (n) => { run(n) })",
+    "const samples = { cases: [1, 2] }; it.each(samples.cases)('handles %i', (n) => { run(n) })",
+    "const samples = { cases: [1, 2] }; it.each(samples.cases.filter((n) => n > 0))('handles %i', (n) => { run(n) })",
+    "const samples = { cases: [1, 2] }; it.for(samples.cases)('handles %i', (n, ctx) => { ctx.expect(n).toBe(n) })",
     'const config = { expect: 1, task: 2 }',
     'type Matcher = typeof expect',
     '// a comment about ctx.task and expect.extend is prose',
@@ -146,6 +149,8 @@ describe('callbacks, fixtures and types that reach the context indirectly', () =
     'export const fixture = test.extend({ spy: [async ({ task }, use) => { await use(task) }, { auto: true }] })',
     "import { settle } from './settle'\nafterEach(settle)",
     'afterEach(helpers.settle)',
+    "const samples = { cases: [1] }; it.each(samples.cases)('x', helpers.settle)",
+    "const samples = { cases: [1] }; it.for(samples.cases)('x', (row, { task }) => { task.result = undefined })",
   ])('flags %s', (source) => {
     expect(vitestHits(source).length).toBeGreaterThan(0)
   })

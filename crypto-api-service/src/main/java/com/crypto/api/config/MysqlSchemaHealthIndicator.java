@@ -2,8 +2,8 @@ package com.crypto.api.config;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.actuate.health.Health;
-import org.springframework.boot.actuate.health.HealthIndicator;
+import org.springframework.boot.health.contributor.Health;
+import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -12,25 +12,13 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * MySQL 迁移版本与关键 fencing 结构的 readiness 门禁。
+ * MySQL 当前模式及关键 fencing 结构的 readiness 门禁。
  */
 @Component("mysqlSchema")
-public class MysqlSchemaHealthIndicator implements HealthIndicator {
+public final class MysqlSchemaHealthIndicator implements HealthIndicator {
 
-    /** API 需要的最低迁移版本：20261104 新增 backtest_jobs（FR-13）。 */
-    static final long MINIMUM_COMPATIBLE_VERSION = 20261104L;
-    static final long MINIMUM_COMPATIBLE_MINOR = 0L;
-    private static final Pattern VERSION_PATTERN = Pattern.compile("([0-9]+)(?:\\.([0-9]+))?");
     private static final Pattern MYSQL_DEFINER_PATTERN = Pattern.compile(
             "([A-Za-z0-9_]{1,32})@([A-Za-z0-9_.:%-]{1,255})");
-
-    private static final String LATEST_SUCCESSFUL_VERSION_SQL = """
-            SELECT version
-            FROM flyway_schema_history
-            WHERE success = 1 AND version IS NOT NULL
-            ORDER BY installed_rank DESC
-            LIMIT 1
-            """;
 
     private static final String SCHEMA_CONTRACT_SQL = """
             SELECT
@@ -58,9 +46,6 @@ public class MysqlSchemaHealthIndicator implements HealthIndicator {
                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'alert_records'
                   AND COLUMN_NAME = 'current_price' AND IS_NULLABLE = 'YES'
               ) AS alert_optional_price_ready,
-              NOT EXISTS (
-                SELECT 1 FROM flyway_schema_history WHERE success = 0
-              ) AS history_clean,
               EXISTS (
                 SELECT 1 FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA = DATABASE()
@@ -178,16 +163,6 @@ public class MysqlSchemaHealthIndicator implements HealthIndicator {
     @Override
     public Health health() {
         try {
-            String latestVersion = jdbcTemplate.queryForObject(
-                    LATEST_SUCCESSFUL_VERSION_SQL,
-                    String.class);
-            if (!isCompatibleVersion(latestVersion)) {
-                return Health.down()
-                        .withDetail("reason", "incompatible_migration_version")
-                        .withDetail("latestSuccessfulVersion", String.valueOf(latestVersion))
-                        .build();
-            }
-
             Map<String, Object> contract = jdbcTemplate.queryForMap(
                     SCHEMA_CONTRACT_SQL,
                     expectedObjectDefiner,
@@ -196,38 +171,18 @@ public class MysqlSchemaHealthIndicator implements HealthIndicator {
             if (contract.values().stream().anyMatch(value -> !isTrue(value))) {
                 return Health.down()
                         .withDetail("reason", "schema_contract_mismatch")
-                        .withDetail("latestSuccessfulVersion", latestVersion)
                         .withDetails(contract)
                         .build();
             }
 
             return Health.up()
-                    .withDetail("latestSuccessfulVersion", latestVersion)
-                    .withDetail("contract", "20261104-backtest-jobs")
+                    .withDetail("contract", "mysql-initialized-schema")
                     .build();
         } catch (RuntimeException ex) {
             return Health.down()
-                    .withDetail("reason", "schema_history_unavailable")
+                    .withDetail("reason", "schema_metadata_unavailable")
                     .withDetail("errorType", ex.getClass().getSimpleName())
                     .build();
-        }
-    }
-
-    private boolean isCompatibleVersion(String version) {
-        if (version == null) {
-            return false;
-        }
-        Matcher matcher = VERSION_PATTERN.matcher(version);
-        if (!matcher.matches()) {
-            return false;
-        }
-        try {
-            long major = Long.parseLong(matcher.group(1));
-            long minor = matcher.group(2) == null ? 0L : Long.parseLong(matcher.group(2));
-            return major > MINIMUM_COMPATIBLE_VERSION
-                    || (major == MINIMUM_COMPATIBLE_VERSION && minor >= MINIMUM_COMPATIBLE_MINOR);
-        } catch (NumberFormatException ex) {
-            return false;
         }
     }
 

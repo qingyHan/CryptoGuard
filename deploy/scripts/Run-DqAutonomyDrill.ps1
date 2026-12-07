@@ -188,15 +188,53 @@ function Wait-Autonomy {
     }
 }
 
+function Test-ManualOverrideObserved {
+    param($Snapshot, $Override)
+
+    if ($Snapshot.ready -ne $true -or $Snapshot.remediationActive -ne $true -or $Override.active -ne $true) {
+        return $false
+    }
+    $command = $Snapshot.observedDqRemediation
+    if ($command.protocolVersion -ne 2 -or $Override.expireAt -le $Override.updatedAt) {
+        return $false
+    }
+    $expected = @()
+    if (@($Override.suppressedSymbols).Count -gt 0) {
+        $expected += @{ kind = "SUPPRESS_SYMBOLS"; exchange = $Override.exchange; symbols = @($Override.suppressedSymbols) }
+    }
+    if ($Override.forceLoadShedding -eq $true) {
+        $expected += @{ kind = "REDUCE_LOAD"; exchange = ""; symbols = @() }
+    }
+    if ($Override.pauseExchange -eq $true) {
+        $expected += @{ kind = "PAUSE_EXCHANGE"; exchange = $Override.exchange; symbols = @() }
+    }
+    $observed = @($command.measures)
+    if ($expected.Count -eq 0 -or $observed.Count -ne $expected.Count) {
+        return $false
+    }
+    foreach ($target in $expected) {
+        $matches = @($observed | Where-Object { $_.kind -eq $target.kind -and $_.exchange -eq $target.exchange })
+        if ($matches.Count -ne 1) { return $false }
+        $measure = $matches[0]
+        if ($measure.issuedAt -ne $Override.updatedAt -or $measure.expireAt -ne $Override.expireAt) {
+            return $false
+        }
+        $symbols = @($measure.suppressedSymbols)
+        if ($symbols.Count -ne $target.symbols.Count) { return $false }
+        if ($symbols.Count -gt 0 -and @(Compare-Object $symbols $target.symbols -CaseSensitive).Count -gt 0) {
+            return $false
+        }
+    }
+    return $true
+}
+
 $holdMs = [Math]::Max(60, $HoldSec) * 1000
-$operator = "dq-autonomy-drill"
 $ticketId = "DQ-DRILL-$timestamp"
 $released = $false
 $releaseError = $null
 
 $pre = Invoke-Api -Path "/api/monitor/dq/autonomy"
 $applyPayload = @{
-    operator = $operator
     note = "synthetic dq autonomy drill"
     ticketId = $ticketId
     exchange = $Exchange.ToUpperInvariant()
@@ -209,14 +247,11 @@ $override = Invoke-Api -Path "/api/monitor/dq/remediation/manual" -Method "POST"
 
 $applyWait = Wait-Autonomy -Phase "apply" -Predicate {
     param($snapshot)
-    $snapshot.ready -eq $true -and
-        $snapshot.remediationActive -eq $true -and
-        "$($snapshot.expectedExchange)" -eq $applyPayload.exchange
+    Test-ManualOverrideObserved -Snapshot $snapshot -Override $override
 }
 
 try {
     $releasePayload = @{
-        operator = $operator
         note = "dq autonomy drill release"
         ticketId = $ticketId
     }
@@ -271,7 +306,7 @@ if ($null -ne $applyWait.snapshot) {
     $lines += "- ready: $($applyWait.snapshot.ready)"
     $lines += "- collectorCompliant: $($applyWait.snapshot.collectorCompliant)"
     $lines += "- expectedAction: $($applyWait.snapshot.expectedAction)"
-    $lines += "- expectedExchange: $($applyWait.snapshot.expectedExchange)"
+    $lines += "- observedMeasures: $($applyWait.snapshot.observedDqRemediation.measures | ConvertTo-Json -Depth 6 -Compress)"
     $lines += "- reasons: $([string]::Join(', ', @($applyWait.snapshot.reasons)))"
 }
 $lines += ""
@@ -281,7 +316,7 @@ if ($null -ne $releaseWait.snapshot) {
     $lines += "- ready: $($releaseWait.snapshot.ready)"
     $lines += "- collectorCompliant: $($releaseWait.snapshot.collectorCompliant)"
     $lines += "- expectedAction: $($releaseWait.snapshot.expectedAction)"
-    $lines += "- expectedExchange: $($releaseWait.snapshot.expectedExchange)"
+    $lines += "- observedMeasures: $($releaseWait.snapshot.observedDqRemediation.measures | ConvertTo-Json -Depth 6 -Compress)"
     $lines += "- reasons: $([string]::Join(', ', @($releaseWait.snapshot.reasons)))"
 }
 $lines += ""

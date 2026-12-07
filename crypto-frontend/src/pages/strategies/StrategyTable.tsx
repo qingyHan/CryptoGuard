@@ -1,7 +1,9 @@
+import { InfoIcon } from '@phosphor-icons/react/dist/csr/Info'
 import { Link } from '@tanstack/react-router'
+import { useState } from 'react'
 
 import { parameterSummary, typeOf, type Strategy } from '@/domains/strategy'
-import { Button, Switch, Table, Tag } from '@/shared/ui'
+import { Button, Dialog, Switch, Table, Tag } from '@/shared/ui'
 
 const TIME = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
@@ -10,6 +12,26 @@ const TIME = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
   hour12: false,
 })
+
+const OBSERVATION_TIME = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' })
+
+const EVALUATION_LABELS = {
+  EVALUATED: '已判定',
+  PARTIALLY_EVALUATED: '部分判定',
+  NOT_EVALUATED: '未判定',
+}
+
+const REASON_LABELS = new Map([
+  ['MISSING_QUOTE', '缺少报价'],
+  ['QUOTE_STORE_UNAVAILABLE', '报价存储不可用'],
+  ['KLINE_INSUFFICIENT', '分钟 K 线样本不足'],
+  ['KLINE_QUERY_FAILED', '分钟 K 线查询失败'],
+  ['PRICE_HISTORY_WARMUP', '价格历史尚未积累到所需时长'],
+  ['COOLDOWN', '冷却期内'],
+  ['TARGET_NOT_COLLECTED', '未采集目标'],
+  ['INVALID_PARAMETERS', '策略参数不合规或类型不受支持'],
+  ['EVALUATION_FAILED', '判定出错'],
+])
 
 /** 「全部」, or the first three pairs and how many more. */
 function pairsText(symbols: Strategy['symbols']): string {
@@ -43,6 +65,8 @@ function LastTrigger({ strategy }: { strategy: Strategy }): React.JSX.Element {
 export interface StrategyTableProps {
   rows: readonly Strategy[]
   narrow: boolean
+  evaluationTime: number
+  evaluationUnavailable: boolean
   switching: ReadonlySet<number>
   switchFailures: ReadonlyMap<number, string>
   empty: React.ReactNode
@@ -51,15 +75,122 @@ export interface StrategyTableProps {
   onRemove: (strategy: Strategy) => void
 }
 
+type ObservedEvaluation = NonNullable<Strategy['evaluation']>
+
+function EvaluationDetails({ evaluation }: { evaluation: ObservedEvaluation }): React.JSX.Element {
+  const reasons = [...evaluation.reasons].map(([reason, count]) => {
+    const label = REASON_LABELS.get(reason) ?? '其他原因'
+    return evaluation.targetCount === 0 ? label : `${label}（${String(count)} 个目标）`
+  })
+  return (
+    <span className="flex flex-col gap-0.5 text-xs whitespace-normal text-text-2">
+      <span>
+        最近一轮{EVALUATION_LABELS[evaluation.status]}
+        {evaluation.targetCount > 0 &&
+          `（${String(evaluation.evaluatedTargetCount)}/${String(evaluation.targetCount)} 个目标）`}
+      </span>
+      <span className="text-text-3">
+        观测于{' '}
+        <time dateTime={new Date(evaluation.observedAt).toISOString()}>
+          {OBSERVATION_TIME.format(evaluation.observedAt)}
+        </time>
+      </span>
+      {reasons.length > 0 && <span>{reasons.join('；')}</span>}
+    </span>
+  )
+}
+
+function EvaluationDisclosure({
+  evaluation,
+  name,
+}: {
+  evaluation: ObservedEvaluation
+  name: string
+}): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const label = EVALUATION_LABELS[evaluation.status]
+  const totals =
+    evaluation.targetCount > 0 ? ` ${String(evaluation.evaluatedTargetCount)}/${String(evaluation.targetCount)}` : ''
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="action"
+        className="h-6 max-w-full gap-1 px-1"
+        aria-haspopup="dialog"
+        aria-label={`${label}${totals}，查看 ${name} 的判定详情`}
+        onClick={() => {
+          setOpen(true)
+        }}
+      >
+        <span className="truncate tabular">
+          {label}
+          {totals}
+        </span>
+        <InfoIcon size={14} aria-hidden="true" className="shrink-0" />
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen} title="判定详情">
+        <div className="flex min-h-0 flex-col gap-3 overflow-auto px-5 pt-3 pb-5">
+          <p className="text-sm font-medium wrap-anywhere text-text-1">{name}</p>
+          <EvaluationDetails evaluation={evaluation} />
+          <Button
+            size="sm"
+            variant="secondary"
+            className="self-end"
+            onClick={() => {
+              setOpen(false)
+            }}
+          >
+            关闭
+          </Button>
+        </div>
+      </Dialog>
+    </>
+  )
+}
+
+function EvaluationCell({
+  evaluation,
+  name,
+  now,
+  unavailable,
+  compact,
+}: {
+  evaluation: Strategy['evaluation']
+  name: string
+  now: number
+  unavailable: boolean
+  compact: boolean
+}): React.JSX.Element {
+  if (unavailable || evaluation === undefined || now >= evaluation.validUntil) {
+    return (
+      <span className={`text-xs text-text-3 ${compact ? 'flex min-h-6 items-center px-1' : ''}`}>
+        {unavailable ? '近期判定暂无法确认' : '暂无近期判定观测'}
+      </span>
+    )
+  }
+  return compact ? (
+    <EvaluationDisclosure evaluation={evaluation} name={name} />
+  ) : (
+    <EvaluationDetails evaluation={evaluation} />
+  )
+}
+
 function StateCell({
   strategy,
   switching,
   failure,
+  evaluationTime,
+  evaluationUnavailable,
+  compact = false,
   onToggle,
 }: {
   strategy: Strategy
   switching: boolean
   failure: string | undefined
+  evaluationTime: number
+  evaluationUnavailable: boolean
+  compact?: boolean
   onToggle: StrategyTableProps['onToggle']
 }): React.JSX.Element {
   // Whether a type may be switched on is the backend's to say; its refusal shows under the switch.
@@ -68,7 +199,7 @@ function StateCell({
       ? undefined
       : strategy.parameterProblems.map((problem) => problem.message).join('；')
   return (
-    <span className="inline-flex flex-col items-start gap-0.5">
+    <div className={`flex flex-col items-start gap-0.5 ${compact ? 'py-1.5' : ''}`}>
       <span className="inline-flex items-center gap-2">
         <Switch
           label={`启用 ${strategy.name}`}
@@ -88,12 +219,21 @@ function StateCell({
           <span className="sr-only">：{problems}</span>
         </span>
       )}
+      {strategy.enabled && !switching && (
+        <EvaluationCell
+          evaluation={strategy.evaluation}
+          name={strategy.name}
+          now={evaluationTime}
+          unavailable={evaluationUnavailable}
+          compact={compact}
+        />
+      )}
       {failure !== undefined && (
         <span role="alert" className="text-xs whitespace-normal text-critical-fg">
           {failure}
         </span>
       )}
-    </span>
+    </div>
   )
 }
 
@@ -132,6 +272,8 @@ function Actions({
 export function StrategyTable({
   rows,
   narrow,
+  evaluationTime,
+  evaluationUnavailable,
   switching,
   switchFailures,
   empty,
@@ -162,6 +304,8 @@ export function StrategyTable({
                   strategy={strategy}
                   switching={switching.has(strategy.id)}
                   failure={switchFailures.get(strategy.id)}
+                  evaluationTime={evaluationTime}
+                  evaluationUnavailable={evaluationUnavailable}
                   onToggle={onToggle}
                 />
                 <Actions strategy={strategy} onEdit={onEdit} onRemove={onRemove} />
@@ -182,23 +326,35 @@ export function StrategyTable({
         {
           key: 'name',
           header: '名称',
-          render: (strategy) => <span className="font-semibold text-text-1">{strategy.name}</span>,
+          width: '11rem',
+          render: (strategy) => (
+            <span className="block truncate font-semibold text-text-1" title={strategy.name}>
+              {strategy.name}
+            </span>
+          ),
         },
         {
           key: 'type',
           header: '类型',
+          width: '9.5rem',
           render: (strategy) => {
             const type = typeOf(strategy.type)
             return <Tag tone={type.tone}>{type.label}</Tag>
           },
         },
-        { key: 'symbols', header: '交易对', render: (strategy) => pairsText(strategy.symbols) },
+        {
+          key: 'symbols',
+          header: '交易对',
+          width: '6.5rem',
+          render: (strategy) => <span className="whitespace-normal">{pairsText(strategy.symbols)}</span>,
+        },
         {
           key: 'parameters',
           header: '参数',
+          width: '12rem',
           hideBelow: '6xl',
           render: (strategy) => (
-            <span className="text-xs text-text-2">
+            <span className="text-xs whitespace-normal text-text-2">
               {parameterSummary(strategy.type, strategy.parameters).join(' · ')}
             </span>
           ),
@@ -206,11 +362,15 @@ export function StrategyTable({
         {
           key: 'state',
           header: '状态',
+          width: '10.5rem',
           render: (strategy) => (
             <StateCell
               strategy={strategy}
               switching={switching.has(strategy.id)}
               failure={switchFailures.get(strategy.id)}
+              evaluationTime={evaluationTime}
+              evaluationUnavailable={evaluationUnavailable}
+              compact
               onToggle={onToggle}
             />
           ),
@@ -218,6 +378,7 @@ export function StrategyTable({
         {
           key: 'count',
           header: '触发次数',
+          width: '5rem',
           align: 'end',
           hideBelow: '5xl',
           render: (strategy) => strategy.triggerCount ?? '—',
@@ -225,6 +386,7 @@ export function StrategyTable({
         {
           key: 'last',
           header: '最后触发',
+          width: '7rem',
           hideBelow: '5xl',
           render: (strategy) => <LastTrigger strategy={strategy} />,
         },
@@ -241,6 +403,7 @@ export function StrategyTable({
         {
           key: 'actions',
           header: <span className="sr-only">操作</span>,
+          width: '6.5rem',
           render: (strategy) => <Actions strategy={strategy} onEdit={onEdit} onRemove={onRemove} />,
         },
       ]}

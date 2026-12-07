@@ -1,5 +1,6 @@
 package com.crypto.common.utils;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -50,7 +51,13 @@ public final class MonitoringUtils {
      */
     public static Long toNullableLong(Object value) {
         if (value == null) return null;
-        if (value instanceof Number number) return number.longValue();
+        if (value instanceof Number number) {
+            try {
+                return new BigDecimal(number.toString()).longValueExact();
+            } catch (NumberFormatException | ArithmeticException e) {
+                return null;
+            }
+        }
         String text = value.toString().trim();
         if (text.isEmpty()) return null;
         try {

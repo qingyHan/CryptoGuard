@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -115,8 +116,8 @@ final class AlertNotificationDigestComposer {
     }
 
     private static boolean matchesSymbol(String pattern, String symbol) {
-        String normalizedPattern = safeString(pattern).trim().toUpperCase();
-        String normalizedSymbol = safeString(symbol).trim().toUpperCase();
+        String normalizedPattern = safeString(pattern).trim().toUpperCase(Locale.ROOT);
+        String normalizedSymbol = safeString(symbol).trim().toUpperCase(Locale.ROOT);
         if (normalizedPattern.isEmpty() || "*".equals(normalizedPattern)) {
             return true;
         }
@@ -131,7 +132,7 @@ final class AlertNotificationDigestComposer {
 
     private static AlertSeverity normalizeSeverity(String value) {
         try {
-            return AlertSeverity.valueOf(safeString(value).toUpperCase());
+            return AlertSeverity.valueOf(safeString(value).toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             return AlertSeverity.LOW;
         }

@@ -4,11 +4,13 @@ import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.entity.ModelRegistryAudit;
 import com.crypto.api.entity.ModelRegistryEntryEntity;
 import com.crypto.api.repository.ModelRegistryAuditMapper;
 import com.crypto.api.repository.ModelRegistryEntryMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.lang.reflect.Method;
@@ -16,6 +18,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentCaptor.forClass;
@@ -27,6 +30,32 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ModelVersionRegistryTest {
+
+    @Test
+    void publicationReadinessUsesTheJavaPublisherDefaultForAbsentOrEmptySelection() {
+        ModelProperties properties = new ModelProperties();
+        ModelVersionRegistry registry = new ModelVersionRegistry(properties);
+        List<String> expected = List.of("1m", "5m", "15m", "1h");
+
+        assertEquals(expected, registry.evaluateReadiness().featureTimeframes());
+        properties.setFeatureTimeframes(null);
+        assertEquals(expected, registry.evaluateReadiness().featureTimeframes());
+        properties.setFeatureTimeframes(List.of());
+        assertEquals(expected, registry.evaluateReadiness().featureTimeframes());
+    }
+
+    @Test
+    void publicationReadinessReportsInvalidPeriodsAndReturnsOnlyUsablePeriods() {
+        ModelProperties properties = new ModelProperties();
+        properties.setFeatureTimeframes(List.of(" 5m ", "5m", "4h", " ", "1h", "0m"));
+
+        ModelVersionRegistry.RegistryReadiness readiness = new ModelVersionRegistry(properties).evaluateReadiness();
+
+        assertFalse(readiness.ready());
+        assertEquals(List.of("5m", "1h"), readiness.featureTimeframes());
+        assertTrue(readiness.reasons().containsAll(List.of(
+                "featureTimeframe.invalid=4h", "featureTimeframe.invalid=<blank>", "featureTimeframe.invalid=0m")));
+    }
 
     @Test
     void inferenceIdentityKeepsArtifactAndVersionFromOneRegistryRead() {
@@ -116,10 +145,35 @@ class ModelVersionRegistryTest {
 
         assertTrue(snapshot.physicalRegistryEnabled());
         assertTrue(snapshot.ready());
+        assertEquals(AuditHistory.Status.AVAILABLE, snapshot.auditStatus());
         assertEquals("PASS", snapshot.status());
         assertEquals(2, snapshot.entries().size());
         assertEquals(1, snapshot.audits().size());
         assertTrue(snapshot.reasons().isEmpty());
+    }
+
+    @Test
+    void physicalRegistrySnapshotKeepsReadyEntriesWhenOnlyAuditReadFails() {
+        ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
+        ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
+        LocalDateTime now = LocalDateTime.now();
+        when(entryMapper.selectList(any())).thenReturn(List.of(
+                registryEntry("baseline", "stat-v1", "stat-v1.active", "ACTIVE", now),
+                registryEntry("canary", "dl-v1", "dl-v1.registered", "REGISTERED", now)));
+        when(auditMapper.selectList(any())).thenReturn(List.of())
+                .thenThrow(new DataAccessResourceFailureException("private MySQL detail"));
+        ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
+
+        ModelVersionRegistry.PhysicalRegistrySnapshot empty = registry.physicalRegistrySnapshot(10);
+        ModelVersionRegistry.PhysicalRegistrySnapshot failed = registry.physicalRegistrySnapshot(10);
+
+        assertEquals("PASS", empty.status());
+        assertEquals("PASS", failed.status());
+        assertEquals(empty.entries(), failed.entries());
+        assertEquals(AuditHistory.Status.EMPTY, empty.auditStatus());
+        assertEquals(AuditHistory.Status.UNAVAILABLE, failed.auditStatus());
+        assertTrue(empty.audits().isEmpty());
+        assertTrue(failed.audits().isEmpty());
     }
 
     @Test
@@ -199,8 +253,8 @@ class ModelVersionRegistryTest {
         ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
         ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
         when(entryMapper.selectOne(any())).thenReturn(null);
-        when(entryMapper.insert(any())).thenReturn(1);
-        when(auditMapper.insert(any())).thenReturn(1);
+        when(entryMapper.insert((ModelRegistryEntryEntity) any())).thenReturn(1);
+        when(auditMapper.insert((ModelRegistryAudit) any())).thenReturn(1);
         ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
 
         ModelVersionRegistry.PhysicalModelRegistryEntry registered = registry.registerModelArtifact(
@@ -233,8 +287,8 @@ class ModelVersionRegistryTest {
         ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
         ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
         when(entryMapper.selectOne(any())).thenReturn(null);
-        when(entryMapper.insert(any())).thenReturn(1);
-        when(auditMapper.insert(any())).thenThrow(new IllegalStateException("audit unavailable"));
+        when(entryMapper.insert((ModelRegistryEntryEntity) any())).thenReturn(1);
+        when(auditMapper.insert((ModelRegistryAudit) any())).thenThrow(new IllegalStateException("audit unavailable"));
         ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
@@ -253,8 +307,8 @@ class ModelVersionRegistryTest {
                         "audit failure regression")));
 
         assertTrue(error.getMessage().contains("audit unavailable"));
-        verify(entryMapper).insert(any());
-        verify(auditMapper).insert(any());
+        verify(entryMapper).insert((ModelRegistryEntryEntity) any());
+        verify(auditMapper).insert((ModelRegistryAudit) any());
     }
 
     @Test
@@ -270,7 +324,7 @@ class ModelVersionRegistryTest {
                         "clickhouse://dataset", "{}", "TRAINED", "mlops", "bypass attempt")));
 
         assertTrue(error.getMessage().contains("controlled training run"));
-        verify(entryMapper, never()).insert(any());
+        verify(entryMapper, never()).insert((ModelRegistryEntryEntity) any());
     }
 
     @Test
@@ -310,14 +364,14 @@ class ModelVersionRegistryTest {
         ModelVersionRegistry.PhysicalModelRegistryEntry replayed = registry.registerModelArtifact(exact);
 
         assertEquals(existing.getArtifactSha256(), replayed.artifactSha256());
-        verify(entryMapper, never()).updateById(any());
-        verify(entryMapper, never()).insert(any());
-        verify(auditMapper, never()).insert(any());
+        verify(entryMapper, never()).updateById((ModelRegistryEntryEntity) any());
+        verify(entryMapper, never()).insert((ModelRegistryEntryEntity) any());
+        verify(auditMapper, never()).insert((ModelRegistryAudit) any());
 
         ModelVersionRegistry.ModelRegistryRegistration changed = registrationFor(existing, "sha256-different");
         assertEquals(BizCode.RESOURCE_CONFLICT.getCode(),
                 assertThrows(BusinessException.class, () -> registry.registerModelArtifact(changed)).getBizCode());
-        verify(entryMapper, never()).updateById(any());
+        verify(entryMapper, never()).updateById((ModelRegistryEntryEntity) any());
     }
 
     @Test
@@ -327,8 +381,8 @@ class ModelVersionRegistryTest {
         ModelRegistryEntryEntity trained = registryEntry(
                 "candidate", "dl-v1", "dl-v1.real-20260430", "CANDIDATE", LocalDateTime.now());
         when(entryMapper.selectList(any())).thenReturn(List.of(trained));
-        when(entryMapper.updateById(any())).thenReturn(1);
-        when(auditMapper.insert(any())).thenReturn(1);
+        when(entryMapper.updateById((ModelRegistryEntryEntity) any())).thenReturn(1);
+        when(auditMapper.insert((ModelRegistryAudit) any())).thenReturn(1);
         ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
 
         ModelVersionRegistry.ModelRegistryTransitionResult result = registry.approveModelArtifact(
@@ -363,8 +417,8 @@ class ModelVersionRegistryTest {
         when(entryMapper.selectList(any()))
                 .thenReturn(List.of(candidate))
                 .thenReturn(List.of(previous));
-        when(entryMapper.updateById(any())).thenReturn(1);
-        when(auditMapper.insert(any())).thenReturn(1);
+        when(entryMapper.updateById((ModelRegistryEntryEntity) any())).thenReturn(1);
+        when(auditMapper.insert((ModelRegistryAudit) any())).thenReturn(1);
         ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
 
         ModelVersionRegistry.ModelRegistryTransitionResult result = registry.promoteModelArtifact(

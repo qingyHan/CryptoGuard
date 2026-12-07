@@ -1,10 +1,10 @@
 package com.crypto.api.service.kpi;
 
 import com.crypto.api.dto.CognitionKpiQueryRequest;
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.cognition.logging.CognitionKpiResponse;
 import com.crypto.cognition.logging.DecisionQualitySourceKpi;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Locale;
 
 /** 查询建议级决策质量指标，并统一处理查询范围与就绪判定。 */
-@Slf4j
 @Component
 public class DecisionQualityKpiQuery {
 
@@ -44,13 +43,14 @@ public class DecisionQualityKpiQuery {
     }
 
     public CognitionKpiResponse query(
+            long tenantId,
             String symbol,
             CognitionKpiQueryRequest.DecisionQualityFilters filters) {
         CognitionKpiQueryRequest.DecisionQualityFilters safeFilters = filters == null
                 ? CognitionKpiQueryRequest.DecisionQualityFilters.empty()
                 : filters;
         return queryDecisionQualityFactKpi(decisionQualityKpiScope(
-                symbol, safeFilters));
+                tenantId, symbol, safeFilters));
     }
 
     private CognitionKpiResponse queryDecisionQualityFactKpi(DecisionQualityKpiScope scope) {
@@ -122,13 +122,14 @@ public class DecisionQualityKpiQuery {
                 scope.outcomeFilterCondition() + " AND isNotNull(outcome_evaluated_at_ms) " +
                 "      AND outcome_evaluated_at_ms >= decision_trigger_ts_ms)) " +
                 "      as decision_quality_latest_outcome_evaluated_at_ms " +
-                "  FROM ads_decision_quality_fact";
+                "  FROM ads_decision_quality_fact WHERE tenant_id IN (?, 0)";
         if (!scope.filterClause().isBlank()) {
-            sql = sql + " WHERE " + scope.filterClause();
+            sql = sql + " AND " + scope.filterClause();
         }
 
+        CognitionKpiResponse kpi;
         try {
-            CognitionKpiResponse kpi = clickHouseJdbcTemplate.query(sql, rs -> {
+            kpi = clickHouseJdbcTemplate.query(sql, rs -> {
                 if (rs.next()) {
                     long suggestionCount = rs.getLong("decision_quality_suggestion_count");
                     long outcomeLinkedCount = rs.getLong("decision_quality_outcome_linked_count");
@@ -186,25 +187,24 @@ public class DecisionQualityKpiQuery {
                             .build();
                 }
                 return emptyDecisionQualityFactKpi(scope);
-            });
-            if (kpi == null) {
-                kpi = emptyDecisionQualityFactKpi(scope);
-            }
-            kpi.setDecisionQualitySourceBreakdown(queryDecisionQualitySourceBreakdown(scope));
-            kpi.setDecisionQualityHorizonBreakdown(horizonKpiQuery.query(
-                    scope.horizonDimensionFilterClause(),
-                    scope.currentWindowCondition(),
-                    scope.previousWindowCondition(),
-                    scope.lookbackHours() != null,
-                    assumedRoundTripCostBps,
-                    minHorizonSampleCount,
-                    maxMeanReturnDriftBps));
-            return kpi;
-        } catch (Exception e) {
-            log.info("从 ClickHouse 查询建议级质量 fact KPI 失败，保留其他 KPI 并将 fact 指标降级为 0: reason={}",
-                    exceptionType(e));
-            return emptyDecisionQualityFactKpi(scope);
+            }, scope.tenantId());
+        } catch (RuntimeException failure) {
+            throw new ClickHouseQueryException("queryDecisionQualityFactKpi", failure);
         }
+        if (kpi == null) {
+            kpi = emptyDecisionQualityFactKpi(scope);
+        }
+        kpi.setDecisionQualitySourceBreakdown(queryDecisionQualitySourceBreakdown(scope));
+        kpi.setDecisionQualityHorizonBreakdown(horizonKpiQuery.query(
+                scope.tenantId(),
+                scope.horizonDimensionFilterClause(),
+                scope.currentWindowCondition(),
+                scope.previousWindowCondition(),
+                scope.lookbackHours() != null,
+                assumedRoundTripCostBps,
+                minHorizonSampleCount,
+                maxMeanReturnDriftBps));
+        return kpi;
     }
 
     private List<DecisionQualitySourceKpi> queryDecisionQualitySourceBreakdown(DecisionQualityKpiScope scope) {
@@ -352,9 +352,9 @@ public class DecisionQualityKpiQuery {
                 "      'ready_for_review') as readiness_reason, " +
                 "    " + DECISION_QUALITY_MIN_SUGGESTION_COUNT + " as min_suggestion_count, " +
                 "    " + DECISION_QUALITY_MAX_SYNTHETIC_OUTCOME_RATE + " as max_synthetic_outcome_rate " +
-                "  FROM ads_decision_quality_fact ";
+                "  FROM ads_decision_quality_fact WHERE tenant_id IN (?, 0)";
         if (!scope.sourceBreakdownFilterClause().isBlank()) {
-            sql = sql + " WHERE " + scope.sourceBreakdownFilterClause();
+            sql = sql + " AND " + scope.sourceBreakdownFilterClause();
         }
         sql = sql +
                 " GROUP BY decision_source " +
@@ -410,11 +410,9 @@ public class DecisionQualityKpiQuery {
                             .build());
                 }
                 return List.copyOf(rows);
-            });
-        } catch (Exception e) {
-            log.info("从 ClickHouse 查询建议级质量来源分层失败，保留总闭合率并将来源分层降级为空: reason={}",
-                    exceptionType(e));
-            return List.of();
+            }, scope.tenantId());
+        } catch (RuntimeException failure) {
+            throw new ClickHouseQueryException("queryDecisionQualitySourceKpi", failure);
         }
     }
 
@@ -456,10 +454,12 @@ public class DecisionQualityKpiQuery {
     }
 
     private DecisionQualityKpiScope decisionQualityKpiScope(
+            long tenantId,
             String symbol,
             CognitionKpiQueryRequest.DecisionQualityFilters filters
     ) {
         return new DecisionQualityKpiScope(
+                tenantId,
                 normalizeKpiSymbol(symbol),
                 normalizeDecisionQualityOutcomeHorizonMinutes(filters.outcomeHorizonMinutes()),
                 normalizeDecisionQualityLookbackHours(filters.lookbackHours()),
@@ -467,7 +467,7 @@ public class DecisionQualityKpiQuery {
                 normalizeDecisionQualityDimension(filters.signalSource(), 80),
                 normalizeDecisionQualityDimension(filters.strategyType(), 80),
                 normalizeDecisionQualityDimension(filters.interval(), 20),
-                normalizeDecisionQualityDimension(filters.accountId(), 80)
+                CognitionKpiQueryRequest.normalizeAccountId(filters.accountId())
         );
     }
 
@@ -542,6 +542,7 @@ public class DecisionQualityKpiQuery {
     }
 
     private record DecisionQualityKpiScope(
+            long tenantId,
             String symbol,
             Integer outcomeHorizonMinutes,
             Integer lookbackHours,
@@ -670,8 +671,4 @@ public class DecisionQualityKpiQuery {
     private record DecisionQualityReadiness(String status, String reason) {
     }
 
-
-    private static String exceptionType(Throwable failure) {
-        return failure == null ? "UnknownFailure" : failure.getClass().getSimpleName();
-    }
 }

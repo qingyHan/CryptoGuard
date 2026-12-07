@@ -5,12 +5,13 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
 data:
+  SOURCE_HEALTH_STALE_MS: "180000"
+  SOURCE_HEALTH_MINOR_DEGRADED_RATIO: "0.05"
   MYSQL_HOST: mysql
   MYSQL_PORT: "3306"
   MYSQL_DATABASE: crypto_analysis
   MYSQL_USER: crypto_app  # Use a dedicated app user; avoid root in production
   CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER: crypto_migrator@%
-  FLYWAY_URL: jdbc:mysql://mysql:3306/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true
   CLICKHOUSE_HOST: clickhouse
   CLICKHOUSE_PORT: "8123"
   CLICKHOUSE_USER: default
@@ -26,6 +27,8 @@ data:
   COGNITION_PY_BASE_URL: http://crypto-cognition-py:8090
   COGNITION_PY_ENABLED: "true"
   COGNITION_PY_TIMEOUT_MS: "60000"
+  COGNITION_CHAT_TURN_TIMEOUT_MS: "105000"
+  # Optional COGNITION_PY_STREAM_HANDSHAKE_TIMEOUT_MS and COGNITION_REPORT_RUN_TIMEOUT_MS default to the RPC timeout.
   COGNITION_PY_STREAM_IDLE_TIMEOUT_MS: "180000"
   # StreamingResponseBody 必须覆盖 Sidecar stream idle budget。
   SPRING_MVC_ASYNC_REQUEST_TIMEOUT_MS: "240000"
@@ -89,6 +92,7 @@ data:
   FUNDING_HISTORY_BASIS_WARNING_RATE: "0.005"
   FUNDING_HISTORY_BASIS_CRITICAL_RATE: "0.010"
   MODEL_ENABLED: "true"
+  MODEL_FEATURE_PROCESSING_DELAY_MS: "120000"
   MODEL_CANARY_RATIO: "0.1"
   MODEL_SYMBOLS: BTC-USDT,ETH-USDT,BNB-USDT,SOL-USDT
   ALERT_NOTIFICATION_RETRY_ENABLED: "true"

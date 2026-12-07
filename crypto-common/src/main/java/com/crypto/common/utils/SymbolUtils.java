@@ -1,5 +1,7 @@
 package com.crypto.common.utils;
 
+import java.util.Locale;
+
 /**
  * 交易对符号标准化工具类。
  * <p>
@@ -29,7 +31,7 @@ public final class SymbolUtils {
         if (raw == null || raw.isBlank()) {
             return raw;
         }
-        String upper = raw.trim().toUpperCase().replace('_', '-').replace('/', '-');
+        String upper = raw.trim().toUpperCase(Locale.ROOT).replace('_', '-').replace('/', '-');
 
         // 已经是标准格式
         if (upper.contains("-")) {
@@ -57,6 +59,6 @@ public final class SymbolUtils {
         if (symbol == null) {
             return "";
         }
-        return symbol.replace("-", "").replace("_", "").replace("/", "").toUpperCase();
+        return symbol.replace("-", "").replace("_", "").replace("/", "").toUpperCase(Locale.ROOT);
     }
 }

@@ -134,18 +134,36 @@ class MonthlyReviewRequest(BaseSchema):
 
 class MonthlyReviewResponse(BaseSchema):
     report_markdown: str
+    execution_path: Literal["SIDECAR", "DETERMINISTIC_FALLBACK"]
 
 
 # 叙事报告聚合契约
 class ReportAggregateRequest(BaseSchema):
-    report_type: str = Field(min_length=1, max_length=64)
-    analyses: list[WhyResponse] = Field(max_length=100)
+    contract_version: Literal["narrative-report-v2"]
+    report_type: Literal["DAILY", "WEEKLY"]
+    analyses: list[WhyResponse] = Field(min_length=1, max_length=200)
     severity_distribution_json: str = Field(max_length=8_000)
+    window_start: datetime
+    window_end: datetime
+    truncated: bool
+
+    @field_validator("window_start", "window_end")
+    @classmethod
+    def require_aware_window(cls, value: datetime) -> datetime:
+        return normalize_utc(value)
+
+    @model_validator(mode="after")
+    def require_ordered_window(self) -> "ReportAggregateRequest":
+        if self.window_start >= self.window_end:
+            raise ValueError("report window must be ordered")
+        return self
 
 
 class ReportAggregateResponse(BaseSchema):
-    markdown_content: str
-    executive_summary: str
+    contract_version: Literal["narrative-report-v2"]
+    markdown_content: str = Field(min_length=1)
+    executive_summary: str = Field(min_length=1)
+    aggregation_mode: Literal["SIDECAR", "DETERMINISTIC_FALLBACK"]
 
 
 # 数据质量诊断契约
@@ -198,17 +216,21 @@ class DqDiagnoseRequest(BaseSchema):
         return values
 
 
+DqCause = Literal[
+    "clock_skew",
+    "latency_spike",
+    "seq_gap",
+    "low_dq_score",
+    "invalid_payload",
+    "unknown",
+]
+DqAction = Literal["quarantine", "throttle", "warn", "ignore"]
+
+
 class DqDiagnoseResponse(BaseSchema):
-    cause: Literal[
-        "clock_skew",
-        "latency_spike",
-        "seq_gap",
-        "low_dq_score",
-        "invalid_payload",
-        "unknown",
-    ]
+    cause: DqCause
     confidence: float = Field(ge=0.0, le=1.0)
-    suggested_action: Literal["quarantine", "throttle", "warn", "ignore"]
+    suggested_action: DqAction
     reason: str = Field(min_length=1, max_length=1000)
     execution_path: Literal["SIDECAR", "DETERMINISTIC_FALLBACK"] = "SIDECAR"
     degraded_reason: str | None = Field(default=None, max_length=256)
@@ -219,9 +241,9 @@ class OpsDiagnoseRequest(BaseSchema):
     service_name: str = Field(min_length=1, max_length=120)
     error_message: str = Field(default="", max_length=2000)
     stack_trace: str = Field(default="", max_length=12000)
-    cpu_usage: float = Field(ge=0.0, le=100.0, allow_inf_nan=False)
-    physical_memory_usage: float = Field(ge=0.0, le=100.0, allow_inf_nan=False)
-    jvm_heap_usage: float = Field(ge=0.0, le=100.0, allow_inf_nan=False)
+    cpu_usage: float | None = Field(default=None, ge=0.0, le=100.0, allow_inf_nan=False)
+    physical_memory_usage: float | None = Field(default=None, ge=0.0, le=100.0, allow_inf_nan=False)
+    jvm_heap_usage: float | None = Field(default=None, ge=0.0, le=100.0, allow_inf_nan=False)
     runtime_evidence: dict[str, Any] = Field(default_factory=dict, max_length=100)
 
     @field_validator("runtime_evidence")

@@ -8,7 +8,7 @@ import lombok.NoArgsConstructor;
 import java.math.BigDecimal;
 
 /**
- * 模拟盘账户列表中的一行（FR-17）：只含列表需要的字段，不带引擎状态与成交明细。
+ * 模拟盘账户列表中的一行：只含列表需要的字段，不带引擎状态与成交明细。
  * 时间为 epoch 毫秒；库里没有的值为 null（JSON 中省略），不以当前时间或 0 顶替。
  */
 @Data

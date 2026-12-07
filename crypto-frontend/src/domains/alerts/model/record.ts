@@ -46,14 +46,16 @@ export interface BriefEvidence {
   normalized: boolean
 }
 
-/** How alerts like this one went before: a share of wins and the average return 30 minutes later. */
+/** 已获资格的同方向模型回标统计；三十分钟收益按方向对齐，未扣执行成本。 */
 export interface HitRate {
   /** 0–1. */
-  winRate: number | undefined
-  sampleCount: number | undefined
+  winRate: number
+  sampleCount: number
   /** As a ratio: 0.008 is +0.80 %. */
-  avgReturn30m: number | undefined
+  avgReturn30m: number
 }
+
+export type HitRateStatus = 'AVAILABLE' | 'EMPTY' | 'UNAVAILABLE' | 'NOT_APPLICABLE' | 'UNKNOWN'
 
 /** The server's automatic brief on a high or critical alert (`metadata.brief`). */
 export interface AlertBrief {
@@ -65,6 +67,7 @@ export interface AlertBrief {
   grounded: boolean | undefined
   dataMissingReason: string | undefined
   hitRate: HitRate | undefined
+  hitRateStatus: HitRateStatus
   evidence: BriefEvidence[]
 }
 

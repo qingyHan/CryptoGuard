@@ -1,6 +1,7 @@
 package com.crypto.flink.function;
 
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.lineage.CanonicalKlineContract;
 import org.apache.flink.api.common.functions.AggregateFunction;
 
 import java.math.BigDecimal;
@@ -41,6 +42,8 @@ public class KlineToKlineAggregateFunction
         public BigDecimal volume = BigDecimal.ZERO;
         public BigDecimal quoteVolume = BigDecimal.ZERO;
         public long trades = 0L;
+        public long sourceVersion;
+        public Map<Long, Long> sourceRevisions = new java.util.TreeMap<>();
         public LocalDateTime firstOpenTime;
         public LocalDateTime lastCloseTime;
         /** 窗口内每个 1m 桶只保留最新快照，迟到更新不得再次累加成交量。 */
@@ -54,8 +57,7 @@ public class KlineToKlineAggregateFunction
 
     @Override
     public Acc add(KlineData k, Acc acc) {
-        if (k == null) return acc;
-        if (k.getOpenTime() == null) return acc;
+        CanonicalKlineContract.require(k);
         LocalDateTime pointKey = k.getOpenTime();
         KlineData previous = acc.points.get(pointKey);
         if (!isNewerSnapshot(previous, k)) {
@@ -72,6 +74,8 @@ public class KlineToKlineAggregateFunction
         acc.volume = BigDecimal.ZERO;
         acc.quoteVolume = BigDecimal.ZERO;
         acc.trades = 0L;
+        acc.sourceVersion = 0L;
+        acc.sourceRevisions = new java.util.TreeMap<>();
         acc.firstOpenTime = null;
         acc.lastCloseTime = null;
         for (KlineData k : acc.points.values()) {
@@ -102,25 +106,14 @@ public class KlineToKlineAggregateFunction
                 acc.quoteVolume = acc.quoteVolume.add(k.getQuoteVolume());
             }
             acc.trades += Math.max(0, k.getTrades() == null ? 0 : k.getTrades());
+            // 逐项修订均为正数；总和用于合同一致性校验，读侧仍须逐项比较输入。
+            acc.sourceVersion = Math.addExact(acc.sourceVersion, k.getSourceVersion());
+            acc.sourceRevisions.putAll(CanonicalKlineContract.sourceInputs(k));
         }
     }
 
-    /**
-     * 仅允许带有更晚插入时间的快照替换旧快照；无版本快照只在该桶尚无数据时接收。
-     * 这样不会让迟到的无版本数据覆盖已确认的版本，也保证两个无版本快照的结果稳定。
-     */
     private static boolean isNewerSnapshot(KlineData existing, KlineData candidate) {
-        if (candidate == null) {
-            return false;
-        }
-        if (existing == null) {
-            return true;
-        }
-        if (candidate.getInsertTime() == null) {
-            return false;
-        }
-        return existing.getInsertTime() == null
-                || candidate.getInsertTime().isAfter(existing.getInsertTime());
+        return CanonicalKlineContract.replaces(existing, candidate);
     }
 
     @Override
@@ -137,6 +130,8 @@ public class KlineToKlineAggregateFunction
                 .trades((int) Math.min(Integer.MAX_VALUE, acc.trades))
                 .openTime(acc.firstOpenTime)
                 .closeTime(acc.lastCloseTime)
+                .sourceVersion(acc.sourceVersion)
+                .sourceRevisions(new java.util.TreeMap<>(acc.sourceRevisions))
                 .build();
     }
 

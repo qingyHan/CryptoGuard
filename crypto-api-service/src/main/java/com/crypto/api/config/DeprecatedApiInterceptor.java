@@ -13,7 +13,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
  * Adds deprecation headers for legacy routes that remain callable during migration.
  */
 @Component
-public class DeprecatedApiInterceptor implements HandlerInterceptor {
+public final class DeprecatedApiInterceptor implements HandlerInterceptor {
 
     public static final String ATTR_DEPRECATED_ENDPOINT = "api.deprecated.endpoint";
     public static final String ATTR_DEPRECATED_HIT = "api.deprecated.hit";

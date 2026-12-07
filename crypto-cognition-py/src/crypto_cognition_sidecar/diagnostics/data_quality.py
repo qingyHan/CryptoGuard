@@ -7,7 +7,12 @@ import logging
 
 from pydantic import ValidationError
 
-from crypto_cognition_sidecar.api.contracts import DqDiagnoseRequest, DqDiagnoseResponse
+from crypto_cognition_sidecar.api.contracts import (
+    DqAction,
+    DqCause,
+    DqDiagnoseRequest,
+    DqDiagnoseResponse,
+)
 from crypto_cognition_sidecar.llm.completion import complete_llm
 from crypto_cognition_sidecar.llm.errors import LlmUnavailableError
 from crypto_cognition_sidecar.llm.schemas import LlmPurpose
@@ -70,8 +75,8 @@ class DataQualityDiagnoser:
 def _deterministic_diagnosis(
     request: DqDiagnoseRequest, degraded_reason: str = "llm_unavailable"
 ) -> DqDiagnoseResponse:
-    """按主导异常计数与统一动作映射给出确定性诊断，与 Java DqDiagnosisService 保持等价。"""
-    checks = (
+    """Python 独占主导异常计数与动作映射；调用方不再重复执行诊断规则。"""
+    checks: tuple[tuple[DqCause, int, float, DqAction, str], ...] = (
         (
             "invalid_payload",
             request.invalid_payload_count,

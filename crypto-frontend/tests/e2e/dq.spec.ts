@@ -3,8 +3,10 @@ import { expect, type Page, type Route } from '@playwright/test'
 
 import { publish, serveBroker } from './broker'
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveWorkspaceShell } from './samples'
-import type { SampleName } from '../support/fixtures/samples'
+import { sample, type SampleName } from '../support/fixtures/samples'
+import { measureSnapshot } from '../support/fixtures/dq-control'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
 
@@ -18,6 +20,45 @@ const refused = (route: Route): Promise<void> =>
   })
 
 const offline = (route: Route): Promise<void> => route.abort('internetdisconnected')
+
+/** Synthetic partial-evidence plan: the original suppression and the later global reduction keep separate leases. */
+function withMeasures(issuedAt: number): Answer {
+  const plan = measureSnapshot(
+    [
+      {
+        kind: 'SUPPRESS_SYMBOLS',
+        exchange: 'BINANCE',
+        suppressedSymbols: ['BTC-USDT'],
+        issuedAt,
+        expireAt: issuedAt + 300_000,
+      },
+      {
+        kind: 'REDUCE_LOAD',
+        exchange: '',
+        suppressedSymbols: [],
+        issuedAt: issuedAt + 120_000,
+        expireAt: issuedAt + 420_000,
+      },
+    ],
+    { evidence: { pressure: 'ACTIVE', targets: 'UNAVAILABLE', exchange: 'BINANCE' } },
+  )
+  return (route) => {
+    const { body } = sample('dq/quarantine.ok')
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      !('data' in body) ||
+      typeof body.data !== 'object' ||
+      body.data === null
+    )
+      throw new TypeError('DQ workbench sample has no data.')
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ...body, data: { ...body.data, remediation: plan } }),
+    })
+  }
+}
 
 /** The workspace, the workbench reads (answered by `workbench`, switchable) and a broker recording the DQ topics. */
 async function serveDqPage(
@@ -119,12 +160,19 @@ test.describe('quality quarantine', () => {
     test(`meets WCAG 2.1 AA with rows, a row opened and the takeover dialog in the ${theme} theme`, async ({
       page,
     }) => {
-      await serveDqPage(page, { role: 'ops' })
-      await page.goto('/dq-quarantine')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      const { answers } = await serveDqPage(page, { role: 'ops' })
+      answers.workbench = withMeasures(Date.now() - 120_000)
+      await gotoWithTheme(page, '/dq-quarantine', theme)
+      const measures = page.getByRole('list', { name: '逐项处置期限' })
+      await expect(measures.getByRole('listitem')).toHaveCount(2)
+      await expect(measures).toContainText('Binance · 抑制交易对 BTC-USDT')
+      await expect(measures).toContainText('各交易所 · 全局降载')
       await page.getByRole('button', { name: '查看 BTC-USDT 的隔离详情' }).click()
       await expect(page.getByRole('region', { name: '隔离详情' })).toBeVisible()
       expect((await axe(page)).violations).toEqual([])
+      await test
+        .info()
+        .attach(`dq-v2-${theme}`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
       await page.getByRole('tab', { name: /处置时间线/ }).click()
       await expect(page.getByRole('list', { name: '处置时间线' })).toBeVisible()
       expect((await axe(page)).violations).toEqual([])
@@ -136,14 +184,19 @@ test.describe('quality quarantine', () => {
 
   test('fits a phone without scrolling sideways, the operator’s actions before the rows', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
-    const { writes } = await serveDqPage(page, { role: 'ops' })
+    const { writes, answers } = await serveDqPage(page, { role: 'ops' })
+    answers.workbench = withMeasures(Date.now() - 120_000)
     await page.goto('/dq-quarantine')
     await expect(page.getByRole('table', { name: '隔离明细' }).getByRole('row')).toHaveCount(4)
+    await expect(page.getByRole('list', { name: '逐项处置期限' }).getByRole('listitem')).toHaveCount(2)
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
     const actions = await page.getByRole('button', { name: '人工接管' }).boundingBox()
     const rows = await page.getByRole('table', { name: '隔离明细' }).boundingBox()
     expect(actions?.y ?? Number.POSITIVE_INFINITY).toBeLessThan(rows?.y ?? 0)
     expect((await axe(page)).violations).toEqual([])
     expect(writes).toEqual([])
+    await test
+      .info()
+      .attach('dq-v2-phone', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
   })
 })

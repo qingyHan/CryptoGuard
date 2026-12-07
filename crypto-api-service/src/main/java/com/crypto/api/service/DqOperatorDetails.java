@@ -7,12 +7,13 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * DQ 控制面的运维信息（操作人、备注、工单）只给 ADMIN / OPS（FR-28 接口侧、N-11，D4-A）。
+ * DQ 控制面的运维信息（操作人、备注、工单）只给 ADMIN / OPS。
  * 普通用户读到的事件态、处置计划与历史保留其余字段。
  */
 public final class DqOperatorDetails {
 
-    private static final Set<String> OPERATOR_FIELDS = Set.of("operator", "note", "ticketId");
+    private static final Set<String> OPERATOR_FIELDS = Set.of("operator", "note", "ticketId",
+            "manualOverrideOperator", "manualOverrideNote", "manualOverrideTicketId");
 
     private DqOperatorDetails() {
     }

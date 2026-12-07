@@ -1,6 +1,7 @@
 package com.crypto.api.service.backtest;
 
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -26,8 +27,8 @@ public class JdbcBacktestJobStore implements BacktestJobStore {
             rs.getString("job_id"),
             rs.getObject("tenant_id", Long.class),
             rs.getObject("user_id", Long.class),
-            BacktestJob.Status.valueOf(rs.getString("status")),
-            BacktestJob.Phase.valueOf(rs.getString("phase")),
+            readPersistedEnum(BacktestJob.Status.class, rs.getString("status")),
+            readPersistedEnum(BacktestJob.Phase.class, rs.getString("phase")),
             rs.getBoolean("cancel_requested"),
             rs.getString("params_json"),
             rs.getString("run_id") == null ? null : new BacktestJob.RunRef(rs.getString("run_id"),
@@ -61,6 +62,23 @@ public class JdbcBacktestJobStore implements BacktestJobStore {
     public Optional<BacktestJob> find(String jobId) {
         List<BacktestJob> rows = jdbc.query("SELECT * FROM backtest_jobs WHERE job_id = ?", ROW, jobId);
         return rows.stream().findFirst();
+    }
+
+    @Override
+    public Optional<BacktestJob> findAccessible(String jobId, Long tenantId, Long userId, boolean admin) {
+        return jdbc.query("""
+                SELECT * FROM backtest_jobs
+                WHERE job_id = ? AND tenant_id = ? AND (? = TRUE OR user_id = ?)
+                """, ROW, jobId, tenantId, admin, userId).stream().findFirst();
+    }
+
+    private static <E extends Enum<E>> E readPersistedEnum(Class<E> type, String value) {
+        try {
+            return Enum.valueOf(type, value);
+        } catch (IllegalArgumentException | NullPointerException ignored) {
+            // Enum.valueOf 的异常消息可能包含存储原值。
+            throw new DataRetrievalFailureException("Invalid persisted backtest job " + type.getSimpleName());
+        }
     }
 
     @Override

@@ -6,6 +6,9 @@ import org.apache.avro.Conversions;
 import org.apache.avro.LogicalTypes;
 import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericRecord;
+import org.apache.parquet.avro.AvroParquetReader;
+import org.apache.parquet.hadoop.ParquetReader;
+import org.apache.parquet.io.LocalInputFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -16,7 +19,10 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -50,13 +56,23 @@ class LakehouseArchiveLifecycleTest {
         LakehouseParquetArchiveService service = new LakehouseParquetArchiveService(properties);
         service.init();
 
-        service.append(event());
+        TradeEvent trade = event();
+        service.append(trade);
         service.shutdown();
 
         assertFalse(service.isWorkerAlive());
         Path parquetFile = firstFile(tempDir.resolve("parquet"),
                 path -> path.getFileName().toString().endsWith(".parquet"));
         assertTrue(parquetFile != null && hasCompleteParquetMagic(parquetFile));
+        try (ParquetReader<GenericRecord> reader = AvroParquetReader.<GenericRecord>builder(
+                new LocalInputFile(parquetFile)).build()) {
+            GenericRecord row = reader.read();
+            assertNotNull(row);
+            assertEquals(trade.getSymbol(), row.get("std_symbol").toString());
+            assertEquals(0, trade.getPrice().compareTo(decimal(row, "price")));
+            assertEquals(0, trade.getQuantity().compareTo(decimal(row, "qty")));
+            assertNull(reader.read());
+        }
     }
 
     @Test

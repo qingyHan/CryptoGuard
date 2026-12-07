@@ -1,19 +1,22 @@
 package com.crypto.api.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.PageResult;
 import com.crypto.api.dto.StrategyDTO;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.StrategyConfigMapper;
-import com.crypto.api.service.StrategyParameterRules;
-import com.crypto.api.service.SymbolConfigService;
-import com.crypto.api.service.StrategyService;
 import com.crypto.api.security.CurrentUserContext;
+import com.crypto.api.service.StrategyParameterRules;
+import com.crypto.api.service.StrategyService;
+import com.crypto.api.service.SymbolConfigService;
 import com.crypto.common.exception.DataValidationException;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.SymbolUtils;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +26,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 策略服务实现
@@ -66,7 +70,7 @@ public class StrategyServiceImpl implements StrategyService {
         return PageResult.of(resultPage);
     }
 
-    /** 不分页列表的硬上限：超过时拒绝，而不是只给一部分（FR-47）。 */
+    /** 不分页列表的硬上限：超过时拒绝，而不是只给一部分。 */
     public static final int UNPAGED_LIMIT = 1000;
 
     @Override
@@ -160,34 +164,24 @@ public class StrategyServiceImpl implements StrategyService {
     @Override
     @Transactional
     public StrategyConfig updateStrategy(Long id, StrategyDTO strategyDTO) {
-        // 检查策略是否存在
-        StrategyConfig existing = strategyConfigMapper.selectById(id);
-        if (existing == null) {
+        if (lockWritableStrategy(id) == null) {
             throw new DataValidationException("Strategy not found: id=" + id);
-        }
-        if (!isAuthorized(existing)) {
-            throw new DataValidationException("Strategy not accessible: id=" + id);
         }
 
         String normalizedSymbols = requireValid(strategyDTO);
-
-        // 更新字段
-        existing.setStrategyName(strategyDTO.getStrategyName());
-        existing.setStrategyType(strategyDTO.getStrategyType());
-        existing.setSymbols(normalizedSymbols);
-        existing.setParameters(strategyDTO.getParameters());
-        existing.setDescription(strategyDTO.getDescription());
-        existing.setUpdatedAt(DateTimeUtil.nowUtc());
-
-        // enabled 字段：DTO 已声明为 Boolean，直接使用
-        if (strategyDTO.getEnabled() != null) {
-            existing.setEnabled(strategyDTO.getEnabled());
-        }
-
-        int updated = strategyConfigMapper.updateById(existing);
+        StrategyConfig config = StrategyConfig.builder()
+                .strategyName(strategyDTO.getStrategyName())
+                .strategyType(strategyDTO.getStrategyType())
+                .symbols(normalizedSymbols)
+                .parameters(strategyDTO.getParameters())
+                .description(strategyDTO.getDescription())
+                .enabled(strategyDTO.getEnabled())
+                .updatedAt(DateTimeUtil.nowUtc())
+                .build();
+        int updated = updateConfiguration(id, config);
         if (updated > 0) {
-            log.info("Updated strategy: id={}, name={}", id, existing.getStrategyName());
-            return existing;
+            log.info("Updated strategy: id={}, name={}", id, config.getStrategyName());
+            return strategyConfigMapper.selectById(id);
         }
 
         throw new RuntimeException("Failed to update strategy");
@@ -211,32 +205,26 @@ public class StrategyServiceImpl implements StrategyService {
     @Override
     @Transactional
     public boolean toggleStrategyEnabled(Long id, Boolean enabled) {
-        StrategyConfig existing = strategyConfigMapper.selectById(id);
+        StrategyConfig existing = lockWritableStrategy(id);
         if (existing == null) {
             return false;
         }
-        if (!isAuthorized(existing)) {
-            return false;
-        }
         if (Boolean.TRUE.equals(enabled) && !StrategyParameterRules.executes(existing.getStrategyType())) {
-            // FR-39：引擎不执行的旧类型，启用后永不触发
+            // 引擎不执行的旧类型，启用后永不触发
             throw BusinessException.conflict("策略类型 " + existing.getStrategyType() + " 引擎不执行，不能启用");
         }
         if (Boolean.TRUE.equals(enabled)) {
-            // 审查 R-06：参数不合规的旧策略引擎会跳过（FR-10），启用后永不触发；拒绝并点名问题
+            // 参数不合规的旧策略引擎会跳过，启用后永不触发；拒绝并点名问题
             List<StrategyParameterRules.Problem> problems =
                     StrategyParameterRules.check(existing.getStrategyType(), existing.getParameters());
             if (!problems.isEmpty()) {
                 throw BusinessException.conflict("参数不合规，不能启用：" + problems.stream()
                         .map(StrategyParameterRules.Problem::message)
-                        .collect(java.util.stream.Collectors.joining("；")));
+                        .collect(Collectors.joining("；")));
             }
         }
-        StrategyConfig config = new StrategyConfig();
-        config.setId(id);
-        config.setEnabled(enabled);
-        config.setUpdatedAt(DateTimeUtil.nowUtc());
-        int updated = strategyConfigMapper.updateById(config);
+        StrategyConfig config = StrategyConfig.builder().enabled(enabled).updatedAt(DateTimeUtil.nowUtc()).build();
+        int updated = updateConfiguration(id, config);
         log.info("Toggled strategy {} enabled status to {}: success={}",
                 id, enabled, updated > 0);
         return updated > 0;
@@ -245,18 +233,28 @@ public class StrategyServiceImpl implements StrategyService {
     @Override
     @Transactional
     public boolean updateTriggerInfo(Long id) {
-        StrategyConfig existing = strategyConfigMapper.selectById(id);
-        if (existing == null) {
-            return false;
-        }
-        StrategyConfig config = new StrategyConfig();
-        config.setId(id);
-        config.setTriggerCount(existing.getTriggerCount() == null ? 1L : existing.getTriggerCount() + 1);
-        config.setLastTriggerTime(DateTimeUtil.nowUtc());
-        config.setUpdatedAt(DateTimeUtil.nowUtc());
-        int updated = strategyConfigMapper.updateById(config);
+        var now = DateTimeUtil.nowUtc();
+        StrategyConfig config = StrategyConfig.builder().lastTriggerTime(now).updatedAt(now).build();
+        UpdateWrapper<StrategyConfig> row = new UpdateWrapper<StrategyConfig>()
+                .eq("id", id)
+                .setSql("trigger_count = COALESCE(trigger_count, 0) + 1");
+        int updated = strategyConfigMapper.update(config, row);
         log.debug("Updated trigger info for strategy {}: success={}", id, updated > 0);
         return updated > 0;
+    }
+
+    private StrategyConfig lockWritableStrategy(Long id) {
+        QueryWrapper<StrategyConfig> row = new QueryWrapper<StrategyConfig>().eq("id", id);
+        applyTenantFilter(row);
+        // 在同一事务里锁定配置，让启用校验与修改使用同一版本。
+        return strategyConfigMapper.selectOne(row.last("FOR UPDATE"));
+    }
+
+    private int updateConfiguration(Long id, StrategyConfig config) {
+        UpdateWrapper<StrategyConfig> row = new UpdateWrapper<StrategyConfig>()
+                .eq("id", id)
+                .setSql("version = COALESCE(version, 1) + 1");
+        return strategyConfigMapper.update(config, row);
     }
 
     @Override
@@ -311,13 +309,13 @@ public class StrategyServiceImpl implements StrategyService {
         return problems;
     }
 
-    /** 不合格时以全部问题拒绝（FR-09：此前只说「Invalid strategy configuration」）；合格时返回规范化的交易对。 */
+    /** 不合格时以全部问题拒绝（此前只说「Invalid strategy configuration」）；合格时返回规范化的交易对。 */
     private String requireValid(StrategyDTO strategyDTO) {
         List<StrategyParameterRules.Problem> problems = checkStrategy(strategyDTO);
         if (!problems.isEmpty()) {
             throw new DataValidationException("Invalid strategy configuration: " + problems.stream()
                     .map(problem -> problem.field() + " " + problem.message())
-                    .collect(java.util.stream.Collectors.joining("；")));
+                    .collect(Collectors.joining("；")));
         }
         return normalizeAndValidateSymbols(strategyDTO.getSymbols());
     }
@@ -387,17 +385,14 @@ public class StrategyServiceImpl implements StrategyService {
         return symbolConfigService.getCollectableSymbols().stream()
                 .map(config -> normalizeSymbolToken(config.getSymbol()))
                 .filter(symbol -> symbol != null && !"*".equals(symbol))
-                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     private String normalizeSymbolToken(String rawSymbol) {
         if (rawSymbol == null || rawSymbol.isBlank()) {
             return null;
         }
-        String normalized = rawSymbol.trim().toUpperCase().replace('_', '-');
-        if (!normalized.contains("-") && normalized.endsWith("USDT") && normalized.length() > 4) {
-            normalized = normalized.substring(0, normalized.length() - 4) + "-USDT";
-        }
+        String normalized = SymbolUtils.normalizeSymbol(rawSymbol);
         if (normalized.length() > 32) {
             return null;
         }

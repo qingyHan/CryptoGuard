@@ -2,19 +2,24 @@ package com.crypto.api.cognition.outbound;
 
 import com.crypto.api.cognition.routing.CognitionPrincipalScope;
 
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.SocketTimeoutException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -117,7 +122,7 @@ class CognitionPyClientTest {
             try (var stream = client.postStream(
                     "/api/cognition/agent/chat/stream", Map.of("requestId", "request-0001")).body()) {
                 ByteArrayOutputStream output = new ByteArrayOutputStream();
-                client.transferStream(stream, output);
+                client.transferStream(stream, output, output);
                 response = output.toString(StandardCharsets.UTF_8);
             }
 
@@ -139,6 +144,86 @@ class CognitionPyClientTest {
                             "cognition.sidecar.stream.lifecycle",
                             "outcome", "completed").count());
         } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void postStreamPropagatesInheritedDeadlineAndTransfersTerminalFrameAfterItExpires() throws Exception {
+        AtomicReference<String> deadline = new AtomicReference<>();
+        CountDownLatch finish = new CountDownLatch(1);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String frames = "event: error\ndata: {}\n\nevent: done\ndata: {}\n\n";
+        server.createContext("/stream", exchange -> {
+            try (exchange) {
+                deadline.set(exchange.getRequestHeaders().getFirst(CognitionRequestBudget.HEADER));
+                exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+                exchange.sendResponseHeaders(200, 0);
+                var body = exchange.getResponseBody();
+                body.write(": open\n\n".getBytes(StandardCharsets.UTF_8));
+                body.flush();
+                if (finish.await(6, TimeUnit.SECONDS)) {
+                    body.write(frames.getBytes(StandardCharsets.UTF_8));
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try {
+            var client = new CognitionPyClient(new ObjectMapper(),
+                    "http://127.0.0.1:" + server.getAddress().getPort(), true,
+                    6_000, 5_000, 6_000, 3_000, "internal-test-token", "", new SimpleMeterRegistry());
+            var inherited = CognitionRequestBudget.start(Duration.ofSeconds(2));
+            var restore = inherited.bind();
+            try (var stream = client.postStream("/stream", Map.of()).body()) {
+                assertEquals(inherited.wireValue(), deadline.get());
+                long waitMs = Long.parseLong(deadline.get()) - System.currentTimeMillis() + 100;
+                Thread.sleep(Math.max(0L, waitMs));
+                assertThrows(CognitionRequestBudget.Expired.class, inherited::requireTime);
+                finish.countDown();
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
+                client.transferStream(stream, output, output);
+                assertEquals(": open\n\n" + frames, output.toString(StandardCharsets.UTF_8));
+            } finally {
+                restore.run();
+            }
+        } finally {
+            finish.countDown();
+            server.stop(0);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"250, 5000, 504", "5000, 250, -1"})
+    void postStreamDistinguishesWorkDeadlineFromIndependentHandshakeTimeout(
+            long workMs, long handshakeMs, int expectedStatus) throws Exception {
+        CountDownLatch finish = new CountDownLatch(1);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/stream", exchange -> {
+            try (exchange) {
+                finish.await(6, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try {
+            var client = new CognitionPyClient(new ObjectMapper(),
+                    "http://127.0.0.1:" + server.getAddress().getPort(), true,
+                    6_000, workMs, handshakeMs, 3_000, "internal-test-token", "", new SimpleMeterRegistry());
+
+            long startedNanos = System.nanoTime();
+            var failure = assertThrows(CognitionPyClient.CognitionPyException.class,
+                    () -> client.postStream("/stream", Map.of()));
+
+            assertEquals(expectedStatus, failure.getStatusCode());
+            if (expectedStatus == 504) {
+                assertEquals(CognitionRequestBudget.DEADLINE_EXCEEDED_CODE, failure.getReason());
+            }
+            assertTrue(System.nanoTime() - startedNanos < Duration.ofSeconds(4).toNanos());
+        } finally {
+            finish.countDown();
             server.stop(0);
         }
     }
@@ -271,9 +356,10 @@ class CognitionPyClientTest {
             }
         };
 
+        var output = new ByteArrayOutputStream();
         assertThrows(
                 SocketTimeoutException.class,
-                () -> client.transferStream(stalled, new ByteArrayOutputStream()));
+                () -> client.transferStream(stalled, output, output));
         assertEquals(
                 1L,
                 registry.timer(
@@ -292,19 +378,12 @@ class CognitionPyClientTest {
                 "",
                 registry);
         InputStream input = new java.io.ByteArrayInputStream("event: delta\n\n".getBytes(StandardCharsets.UTF_8));
-        java.io.OutputStream output = new java.io.OutputStream() {
-            @Override
-            public void write(int value) throws java.io.IOException {
-                throw new java.io.IOException("browser disconnected");
-            }
-
-            @Override
-            public void write(byte[] bytes, int offset, int length) throws java.io.IOException {
-                throw new java.io.IOException("browser disconnected");
-            }
-        };
-
-        assertThrows(java.io.IOException.class, () -> client.transferStream(input, output));
+        var output = new ByteArrayOutputStream();
+        var failure = assertThrows(java.io.IOException.class, () -> client.transferStream(input, output, () -> {
+            throw new java.io.IOException("browser disconnected during response flush");
+        }));
+        assertEquals("browser disconnected during response flush", failure.getMessage());
+        assertEquals("event: delta\n\n", output.toString(StandardCharsets.UTF_8));
 
         assertEquals(
                 1L,
@@ -354,7 +433,7 @@ class CognitionPyClientTest {
                 }
             };
             assertThrows(java.io.IOException.class,
-                    () -> client.transferStream(upstream, disconnectedBrowser));
+                    () -> client.transferStream(upstream, disconnectedBrowser, disconnectedBrowser));
             assertTrue(upstreamDisconnected.await(5, TimeUnit.SECONDS),
                     "关闭下游后必须关闭真实上游HTTP连接");
             assertEquals(1L, registry.timer("cognition.sidecar.stream.lifecycle",
@@ -378,8 +457,8 @@ class CognitionPyClientTest {
             }
         };
 
-        assertThrows(java.io.IOException.class,
-                () -> client.transferStream(input, new ByteArrayOutputStream()));
+        var output = new ByteArrayOutputStream();
+        assertThrows(java.io.IOException.class, () -> client.transferStream(input, output, output));
 
         assertEquals(0L, registry.timer(
                 "cognition.sidecar.stream.lifecycle", "outcome", "completed").count());
@@ -387,8 +466,9 @@ class CognitionPyClientTest {
                 "cognition.sidecar.stream.lifecycle", "outcome", "close_failure").count());
     }
 
-    @Test
-    void postStreamEnforcesTotalDeadlineForDrippingErrorBody() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"5000, -1", "800, 504"})
+    void postStreamEnforcesTotalDeadlineForDrippingErrorBody(long workMs, int expectedStatus) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/cognition/agent/chat/stream", exchange -> {
             exchange.sendResponseHeaders(503, 0);
@@ -413,6 +493,10 @@ class CognitionPyClientTest {
                     "http://127.0.0.1:" + server.getAddress().getPort(),
                     true,
                     1_000,
+                    workMs,
+                    1_000,
+                    3_000,
+                    "internal-test-token",
                     "",
                     new SimpleMeterRegistry());
 
@@ -422,7 +506,10 @@ class CognitionPyClientTest {
                     () -> client.postStream("/api/cognition/agent/chat/stream", Map.of()));
             long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos);
 
-            assertEquals(-1, error.getStatusCode());
+            assertEquals(expectedStatus, error.getStatusCode());
+            if (expectedStatus == 504) {
+                assertEquals(CognitionRequestBudget.DEADLINE_EXCEEDED_CODE, error.getReason());
+            }
             org.junit.jupiter.api.Assertions.assertTrue(elapsedMillis < 2_500L,
                     "dripping error body exceeded the total timeout: " + elapsedMillis + "ms");
         } finally {

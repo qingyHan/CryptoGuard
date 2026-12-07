@@ -568,7 +568,7 @@ submit_all_jobs_once() {
   # 已停用作业（勿取消注释，功能已被核心作业覆盖或非必要）
   # ===================================================================
 
-  # ❌ HistoryBackfillJob        — 一次性历史回填，按有界时间窗手动执行
+  # 历史回填入口已移除；开发期合同变更后清理受影响数据并重新采集。
 
   log "Submit workflow completed. (${FLINK_EXPECTED_CORE_JOBS} core jobs + depth=${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB} + arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB} + cep=${FLINK_INCLUDE_CEP_JOB})"
   log "Current jobs:"

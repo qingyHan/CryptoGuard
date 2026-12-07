@@ -1,6 +1,6 @@
 {
   "description": "Every /api endpoint of crypto-api-service, read from its controller annotations by EndpointInventoryTest (paths relative to /api, path parameters as {}). Regenerate with UPDATE_ENDPOINT_INVENTORY=true when endpoints change.",
-  "count": 204,
+  "count": 203,
   "endpoints": [
     { "method": "DELETE", "path": "/alerts/batch" },
     { "method": "DELETE", "path": "/alerts/expired" },
@@ -182,7 +182,6 @@
     { "method": "POST", "path": "/monitor/dq/incident/ack" },
     { "method": "POST", "path": "/monitor/dq/remediation/manual" },
     { "method": "POST", "path": "/monitor/dq/remediation/manual/release" },
-    { "method": "POST", "path": "/monitor/update" },
     { "method": "POST", "path": "/paper-trading/accounts" },
     { "method": "POST", "path": "/paper-trading/accounts/{}/bars" },
     { "method": "POST", "path": "/paper-trading/accounts/{}/feed/realtime" },

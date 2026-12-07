@@ -22,7 +22,7 @@ public class PaperTradingBarRequest implements Serializable {
     @Positive(message = "时间戳必须为正整数")
     private Long timestamp;
 
-    /** 必填且为正（N-07：曾经缺省或为 0 时引擎除零得 500，负价被接受）。 */
+    /** 必填且为正（曾经缺省或为 0 时引擎除零得 500，负价被接受）。 */
     @NotNull(message = "开盘价不能为空")
     @jakarta.validation.constraints.Positive(message = "开盘价必须大于 0")
     private BigDecimal open;

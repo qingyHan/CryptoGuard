@@ -1,0 +1,25 @@
+{
+  "request": {
+    "contractVersion": "narrative-report-v2",
+    "reportType": "DAILY",
+    "windowStart": "2026-12-01T12:00:00Z",
+    "windowEnd": "2026-12-02T12:00:00Z",
+    "truncated": false,
+    "severityDistributionJson": "{\"CRITICAL\":0,\"HIGH\":1}",
+    "analyses": [
+      {
+        "summary": "当前订阅范围内价格与成交量同步上升。",
+        "drivers": [],
+        "counter_evidence": [],
+        "analogies": [],
+        "correlation_id": "synthetic-report-event"
+      }
+    ]
+  },
+  "response": {
+    "contractVersion": "narrative-report-v2",
+    "markdownContent": "# 当前订阅范围的高危告警汇总\n\n已核实的合成事实。",
+    "executiveSummary": "当前订阅范围内有一条高危告警。",
+    "aggregationMode": "SIDECAR"
+  }
+}

@@ -346,8 +346,11 @@ if ($null -ne $releaseGate) {
     $lines += "### Flink Checkpoint"
     $lines += "- status: $($releaseGate.flinkCheckpoint.status)"
     $lines += "- flinkStatus: $($releaseGate.flinkCheckpoint.flinkStatus)"
-    $lines += "- checkpointCount: $($releaseGate.flinkCheckpoint.checkpointCount)"
-    $lines += "- checkpointAgeMs: $($releaseGate.flinkCheckpoint.checkpointAgeMs)"
+    foreach ($field in @("checkpointCount", "checkpointAgeMs")) {
+        $property = $releaseGate.flinkCheckpoint.PSObject.Properties[$field]
+        $value = if ($null -eq $property -or $null -eq $property.Value) { "UNKNOWN" } else { $property.Value }
+        $lines += ("- {0}: {1}" -f $field, $value)
+    }
     $lines += "- missingRequiredJobs: $([string]::Join(', ', @($releaseGate.flinkCheckpoint.missingRequiredJobs)))"
     $lines += "- reasons: $([string]::Join(', ', @($releaseGate.flinkCheckpoint.reasons)))"
     $lines += ""
@@ -393,7 +396,7 @@ if ($null -ne $releaseGate) {
     }
     $lines += ""
 
-    $lines += "### Kafka Topic Gate"
+    $lines += "### Kafka Producer Observation Gate"
     if (Has-Property -Object $releaseGate -Name "kafkaTopics") {
         $lines += "- status: $($releaseGate.kafkaTopics.status)"
         $lines += "- ready: $($releaseGate.kafkaTopics.ready)"
@@ -403,12 +406,12 @@ if ($null -ne $releaseGate) {
         $lines += "- inactiveRequiredTopics: $([string]::Join(', ', @($releaseGate.kafkaTopics.inactiveRequiredTopics)))"
         $lines += "- reasons: $([string]::Join(', ', @($releaseGate.kafkaTopics.reasons)))"
         if (Has-Property -Object $releaseGate.kafkaTopics -Name "topics") {
-            $lines += "| Topic | Required | Status | Age Ms | Producer |"
-            $lines += "| --- | --- | --- | --- | --- |"
+            $lines += "| Topic | Required | Status | Age Ms | Observation Scope | Producer |"
+            $lines += "| --- | --- | --- | --- | --- | --- |"
             foreach ($entry in $releaseGate.kafkaTopics.topics.PSObject.Properties) {
                 $topic = $entry.Name
                 $check = $entry.Value
-                $lines += "| $topic | $($check.required) | $($check.status) | $($check.lastMessageAgeMs) | $($check.producer) |"
+                $lines += "| $topic | $($check.required) | $($check.status) | $($check.lastMessageAgeMs) | $($check.observationScope) | $($check.producer) |"
             }
         }
     } else {

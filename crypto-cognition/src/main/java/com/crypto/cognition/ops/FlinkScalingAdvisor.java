@@ -1,5 +1,6 @@
 package com.crypto.cognition.ops;
 
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -61,7 +62,7 @@ public class FlinkScalingAdvisor {
                     continue;
                 }
                 if (!Double.isFinite(event.getVolatilityImpact()) || event.getVolatilityImpact() < 0) {
-                    throw new IllegalArgumentException("event volatilityImpact must be a finite non-negative number");
+                    throw new InvalidRequestParameterException("event volatilityImpact must be a finite non-negative number");
                 }
                 if (event.getEventTime() == null) {
                     continue;
@@ -146,18 +147,18 @@ public class FlinkScalingAdvisor {
 
     private void validateInputs(ScalingMetrics metrics, int currentParallelism, int slotsPerTaskManager) {
         if (metrics == null) {
-            throw new IllegalArgumentException("metrics are required");
+            throw new InvalidRequestParameterException("metrics are required");
         }
         if (currentParallelism <= 0 || currentParallelism > MAX_PARALLELISM
                 || slotsPerTaskManager <= 0
                 || slotsPerTaskManager > MAX_SLOTS_PER_TASK_MANAGER) {
-            throw new IllegalArgumentException(
+            throw new InvalidRequestParameterException(
                     "parallelism must be between 1 and 64 and slotsPerTaskManager must be between 1 and 64");
         }
         if (metrics.getCurrentLag() < 0 || !Double.isFinite(metrics.getIngestionRate())
                 || metrics.getIngestionRate() < 0 || !Double.isFinite(metrics.getCpuUsage())
                 || metrics.getCpuUsage() < 0 || metrics.getCpuUsage() > 100) {
-            throw new IllegalArgumentException("lag, ingestionRate and cpuUsage must be within valid ranges");
+            throw new InvalidRequestParameterException("lag, ingestionRate and cpuUsage must be within valid ranges");
         }
     }
 

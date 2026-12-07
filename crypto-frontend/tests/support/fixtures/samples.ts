@@ -5,6 +5,8 @@
  * it. Samples are returned as fresh copies, so a test may change one without affecting another.
  */
 
+import { measureSnapshot } from './dq-control'
+
 export interface Sample {
   /** Where the shape comes from: a capture, or the backend source that produces it. */
   source: string
@@ -284,6 +286,7 @@ const analyst = {
 
 const MONITOR_CAPTURE =
   'capture: crypto-api-service DataFlowMonitorController / MonitorController on the local compose stack, 2026-10-20 (trimmed to the fields read, plus some that must be ignored)'
+const MONITOR_OVERVIEW_SOURCE = `${MONITOR_CAPTURE}; Flink output evidence adapted to the REV-98 scope contract`
 const ALERT_CAPTURE = 'capture: crypto-api-service AlertController on the local compose stack, 2026-10-20 (trimmed)'
 const WORKSPACE_CAPTURE =
   'capture: crypto-api-service AlertController / AlertNotificationController on the local compose stack, 2026-10-21 (trimmed)'
@@ -308,6 +311,7 @@ function flinkOf(running: number) {
   ]
   return {
     status: running === required.length ? 'RUNNING' : 'DEGRADED',
+    observationScope: 'FLINK_KLINE_1M_OUTPUT_OBSERVATIONS',
     recordsPerSecond: 4.15,
     recordsProcessed: 112,
     requiredJobs: required,
@@ -318,7 +322,7 @@ function flinkOf(running: number) {
     lastCheckpointTime: 1_760_753_040_000,
     checkpointTimeStatus: 'OBSERVED',
     hasDuplicateActiveJobs: false,
-    jobs: [{ jobId: '90ed714c', name: 'Feature Snapshot Job', status: 'RUNNING', recordsPerSecond: 4.15 }],
+    jobs: [{ jobId: '90ed714c', name: 'Feature Snapshot Job', status: 'RUNNING' }],
   }
 }
 
@@ -336,6 +340,7 @@ function pipelineOverview(running: number) {
       status: 'RUNNING',
       writesPerSecond: 52,
       recordsWritten: 390_677,
+      writeObservationTables: ['kline_data', 'trade_details', 'ads_dq_event_quarantine'],
       lastWriteTime: 1_760_753_098_000,
       tableSize: '10.51 MB',
     },
@@ -814,7 +819,7 @@ const SAMPLES = {
     body: { code: 403, message: '权限不足，拒绝访问', timestamp: '2026-10-18T02:05:00Z' },
   },
   'monitor/overview.ok': {
-    source: MONITOR_CAPTURE,
+    source: MONITOR_OVERVIEW_SOURCE,
     status: 200,
     headers: traced('trace-overview'),
     body: pipelineOverview(7),
@@ -854,7 +859,7 @@ const SAMPLES = {
     },
   },
   'monitor/overview.flink-short': {
-    source: MONITOR_CAPTURE,
+    source: MONITOR_OVERVIEW_SOURCE,
     status: 200,
     headers: traced('trace-overview-short'),
     body: pipelineOverview(5),
@@ -1039,14 +1044,59 @@ const SAMPLES = {
       timestamp: '2026-10-18T02:05:00Z',
     },
   },
+  'monitor/incident.mitigating': {
+    source: 'MonitorController.dqIncident and DqIncidentLifecycleTransitions (source, not a capture)',
+    status: 200,
+    headers: traced('trace-incident-mitigating'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        status: 'ALERT',
+        escalated: true,
+        severity: 'HIGH',
+        statusReason: 'quarantineBurst=20/20',
+        reasons: ['quarantineBurst=20/20'],
+        lifecycleStatus: 'MITIGATING',
+        lifecycleReason: 'phase=MITIGATING,status=ALERT,quarantineBurst=20/20,remediation=REDUCE_LOAD,ack-pending',
+        operatorActionRequired: true,
+        recentQuarantinedEvents: 20,
+        updatedAt: 1_760_753_040_000,
+      },
+      timestamp: '2026-10-18T02:05:00Z',
+    },
+  },
+  'monitor/incident.recovering': {
+    source: 'MonitorController.dqIncident and DqIncidentLifecycleTransitions (source, not a capture)',
+    status: 200,
+    headers: traced('trace-incident-recovering'),
+    body: {
+      code: 200,
+      message: 'Success',
+      data: {
+        status: 'PASS',
+        escalated: false,
+        severity: 'INFO',
+        statusReason: 'stable',
+        reasons: ['stable'],
+        lifecycleStatus: 'RECOVERING',
+        lifecycleReason: 'phase=RECOVERING,status=PASS,stable,ack-pending',
+        operatorActionRequired: false,
+        recentQuarantinedEvents: 0,
+        updatedAt: 1_760_753_100_000,
+      },
+      timestamp: '2026-10-18T02:06:00Z',
+    },
+  },
   'monitor/remediation.none': {
-    source: MONITOR_CAPTURE,
+    source: 'DqRemediationControl.toMap v2 (synthetic source fixture, not a capture)',
     status: 200,
     headers: traced('trace-remediation'),
     body: {
       code: 200,
       message: 'Success',
       data: {
+        ...measureSnapshot([], { updatedAt: 1_760_753_040_000, evaluatedAt: 1_760_753_040_000 }),
         active: false,
         action: 'NONE',
         scope: 'NONE',
@@ -1247,15 +1297,17 @@ const SAMPLES = {
               },
             ],
             historicalHitRate: {
-              sampleCount: 42,
+              // 当前统计合同的合成测试数据：100 个样本、61 次命中，不代表线上表现。
+              sampleCount: 100,
               winRate: 0.61,
               avgReturn30m: 0.008,
             },
+            historicalHitRateStatus: 'AVAILABLE',
             recommendation: '观察 30 分钟内是否回落，勿据此下单。',
             isAdvisoryOnly: true,
             grounded: true,
             evidenceCount: 2,
-            model: 'local_template_fallback',
+            model: 'agent-orchestrator',
             generatedAt: 1792491910000,
           },
           explanation: '**价格驱动**：成交额放大【短时】。',
@@ -3384,6 +3436,8 @@ const SAMPLES = {
           generatedAt: 1793088955089,
         },
         remediation: {
+          // Canonical control updated from source; the surrounding historical capture is unchanged.
+          ...measureSnapshot([], { evaluatedAt: 1793088944124 }),
           active: false,
           action: 'NONE',
           scope: 'NONE',
@@ -3570,6 +3624,8 @@ const SAMPLES = {
           generatedAt: 1793088955089,
         },
         remediation: {
+          // Canonical control updated from source; the surrounding historical capture is unchanged.
+          ...measureSnapshot([], { evaluatedAt: 1793088944124 }),
           active: false,
           action: 'NONE',
           scope: 'NONE',
@@ -3802,6 +3858,8 @@ const SAMPLES = {
         expectedSuppressedSymbols: [],
         observedActiveSymbols: [],
         observedDqRemediation: {
+          // Execution observation uses the v2 contract; synthetic source update to this historical capture.
+          ...measureSnapshot([], { evaluatedAt: 1793088944124 }),
           active: false,
           action: 'NONE',
           scope: 'NONE',

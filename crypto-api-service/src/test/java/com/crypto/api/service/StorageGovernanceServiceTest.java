@@ -7,33 +7,39 @@ import com.crypto.api.entity.StorageUsageSnapshot;
 import com.crypto.api.repository.DataRetentionPolicyMapper;
 import com.crypto.api.repository.LifecycleJobRunMapper;
 import com.crypto.api.repository.StorageUsageSnapshotMapper;
-import org.junit.jupiter.api.Test;
+
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.dao.DataAccessResourceFailureException;
 
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.mock;
 
 @ExtendWith(MockitoExtension.class)
 class StorageGovernanceServiceTest {
@@ -79,6 +85,10 @@ class StorageGovernanceServiceTest {
         assertEquals("UNKNOWN", risk.get("level"));
         assertEquals("data-volume-path-missing", risk.get("reason"));
         assertEquals("UNAVAILABLE", risk.get("auditReportStatus"));
+        assertNull(overview.get("dockerWslBytes"));
+        assertNull(risk.get("volumeUsedBytes"));
+        assertNull(risk.get("volumeTotalBytes"));
+        assertNull(risk.get("volumeUsageRate"));
         Map<?, ?> job = (Map<?, ?>) overview.get("latestJob");
         assertEquals(1000L, job.get("bytesBefore"));
         assertEquals(800L, job.get("bytesAfter"));
@@ -93,7 +103,8 @@ class StorageGovernanceServiceTest {
                 tempDir.resolve("missing-report.json"),
                 tempDir.toString(),
                 0.999,
-                0.9999);
+                0.9999,
+                true);
 
         Map<String, Object> overview = service.getStorageOverview();
         Map<?, ?> risk = (Map<?, ?>) overview.get("storageRisk");
@@ -131,6 +142,126 @@ class StorageGovernanceServiceTest {
     }
 
     @Test
+    void getStorageOverviewShouldKeepAuditZeroWhenReportChangesDuringOverview() throws Exception {
+        Path report = tempDir.resolve("docker-audit.json");
+        Files.writeString(report, """
+                {
+                  "schemaVersion": 2,
+                  "dockerWslUsedBytes": 0,
+                  "dockerWslBytes": 42,
+                  "dockerWslTotalBytes": 1000,
+                  "dockerWslUsageRate": 0,
+                  "kafkaBytes": 0
+                }
+                """);
+        Path kafkaLogs = Files.createDirectory(tempDir.resolve("kafka"));
+        Files.writeString(kafkaLogs.resolve("log"), "data");
+        StorageGovernanceService service = buildService(report, tempDir.toString(), 0.70, 0.85, true,
+                properties -> properties.setKafkaLogDir(kafkaLogs.toString()));
+        when(storageUsageSnapshotMapper.selectOne(any())).thenAnswer(invocation -> {
+            Files.writeString(report, """
+                    {"schemaVersion": 2, "dockerWslUsedBytes": 990, "dockerWslTotalBytes": 1000}
+                    """);
+            return null;
+        });
+
+        Map<String, Object> overview = service.getStorageOverview();
+        Map<?, ?> risk = (Map<?, ?>) overview.get("storageRisk");
+
+        assertEquals(0L, overview.get("kafkaBytes"));
+        assertEquals(0L, overview.get("dockerWslBytes"));
+        assertEquals("HEALTHY", risk.get("level"));
+        assertEquals(0L, risk.get("dockerWslUsedBytes"));
+        assertEquals(0L, risk.get("volumeUsedBytes"));
+        assertEquals(1000L, risk.get("volumeTotalBytes"));
+        assertEquals(new BigDecimal("0.0000"), risk.get("volumeUsageRate"));
+        assertEquals(risk.get("volumeUsageRate"), risk.get("dockerWslUsageRate"));
+    }
+
+    @Test
+    void getStorageOverviewAndSnapshotShouldKeepLegacyPartialAuditReadings() throws Exception {
+        Path report = tempDir.resolve("docker-audit.json");
+        Files.writeString(report, """
+                {
+                  "dockerWslUsedBytes": 0,
+                  "dockerWslBytes": 900,
+                  "dockerWslTotalBytes": 0,
+                  "dockerWslUsageRate": 0,
+                  "kafkaBytes": 0
+                }
+                """);
+        StorageGovernanceService service = buildService(report, tempDir.toString(), 0.70, 0.85, true);
+
+        Map<String, Object> overview = service.getStorageOverview();
+        Map<?, ?> risk = (Map<?, ?>) overview.get("storageRisk");
+        StorageUsageSnapshot snapshot = service.captureSnapshot("manual", "partial audit");
+
+        assertNull(overview.get("kafkaBytes"));
+        assertEquals(900L, overview.get("dockerWslBytes"));
+        assertEquals(900L, snapshot.getDockerWslBytes());
+        assertNull(snapshot.getKafkaBytes());
+        assertEquals("UNKNOWN", risk.get("level"));
+        assertEquals("data-volume-usage-incomplete", risk.get("reason"));
+        assertEquals("READY", risk.get("auditReportStatus"));
+        assertEquals("audit-report", risk.get("volumeSource"));
+        assertEquals(900L, risk.get("volumeUsedBytes"));
+        assertNull(risk.get("volumeTotalBytes"));
+        assertNull(risk.get("volumeUsageRate"));
+        assertNull(risk.get("dockerWslTotalBytes"));
+        assertNull(risk.get("dockerWslUsageRate"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "1000, WARN, data-volume-over-warn-threshold",
+            "900, CRITICAL, data-volume-over-critical-threshold"
+    })
+    void getStorageOverviewShouldHonorKnownByteThresholdWhenRateIsUnknown(long criticalBytes,
+            String expectedLevel, String expectedReason) throws Exception {
+        Path report = tempDir.resolve("docker-audit.json");
+        Files.writeString(report, """
+                {"schemaVersion": 2, "dockerWslUsedBytes": 900, "dockerWslTotalBytes": null}
+                """);
+        StorageGovernanceService service = buildService(report, tempDir.toString(), 0.70, 0.85, true, properties -> {
+            properties.setDockerWslWarnBytes(800L);
+            properties.setDockerWslCriticalBytes(criticalBytes);
+        });
+
+        Map<?, ?> risk = (Map<?, ?>) service.getStorageOverview().get("storageRisk");
+
+        assertEquals(expectedLevel, risk.get("level"));
+        assertEquals(expectedReason, risk.get("reason"));
+        assertNull(risk.get("volumeUsageRate"));
+    }
+
+    @Test
+    void getStorageOverviewShouldUseValidFallbackReadingsForMalformedAuditFields() throws Exception {
+        Path report = tempDir.resolve("docker-audit.json");
+        Files.writeString(report, """
+                {
+                  "schemaVersion": 2,
+                  "dockerWslUsedBytes": 1.5,
+                  "dockerWslBytes": 950,
+                  "dockerWslTotalBytes": 1000,
+                  "dockerWslUsageRate": "NaN",
+                  "kafkaBytes": -3
+                }
+                """);
+        Path kafkaLogs = Files.createDirectory(tempDir.resolve("kafka"));
+        Files.writeString(kafkaLogs.resolve("log"), "data");
+        StorageGovernanceService service = buildService(report, tempDir.toString(), 0.70, 0.85, true,
+                properties -> properties.setKafkaLogDir(kafkaLogs.toString()));
+
+        Map<String, Object> overview = service.getStorageOverview();
+        Map<?, ?> risk = (Map<?, ?>) overview.get("storageRisk");
+
+        assertEquals(4L, overview.get("kafkaBytes"));
+        assertEquals(950L, overview.get("dockerWslBytes"));
+        assertEquals("CRITICAL", risk.get("level"));
+        assertEquals(new BigDecimal("0.9500"), risk.get("volumeUsageRate"));
+    }
+
+    @Test
     void captureSnapshotIfAbsentShouldSkipDuplicateBucketInsert() {
         StorageGovernanceProperties properties = new StorageGovernanceProperties();
         properties.setDockerAuditReportPath(tempDir.resolve("missing-report.json").toString());
@@ -154,7 +285,7 @@ class StorageGovernanceServiceTest {
 
         service.captureSnapshotIfAbsent("auto", "periodic", bucketTs);
 
-        verify(storageUsageSnapshotMapper, never()).insert(any());
+        verify(storageUsageSnapshotMapper, never()).insert((StorageUsageSnapshot) any());
     }
 
     @Test
@@ -210,16 +341,26 @@ class StorageGovernanceServiceTest {
     }
 
     @Test
-    void everySeededPolicyHasATableAndEveryTableHasAPolicy() throws Exception {
-        // C-13：此前种子里有 5 层没有映射（清理静默跳过），映射里有 3 层没有种子（永不清理）
+    void everySeededPolicyCanDispatchAnIsolatedPreview() throws Exception {
         java.util.Set<String> seeded = seededLayers();
         assertTrue(seeded.contains("MYSQL_ALERT_RECORDS"), "解析到了种子");
-        assertEquals(java.util.Set.of(), seeded.stream()
-                .filter(layer -> !StorageGovernanceService.cleanable(layer))
-                .collect(java.util.stream.Collectors.toSet()), "有种子而无映射的层");
-        assertEquals(java.util.Set.of(), StorageGovernanceService.mappedLayers().stream()
-                .filter(layer -> !seeded.contains(layer))
-                .collect(java.util.stream.Collectors.toSet()), "有映射而无种子的层");
+        var properties = new StorageGovernanceProperties();
+        properties.setLakehouseOdsPath(tempDir.resolve("ods").toString());
+        properties.setLakehouseDwdPath(tempDir.resolve("dwd").toString());
+        properties.setLakehouseParquetPath(tempDir.resolve("parquet").toString());
+        var policies = seeded.stream().map(layer -> DataRetentionPolicy.builder()
+                .layer(layer).ttlDays(30).enabled(1).build()).toList();
+        when(dataRetentionPolicyMapper.selectList(any())).thenReturn(policies);
+        when(mysqlJdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
+        when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
+        var service = new StorageGovernanceService(dataRetentionPolicyMapper, lifecycleJobRunMapper,
+                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, properties, jobStore());
+
+        var run = service.triggerLifecycleJob("RETENTION_CYCLE", "manual", 1L, true, true);
+
+        assertEquals("SUCCESS", run.getStatus(), run.getErrorSummary());
+        verify(mysqlJdbcTemplate, never()).update(anyString(), any(Object.class));
+        verify(clickHouseJdbcTemplate, never()).update(anyString(), any(Object.class));
     }
 
     @Test
@@ -251,6 +392,43 @@ class StorageGovernanceServiceTest {
         verify(clickHouseJdbcTemplate).queryForObject(anyString(), eq(Long.class),
                 org.mockito.ArgumentMatchers.matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}"));
         verify(clickHouseJdbcTemplate, never()).update(anyString(), any(Object.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "CLICKHOUSE_ADS_FEATURE_SNAPSHOT_1M, ads_feature_snapshot_1m, ads_feature_publication, feature_ts, true",
+            "CLICKHOUSE_ADS_FEATURE_SNAPSHOT_1M, ads_feature_snapshot_1m, ads_feature_publication, feature_ts, false",
+            "CLICKHOUSE_ADS_MODEL_SIGNAL_1M, ads_model_signal_1m, ads_model_decision_publication, decision_ts, true",
+            "CLICKHOUSE_ADS_MODEL_SIGNAL_1M, ads_model_signal_1m, ads_model_decision_publication, decision_ts, false"
+    })
+    void retentionUsesOneCutoffForFactsThenPublicationReceipts(
+            String layer, String facts, String publications, String publicationTime, boolean dryRun) {
+        var service = new StorageGovernanceService(dataRetentionPolicyMapper, lifecycleJobRunMapper,
+                storageUsageSnapshotMapper, mysqlJdbcTemplate, clickHouseJdbcTemplate, new StorageGovernanceProperties(), jobStore());
+        var policy = DataRetentionPolicy.builder().layer(layer).ttlDays(30).enabled(1).build();
+        when(dataRetentionPolicyMapper.selectList(any())).thenReturn(List.of(policy));
+        when(clickHouseJdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
+        var cutoffs = org.mockito.ArgumentCaptor.forClass(Object.class);
+
+        var run = service.triggerLifecycleJob("RETENTION_CYCLE", "manual", 1L, true, dryRun);
+
+        assertEquals("SUCCESS", run.getStatus());
+        var ordered = org.mockito.Mockito.inOrder(clickHouseJdbcTemplate);
+        if (dryRun) {
+            ordered.verify(clickHouseJdbcTemplate).queryForObject(eq("SELECT count() FROM " + facts + " WHERE ts < ?"),
+                    eq(Long.class), cutoffs.capture());
+            ordered.verify(clickHouseJdbcTemplate).queryForObject(eq("SELECT count() FROM " + publications + " WHERE " + publicationTime + " < ?"),
+                    eq(Long.class), cutoffs.capture());
+            verify(clickHouseJdbcTemplate, never()).update(anyString(), any(Object.class));
+        } else {
+            ordered.verify(clickHouseJdbcTemplate).update(
+                    eq("ALTER TABLE " + facts + " DELETE WHERE ts < ? SETTINGS mutations_sync = 1"), cutoffs.capture());
+            ordered.verify(clickHouseJdbcTemplate).update(
+                    eq("ALTER TABLE " + publications + " DELETE WHERE " + publicationTime + " < ? SETTINGS mutations_sync = 1"),
+                    cutoffs.capture());
+        }
+        assertEquals(2, cutoffs.getAllValues().size());
+        assertEquals(cutoffs.getAllValues().getFirst(), cutoffs.getAllValues().getLast());
     }
 
     @Test
@@ -293,12 +471,12 @@ class StorageGovernanceServiceTest {
     }
 
     private StorageGovernanceService buildService(Path auditReportPath, String dataVolumePath,
-            double warnRate, double criticalRate) {
-        return buildService(auditReportPath, dataVolumePath, warnRate, criticalRate, false);
+            double warnRate, double criticalRate, boolean auditOverride) {
+        return buildService(auditReportPath, dataVolumePath, warnRate, criticalRate, auditOverride, ignored -> {});
     }
 
     private StorageGovernanceService buildService(Path auditReportPath, String dataVolumePath,
-            double warnRate, double criticalRate, boolean auditOverride) {
+            double warnRate, double criticalRate, boolean auditOverride, Consumer<StorageGovernanceProperties> configure) {
         StorageGovernanceProperties properties = new StorageGovernanceProperties();
         properties.setDockerAuditReportPath(auditReportPath.toString());
         properties.setDataVolumePath(dataVolumePath);
@@ -312,6 +490,7 @@ class StorageGovernanceServiceTest {
         properties.setLakehouseOdsPath(tempDir.resolve("lakehouse-ods").toString());
         properties.setLakehouseDwdPath(tempDir.resolve("lakehouse-dwd").toString());
         properties.setLakehouseParquetPath(tempDir.resolve("lakehouse-parquet").toString());
+        configure.accept(properties);
 
         when(dataRetentionPolicyMapper.selectList(any())).thenReturn(List.of());
         when(lifecycleJobRunMapper.selectOne(any())).thenReturn(null);

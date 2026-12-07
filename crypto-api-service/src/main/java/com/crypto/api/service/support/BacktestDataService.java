@@ -6,9 +6,11 @@ import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.support.BacktestRunPersistenceService.BacktestDataMeta;
+import com.crypto.api.support.JdbcTimes;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,10 +25,10 @@ import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
-
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 回测数据加载服务
@@ -126,13 +128,13 @@ public class BacktestDataService {
 
     public static String normalizeEngineMode(String mode) {
         if (mode == null || mode.isBlank()) return "BAR";
-        String n = mode.trim().toUpperCase();
+        String n = mode.trim().toUpperCase(Locale.ROOT);
         return "TICK".equals(n) ? "TICK" : "BAR";
     }
 
     public static String normalizeDataSource(String source) {
         if (source == null || source.isBlank()) return "KLINE";
-        String n = source.trim().toUpperCase();
+        String n = source.trim().toUpperCase(Locale.ROOT);
         return "TRADE".equals(n) ? "TRADE" : "KLINE";
     }
 
@@ -140,11 +142,12 @@ public class BacktestDataService {
 
     private List<TradeTick> loadHistoricalTrades(BacktestParams params, int maxRows, String modeLabel) {
         String dbSymbol = normalizeSymbol(params.getSymbol());
-        String startStr = DateTimeUtil.timestampToUtcString(params.getStartTime());
-        String endStr   = DateTimeUtil.timestampToUtcString(params.getEndTime());
+        String startStr = JdbcTimes.clickHouseDateTime64(DateTimeUtil.timestampToUtcDateTime(params.getStartTime()));
+        String endStr = JdbcTimes.clickHouseDateTime64(DateTimeUtil.timestampToUtcDateTime(params.getEndTime()));
         // 读 DWD（ReplacingMergeTree 按 event_id 去重，FINAL 保证读到去重后的结果）。legacy trade_details
-        // 是普通 MergeTree，Flink at-least-once 重放的重复行会让回测重复成交（C-07）。
-        String where = "FROM dwd_trade_norm FINAL WHERE std_symbol = ? AND event_time >= ? AND event_time <= ? ";
+        // 是普通 MergeTree，Flink at-least-once 重放的重复行会让回测重复成交。
+        String where = "FROM dwd_trade_norm FINAL WHERE std_symbol = ? "
+                + "AND event_time >= toDateTime64(?, 9, 'UTC') AND event_time <= toDateTime64(?, 9, 'UTC') ";
         // 先计数再载入：超预算时在占用任何内存之前拒绝，避免整段成交进入堆后才失败。
         Long total = clickHouseJdbcTemplate.queryForObject(
                 "SELECT count() " + where, Long.class, dbSymbol, startStr, endStr);

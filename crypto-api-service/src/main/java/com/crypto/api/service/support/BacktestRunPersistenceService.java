@@ -1,18 +1,20 @@
 package com.crypto.api.service.support;
 
 import com.crypto.api.dto.BacktestParams;
-import com.crypto.api.exception.BizCode;
-import com.crypto.api.exception.BusinessException;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.entity.BacktestRun;
 import com.crypto.api.entity.BacktestRunTag;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
+import com.crypto.api.port.outbound.BuildIdentityProvider;
 import com.crypto.api.repository.BacktestRunMapper;
 import com.crypto.api.repository.BacktestRunTagMapper;
-import com.crypto.api.port.outbound.BuildIdentityProvider;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.backtest.BacktestJob;
 import com.crypto.api.service.backtest.BacktestJobStore;
 import com.crypto.common.utils.DateTimeUtil;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
@@ -93,7 +95,7 @@ public class BacktestRunPersistenceService {
         Long userId = CurrentUserContext.userIdOrNull();
         LocalDateTime start = toDateTime(params.getStartTime());
         LocalDateTime end = toDateTime(params.getEndTime());
-        // 执行前已校验必填（FR-12）；这里不再以 10000 顶替
+        // 执行前已校验必填；这里不再以 10000 顶替
         BigDecimal initialCash = java.util.Objects.requireNonNull(params.getInitialCash(), "initialCash");
         BigDecimal finalCash = BigDecimal.valueOf(result.getFinalCapital());
         String paramsSnapshot = buildParamsSnapshot(params);
@@ -146,11 +148,11 @@ public class BacktestRunPersistenceService {
     /**
      * 校验当前用户是否有权限访问指定的回测运行
      */
-    /** 数据库故障时上抛（N-18：此前返回 false，故障显示成「找不到运行」）。 */
+    /** 数据库故障时上抛（此前返回 false，故障显示成「找不到运行」）。 */
     public boolean canAccessRun(String runId) {
         Long tenantId = CurrentUserContext.requireTenantId();
         Long userId = CurrentUserContext.userIdOrNull();
-        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();
+        var wrapper = new LambdaQueryWrapper<BacktestRun>();
         wrapper.eq(BacktestRun::getRunId, runId).eq(BacktestRun::getTenantId, tenantId);
         if (!CurrentUserContext.isAdmin()) {
             wrapper.and(qw -> qw.isNull(BacktestRun::getUserId).or().eq(BacktestRun::getUserId, userId));
@@ -159,11 +161,11 @@ public class BacktestRunPersistenceService {
     }
 
     /**
-     * 一次运行的标签（数据版本、参数哈希、代码版本、费率……），按键排序（FR-15）。调用方先校验访问权；
+     * 一次运行的标签（数据版本、参数哈希、代码版本、费率……），按键排序。调用方先校验访问权；
      * 数据库故障上抛，不当作「没有标签」。
      */
     public Map<String, String> loadRunTags(String runId) {
-        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRunTag>();
+        var wrapper = new LambdaQueryWrapper<BacktestRunTag>();
         wrapper.eq(BacktestRunTag::getRunId, runId).orderByAsc(BacktestRunTag::getTagKey);
         Map<String, String> tags = new java.util.LinkedHashMap<>();
         for (BacktestRunTag tag : backtestRunTagMapper.selectList(wrapper)) {
@@ -178,11 +180,11 @@ public class BacktestRunPersistenceService {
      * <p>仅返回轻量字段（不含 resultJson/paramsJson），用于历史列表和多 Run 对比选择。</p>
      */
     public java.util.List<Map<String, Object>> listRecentRuns(int limit) {
-        // 查询失败直接上抛，由全局异常处理返回错误；不能把故障伪装成空列表（FR-14）。
+        // 查询失败直接上抛，由全局异常处理返回错误；不能把故障伪装成空列表。
         Long tenantId = CurrentUserContext.requireTenantId();
         Long userId = CurrentUserContext.userIdOrNull();
         int safeLimit = Math.max(1, Math.min(limit, 50));
-        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();
+        var wrapper = new LambdaQueryWrapper<BacktestRun>();
         wrapper.eq(BacktestRun::getTenantId, tenantId)
                 .select(BacktestRun::getRunId, BacktestRun::getStrategyType, BacktestRun::getSymbol,
                         BacktestRun::getIntervalVal, BacktestRun::getStartTime, BacktestRun::getEndTime,
@@ -268,7 +270,7 @@ public class BacktestRunPersistenceService {
     // ---- private helpers ----
 
     private BacktestRun loadRunById(String runId) {
-        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();
+        var wrapper = new LambdaQueryWrapper<BacktestRun>();
         wrapper.eq(BacktestRun::getRunId, runId).last("LIMIT 1");
         return backtestRunMapper.selectOne(wrapper);
     }
@@ -434,7 +436,7 @@ public class BacktestRunPersistenceService {
         try {
             String seed = String.join("|", safe(paramsSnapshot), safe(dataSnapshot), safe(codeVersion));
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hashed = digest.digest(seed.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            byte[] hashed = digest.digest(seed.getBytes(StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder();
             for (byte b : hashed) {
                 sb.append(String.format("%02x", b));

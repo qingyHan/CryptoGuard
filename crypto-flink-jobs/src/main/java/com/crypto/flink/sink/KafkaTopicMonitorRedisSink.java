@@ -1,30 +1,25 @@
 package com.crypto.flink.sink;
 
-import com.crypto.common.constants.RedisKeys;
+import com.crypto.common.monitoring.KafkaTopicObservation;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.flink.api.common.operators.ProcessingTimeService;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
 import org.apache.flink.api.connector.sink2.WriterInitContext;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPool;
 import redis.clients.jedis.JedisPoolConfig;
-import redis.clients.jedis.Pipeline;
 
-import java.io.IOException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.concurrent.ScheduledFuture;
 
 /**
- * Kafka topic 生产侧监控 Sink。
- *
- * <p>该 sink 不写业务数据，只把“某个作业正在向哪个 topic 产出消息”这一事实
- * 以低成本方式写入 Redis，供 API / runtime gate 做 topic-level 健康判断。</p>
- *
- * <p>设计原则：</p>
- * <ul>
- *   <li>最佳努力，不因 Redis 监控失败阻断主业务链路</li>
- *   <li>支持累计计数、最近消息时间、估算吞吐与 producer 标识</li>
- *   <li>适合挂在 Kafka producer 上游数据流末端作为 side sink</li>
- * </ul>
+ * Kafka 生产侧观测。该旁路记录 Flink 输出流活动，Kafka 事务提交由独立的业务 sink 负责。
  */
 @Slf4j
 public class KafkaTopicMonitorRedisSink<T> implements Sink<T> {
@@ -35,17 +30,30 @@ public class KafkaTopicMonitorRedisSink<T> implements Sink<T> {
     private final String producerName;
     private final String redisHost;
     private final int redisPort;
+    private final boolean recordHistory;
 
     public KafkaTopicMonitorRedisSink(String topic, String producerName, String redisHost, int redisPort) {
+        this(topic, producerName, redisHost, redisPort, false);
+    }
+
+    public static <T> KafkaTopicMonitorRedisSink<T> withHistory(
+            String topic, String producerName, String redisHost, int redisPort) {
+        return new KafkaTopicMonitorRedisSink<>(topic, producerName, redisHost, redisPort, true);
+    }
+
+    private KafkaTopicMonitorRedisSink(String topic, String producerName, String redisHost, int redisPort,
+                                     boolean recordHistory) {
         this.topic = topic;
         this.producerName = producerName;
         this.redisHost = redisHost;
         this.redisPort = redisPort;
+        this.recordHistory = recordHistory;
     }
 
     @Override
-    public SinkWriter<T> createWriter(WriterInitContext context) throws IOException {
-        return new TopicMonitorWriter<>(topic, producerName, redisHost, redisPort);
+    public SinkWriter<T> createWriter(WriterInitContext context) {
+        return new TopicMonitorWriter<>(topic, producerName, redisHost, redisPort,
+                context.getProcessingTimeService(), recordHistory);
     }
 
     private static class TopicMonitorWriter<T> implements SinkWriter<T> {
@@ -60,15 +68,21 @@ public class KafkaTopicMonitorRedisSink<T> implements Sink<T> {
         private final String topic;
         private final String producerName;
         private final JedisPool jedisPool;
-        private final String keyPrefix;
-        private long totalProduced = 0L;
+        private final String observationKey;
+        private final ProcessingTimeService processingTimeService;
+        private final boolean recordHistory;
+        private final Map<Long, Long> pendingBySecond = new TreeMap<>();
+        private ScheduledFuture<?> flushTimer;
         private long pendingProduced = 0L;
-        private long lastStatsUpdateTime;
+        private long latestObservationAt;
 
-        private TopicMonitorWriter(String topic, String producerName, String redisHost, int redisPort) {
+        private TopicMonitorWriter(String topic, String producerName, String redisHost, int redisPort,
+                                   ProcessingTimeService processingTimeService, boolean recordHistory) {
             this.topic = topic;
             this.producerName = producerName;
-            this.keyPrefix = RedisKeys.KAFKA_TOPIC_MONITOR_PREFIX + topic + ":";
+            this.observationKey = KafkaTopicObservation.key(topic);
+            this.processingTimeService = processingTimeService;
+            this.recordHistory = recordHistory;
             JedisPoolConfig poolConfig = new JedisPoolConfig();
             poolConfig.setMaxTotal(POOL_MAX_TOTAL);
             poolConfig.setMaxIdle(POOL_MAX_IDLE);
@@ -77,30 +91,36 @@ public class KafkaTopicMonitorRedisSink<T> implements Sink<T> {
             poolConfig.setTestWhileIdle(true);
             poolConfig.setMaxWait(Duration.ofMillis(POOL_MAX_WAIT_MS));
             this.jedisPool = RedisPoolFactory.create(poolConfig, redisHost, redisPort, JEDIS_CONNECT_TIMEOUT_MS);
-            this.lastStatsUpdateTime = System.currentTimeMillis();
-
-            initTopicMonitorState();
         }
 
         @Override
-        public void write(T element, Context context) {
-            pendingProduced++;
-            totalProduced++;
-
+        public synchronized void write(T element, Context context) {
             long now = System.currentTimeMillis();
-            if (pendingProduced >= UPDATE_BATCH_SIZE || (now - lastStatsUpdateTime) >= UPDATE_INTERVAL_MS) {
-                flushMonitoring(now);
+            pendingProduced++;
+            latestObservationAt = Math.max(latestObservationAt, now);
+            if (recordHistory) {
+                pendingBySecond.merge(now / 1_000L, 1L, Long::sum);
+            }
+            if (pendingProduced >= UPDATE_BATCH_SIZE) {
+                flushMonitoring();
+            } else if (flushTimer == null) {
+                long deadline = processingTimeService.getCurrentProcessingTime() + UPDATE_INTERVAL_MS;
+                flushTimer = processingTimeService.registerTimer(deadline, this::onFlushTimer);
             }
         }
 
         @Override
-        public void flush(boolean endOfInput) {
-            flushMonitoring(System.currentTimeMillis());
+        public synchronized void flush(boolean endOfInput) {
+            flushMonitoring();
         }
 
         @Override
-        public void close() {
-            flushMonitoring(System.currentTimeMillis());
+        public synchronized void close() {
+            if (flushTimer != null) {
+                flushTimer.cancel(false);
+                flushTimer = null;
+            }
+            flushMonitoring();
             try {
                 jedisPool.close();
             } catch (Exception e) {
@@ -108,50 +128,36 @@ public class KafkaTopicMonitorRedisSink<T> implements Sink<T> {
             }
         }
 
-        private void initTopicMonitorState() {
-            try (Jedis jedis = jedisPool.getResource()) {
-                long now = System.currentTimeMillis();
-                jedis.set(key("status"), "STARTING");
-                jedis.set(key("producer"), producerName);
-                jedis.set(key("messages_per_second"), "0.0");
-                jedis.set(key("last_message_time"), String.valueOf(now));
-                jedis.set(key("last_update_time"), String.valueOf(now));
-            } catch (Exception e) {
-                log.warn("Init Kafka topic monitor failed: topic={}, producer={}, err={}",
-                        topic, producerName, e.getMessage());
-            }
+        private synchronized void onFlushTimer(long timestamp) {
+            flushTimer = null;
+            flushMonitoring();
         }
 
-        private void flushMonitoring(long now) {
+        private void flushMonitoring() {
             if (pendingProduced <= 0) {
                 return;
             }
 
             try (Jedis jedis = jedisPool.getResource()) {
-                long elapsedMs = Math.max(now - lastStatsUpdateTime, 1L);
-                double recordsPerSecond = pendingProduced * 1000.0d / elapsedMs;
-
-                Pipeline pipeline = jedis.pipelined();
-                pipeline.incrBy(key("messages_received"), pendingProduced);
-                pipeline.set(key("messages_per_second"), String.format("%.2f", recordsPerSecond));
-                pipeline.set(key("last_message_time"), String.valueOf(now));
-                pipeline.set(key("last_update_time"), String.valueOf(now));
-                pipeline.set(key("status"), "RUNNING");
-                pipeline.set(key("producer"), producerName);
-                pipeline.sync();
-
-                lastStatsUpdateTime = now;
-                pendingProduced = 0L;
+                List<String> args = new ArrayList<>(4 + pendingBySecond.size() * 2);
+                args.add(Long.toString(pendingProduced));
+                args.add(Long.toString(latestObservationAt));
+                args.add(producerName);
+                args.add(UUID.randomUUID().toString());
+                pendingBySecond.forEach((second, count) -> {
+                    args.add(second.toString());
+                    args.add(count.toString());
+                });
+                jedis.eval(KafkaTopicObservation.UPDATE_SCRIPT, List.of(observationKey), args);
             } catch (Exception e) {
                 log.warn("Kafka topic monitor flush failed: topic={}, producer={}, pending={}, err={}",
                         topic, producerName, pendingProduced, e.getMessage());
-                lastStatsUpdateTime = now;
+            } finally {
+                // 响应丢失时 Redis 可能已完成增量更新，丢弃该批次以免重复计数。
                 pendingProduced = 0L;
+                latestObservationAt = 0L;
+                pendingBySecond.clear();
             }
-        }
-
-        private String key(String suffix) {
-            return keyPrefix + suffix;
         }
     }
 }

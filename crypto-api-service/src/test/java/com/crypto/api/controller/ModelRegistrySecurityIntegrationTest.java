@@ -2,13 +2,12 @@ package com.crypto.api.controller;
 
 import com.crypto.api.config.AuditLogPersistService;
 import com.crypto.api.config.SecurityConfig;
-import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.repository.OnChainAnalyticsRepository;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.BacktestRunStore;
-import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.ModelGateMonitorService;
 import com.crypto.api.service.ModelTrainingGovernanceService;
 import com.crypto.api.exception.BusinessException;
@@ -21,7 +20,7 @@ import jakarta.servlet.ServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
@@ -37,6 +36,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -58,13 +58,7 @@ class ModelRegistrySecurityIntegrationTest {
     private BacktestRunPersistenceService persistenceService;
 
     @MockitoBean
-    private ClickHouseRepository clickHouseRepository;
-
-    @MockitoBean
     private OnChainAnalyticsRepository onChainAnalyticsRepository;
-
-    @MockitoBean
-    private DqIncidentMonitorService dqIncidentMonitorService;
 
     @MockitoBean
     private ModelOutcomeRecommendationService modelOutcomeRecommendationService;
@@ -227,6 +221,37 @@ class ModelRegistrySecurityIntegrationTest {
         mockMvc.perform(request)
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.message").value("服务器内部错误，请稍后重试"));
+    }
+
+    @Test
+    void modelGovernanceShouldStillRequireAuthentication() throws Exception {
+        mockMvc.perform(get("/api/analysis/model/governance"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(401));
+    }
+
+    @Test
+    @WithMockUser(roles = "USER")
+    void modelGovernanceSerializesAuditFailureIndependentlyOfRegistryStatus() throws Exception {
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 10))
+                .thenReturn(AuditHistory.observed(List.of()), AuditHistory.unavailable());
+        when(modelGateMonitorService.getPhysicalRegistrySnapshot(20)).thenReturn(
+                new ModelVersionRegistry.PhysicalRegistrySnapshot(true, true, "PASS", List.of(),
+                        List.of(), AuditHistory.Status.UNAVAILABLE, List.of(), 1_713_600_000_000L),
+                new ModelVersionRegistry.PhysicalRegistrySnapshot(true, true, "PASS", List.of(),
+                        List.of(), AuditHistory.Status.EMPTY, List.of(), 1_713_600_000_000L));
+
+        mockMvc.perform(get("/api/analysis/model/governance"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.historyStatus").value("EMPTY"))
+                .andExpect(jsonPath("$.data.history").isEmpty())
+                .andExpect(jsonPath("$.data.physicalRegistry.status").value("PASS"))
+                .andExpect(jsonPath("$.data.physicalRegistry.auditStatus").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.physicalRegistry.audits").isEmpty());
+        mockMvc.perform(get("/api/analysis/model/governance"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.historyStatus").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.physicalRegistry.auditStatus").value("EMPTY"));
     }
 
     @Test

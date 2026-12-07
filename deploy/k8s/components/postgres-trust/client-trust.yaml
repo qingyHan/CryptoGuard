@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: crypto-config
+data:
+  PGSSLROOTCERT: /etc/cryptoguard/postgres-ca/ca.crt
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crypto-api
+spec:
+  template:
+    spec:
+      containers:
+        - name: crypto-api
+          volumeMounts:
+            - name: postgres-trust
+              mountPath: /etc/cryptoguard/postgres-ca
+              readOnly: true
+      volumes:
+        - name: postgres-trust
+          configMap:
+            name: crypto-postgres-trust
+            items:
+              - key: ca.crt
+                path: ca.crt
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crypto-cognition-py
+spec:
+  template:
+    spec:
+      containers:
+        - name: crypto-cognition-py
+          volumeMounts:
+            - name: postgres-trust
+              mountPath: /etc/cryptoguard/postgres-ca
+              readOnly: true
+      volumes:
+        - name: postgres-trust
+          configMap:
+            name: crypto-postgres-trust
+            items:
+              - key: ca.crt
+                path: ca.crt

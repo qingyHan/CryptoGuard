@@ -13,12 +13,12 @@
 | `CrossSourceValidator` | 流式质量 | 多来源标准成交 | `crypto-trades-suspect`、`ads_dq_suspect_events` | 跨来源分歧证据 |
 | `DepthLiquidityJob` | 流式分析（可选） | `crypto-depth` | `dws_depth_liquidity_1m`、`crypto-alerts` | top-N 盘口一分钟流动性指标；与采集共用统一开关 |
 | `CrossExchangeArbitrageJob` | 流式分析（可选） | `crypto-trades-dwd` | `crypto-arbitrage`、`ads_arbitrage_alerts` | 跨交易所套利分析 |
-| `HistoryBackfillJob` | 批量回填 | 历史行情行 | `dws_kline_1m`、`ads_feature_snapshot_1m` | DWS/ADS 历史回放与修复 |
+| `CepRuleRuntimeJob` | 流式规则（可选） | `crypto-kline` | `crypto-alerts`、迟到隔离主题 | 按已发布规则执行事件时间 CEP |
 
 价格突破、波动率和量能告警的唯一实现责任方是 `KlineAggregationJob` 内的
 `EnhancedAlertEngine`。未部署且重复的 `PriceCepAlertJob`、`PriceAnomalyDetectionJob`、
-`VolumeAnalysisJob` 和过时的 `DwdToKlineAggJob` 已删除；历史补算统一由
-`HistoryBackfillJob` 承担。
+`VolumeAnalysisJob` 和过时的 `DwdToKlineAggJob` 已删除。
+开发期修改存储或处理合同后，清理受影响数据并从当前重新采集，不提供旧合同回填入口。
 
 跨交易所套利的唯一计算责任方是可选的 `CrossExchangeArbitrageJob`；
 `KlineAggregationJob` 不再重复计算或输出套利告警。启用与否由
@@ -28,14 +28,14 @@
 
 ## 特征快照责任边界
 
-`ads_feature_snapshot_1m` 只有一个实时主写入方和两个修复路径：
+`ads_feature_snapshot_1m` 有一个实时主写入方和一个当前窗口补偿入口：
 
 - `FeatureSnapshotJob` 是实时主路径，消费 `crypto-kline`，维护有界的标的/周期特征窗口并写入完整 ADS 契约。
 - `crypto-api-service` 的 `FeatureSnapshotScheduler` 是补偿写入方，先按
-  `(symbol,timeframe,ts,featureVersion)` 唯一身份检查，只补齐缺失快照。
-- `HistoryBackfillJob` 只负责历史特征快照回填。
+  当前胜出 K 线计算完整快照，再按事实身份检查发布确认，只补齐未确认的当前快照。
 
-三个路径必须复用相同的特征计算器、版本和哈希契约；调度器与历史作业是修复机制，不得演变为独立特征定义。
+两个入口复用公共特征工厂、来源修订与事实身份合同。事实同步写入成功后才追加发布确认；
+读取端按来源修订收敛已确认事实，不以落盘先后决定新旧。补偿入口不维护另一套指标定义。
 
 ## 盘口流动性边界
 

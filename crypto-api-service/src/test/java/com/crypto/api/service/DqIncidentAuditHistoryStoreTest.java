@@ -6,7 +6,11 @@ import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
@@ -17,10 +21,13 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class DqIncidentAuditHistoryStoreTest {
@@ -36,30 +43,57 @@ class DqIncidentAuditHistoryStoreTest {
         when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
         when(listOperations.range("monitor:dq:remediation:audit", 0, 2)).thenReturn(List.of(
                 "{\"42\":\"numeric-key\",\"action\":\"SUPPRESS_SYMBOLS\"}",
-                "ignored-row",
-                "{}"));
+                "{\"changeType\":\"UPDATED\"}",
+                "{\"action\":\"REDUCE_LOAD\"}"));
 
         DqIncidentAuditHistoryStore store = new DqIncidentAuditHistoryStore(stringRedisTemplate);
 
         List<Map<String, Object>> rows = store.read("monitor:dq:remediation:audit", 10, 3, "remediation");
 
-        assertEquals(1, rows.size());
+        assertEquals(3, rows.size());
         assertEquals("numeric-key", rows.get(0).get("42"));
         assertEquals("SUPPRESS_SYMBOLS", rows.get(0).get("action"));
         verify(listOperations).range("monitor:dq:remediation:audit", 0, 2);
     }
 
     @Test
-    void readShouldReturnEmptyWhenRedisReadFails() {
+    void readShouldPropagateRedisFailure() {
         StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
         ListOperations<String, String> listOperations = listOperations();
         when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
-        when(listOperations.range("monitor:dq:incident:lifecycle:audit", 0, 4))
-                .thenThrow(new IllegalStateException("redis unavailable"));
+        var failure = new IllegalStateException("redis unavailable");
+        when(listOperations.range("monitor:dq:incident:lifecycle:audit", 0, 4)).thenThrow(failure);
 
         DqIncidentAuditHistoryStore store = new DqIncidentAuditHistoryStore(stringRedisTemplate);
 
-        assertEquals(List.of(), store.read("monitor:dq:incident:lifecycle:audit", 5, 50, "incident lifecycle"));
+        assertSame(failure, assertThrows(IllegalStateException.class,
+                () -> store.read("monitor:dq:incident:lifecycle:audit", 5, 50, "incident lifecycle")));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", " ", "invalid-json", "{}", "null", "[]",
+            "{\"action\":\"NONE\"} trailing", "{\"action\":\"NONE\",\"action\":\"PAUSE\"}"})
+    void corruptRecordsMustNotDisappearFromHistory(String value) {
+        var redis = stringRedisTemplate();
+        var operations = listOperations();
+        when(redis.opsForList()).thenReturn(operations);
+        when(operations.range("audit", 0, 4)).thenReturn(java.util.Arrays.asList(value));
+        var store = new DqIncidentAuditHistoryStore(redis);
+
+        assertThrows(DataRetrievalFailureException.class, () -> store.read("audit", 5, 50, "remediation"));
+    }
+
+    @Test
+    void emptyHistoryAndUnconfirmedReadAreDifferent() {
+        var redis = stringRedisTemplate();
+        var operations = listOperations();
+        when(redis.opsForList()).thenReturn(operations);
+        when(operations.range("audit", 0, 4)).thenReturn(List.of(), null);
+        var store = new DqIncidentAuditHistoryStore(redis);
+
+        assertEquals(List.of(), store.read("audit", 5, 50, "remediation"));
+        assertThrows(DataRetrievalFailureException.class, () -> store.read("audit", 5, 50, "remediation"));
     }
 
     @Test
@@ -98,6 +132,18 @@ class DqIncidentAuditHistoryStoreTest {
     }
 
     @Test
+    void writerMustNotAcceptEmptyRecordsThatTheReaderRejects() {
+        var redis = stringRedisTemplate();
+        var operations = listOperations();
+        when(redis.opsForList()).thenReturn(operations);
+        var store = new DqIncidentAuditHistoryStore(redis);
+
+        assertFalse(store.append("audit", null, 50, "remediation"));
+        assertFalse(store.append("audit", Map.of(), 50, "remediation"));
+        verifyNoInteractions(operations);
+    }
+
+    @Test
     void readAndAppendShouldNotLogSensitiveRedisFailurePayload() {
         StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
         ListOperations<String, String> listOperations = listOperations();
@@ -110,7 +156,8 @@ class DqIncidentAuditHistoryStoreTest {
         DqIncidentAuditHistoryStore store = new DqIncidentAuditHistoryStore(stringRedisTemplate);
 
         String logs = captureLogs(() -> {
-            store.read("monitor:dq:incident:lifecycle:audit", 5, 50, "incident lifecycle");
+            assertThrows(IllegalStateException.class,
+                    () -> store.read("monitor:dq:incident:lifecycle:audit", 5, 50, "incident lifecycle"));
             store.append("monitor:dq:remediation:audit", Map.of("changeType", "UPDATED"), 50, "remediation");
         });
 

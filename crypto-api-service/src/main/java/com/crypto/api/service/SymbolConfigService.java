@@ -22,6 +22,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -228,7 +229,7 @@ public class SymbolConfigService {
         Set<String> existingSymbols = symbolConfigMapper.selectList(new QueryWrapper<SymbolConfig>().select("symbol")).stream()
                 .map(SymbolConfig::getSymbol)
                 .filter(symbol -> symbol != null && !symbol.isBlank())
-                .map(String::toUpperCase)
+                .map(symbol -> symbol.toUpperCase(Locale.ROOT))
                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
         Map<String, CandidateAggregate> aggregateMap = new LinkedHashMap<>();
@@ -248,13 +249,13 @@ public class SymbolConfigService {
                     .allExchanges(new LinkedHashSet<>())
                     .build());
             if ((aggregate.baseCurrency == null || aggregate.baseCurrency.isBlank()) && dim.getBaseCurrency() != null) {
-                aggregate.baseCurrency = dim.getBaseCurrency().toUpperCase();
+                aggregate.baseCurrency = dim.getBaseCurrency().toUpperCase(Locale.ROOT);
             }
             if ((aggregate.quoteCurrency == null || aggregate.quoteCurrency.isBlank()) && dim.getQuoteCurrency() != null) {
-                aggregate.quoteCurrency = dim.getQuoteCurrency().toUpperCase();
+                aggregate.quoteCurrency = dim.getQuoteCurrency().toUpperCase(Locale.ROOT);
             }
             if (dim.getExchange() != null && !dim.getExchange().isBlank()) {
-                String exchange = dim.getExchange().toLowerCase();
+                String exchange = dim.getExchange().toLowerCase(Locale.ROOT);
                 aggregate.allExchanges.add(exchange);
                 if (dim.getStatus() != null && dim.getStatus() == 1) {
                     aggregate.activeExchanges.add(exchange);
@@ -263,7 +264,7 @@ public class SymbolConfigService {
         }
 
         String normalizedQuote = normalizeCurrency(quoteCurrency);
-        String normalizedKeyword = keyword == null ? "" : keyword.trim().toUpperCase();
+        String normalizedKeyword = keyword == null ? "" : keyword.trim().toUpperCase(Locale.ROOT);
         int exchangeThreshold = minExchangeCount == null ? 1 : Math.max(1, minExchangeCount);
         boolean requireEnabled = enabledOnly == null || enabledOnly;
 
@@ -328,7 +329,7 @@ public class SymbolConfigService {
             QuoteAggregate aggregate = aggregateMap.computeIfAbsent(quote, k -> new QuoteAggregate());
             aggregate.stdSymbols.add(normalizeSymbol(dim.getStdSymbol(), quote));
             if (dim.getExchange() != null && !dim.getExchange().isBlank()) {
-                aggregate.exchanges.add(dim.getExchange().toLowerCase());
+                aggregate.exchanges.add(dim.getExchange().toLowerCase(Locale.ROOT));
             }
         }
 
@@ -373,7 +374,7 @@ public class SymbolConfigService {
                 quoteCurrency = normalizeCurrency(dim.getQuoteCurrency());
             }
             if (dim.getExchange() != null && !dim.getExchange().isBlank()) {
-                String exchange = dim.getExchange().toLowerCase();
+                String exchange = dim.getExchange().toLowerCase(Locale.ROOT);
                 allExchanges.add(exchange);
                 if (dim.getStatus() != null && dim.getStatus() == 1) {
                     activeExchanges.add(exchange);
@@ -617,7 +618,7 @@ public class SymbolConfigService {
         }
         String normalizedQuote = normalizeCurrency(preferredQuoteCurrency);
         String value = rawSymbol.trim()
-                .toUpperCase()
+                .toUpperCase(Locale.ROOT)
                 .replace('_', '-')
                 .replace('/', '-')
                 .replace(" ", "");
@@ -670,7 +671,7 @@ public class SymbolConfigService {
         if (rawCurrency == null || rawCurrency.isBlank()) {
             return null;
         }
-        String normalized = rawCurrency.trim().toUpperCase().replace("-", "").replace("_", "");
+        String normalized = rawCurrency.trim().toUpperCase(Locale.ROOT).replace("-", "").replace("_", "");
         if (normalized.isBlank() || normalized.length() > 12) {
             return null;
         }

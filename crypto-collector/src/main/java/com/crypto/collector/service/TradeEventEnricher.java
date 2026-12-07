@@ -1,13 +1,15 @@
 package com.crypto.collector.service;
 
-import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.dq.DqScorePolicy;
+import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.SymbolUtils;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * 交易事件数据富化组件
@@ -24,8 +26,8 @@ import java.util.Locale;
 @Component
 public class TradeEventEnricher {
 
-    private static final java.util.regex.Pattern CANONICAL_SYMBOL =
-            java.util.regex.Pattern.compile("^[A-Z0-9]{1,20}-[A-Z0-9]{1,20}$");
+    private static final Pattern CANONICAL_SYMBOL =
+            Pattern.compile("^[A-Z0-9]{1,20}-[A-Z0-9]{1,20}$");
 
     private final SymbolMappingClient symbolMappingClient;
 

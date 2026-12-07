@@ -59,7 +59,7 @@ public class FeatureVectorizer {
      * 将一段历史 K 线快照数据序列向量化为 30 维双精度特征数组。
      *
      * @param klines 历史 K 线序列（按时间戳升序排序，最新 K 线处于列表最末端）
- * @return 长度为 30 的特征向量双精度数组
+     * @return 长度为 30 的特征向量双精度数组
      * @throws IllegalArgumentException 当窗口不足、未按时间升序或包含无效价格时抛出；
      *                                  不能用复制 K 线或零向量伪造案例
      */
@@ -163,7 +163,7 @@ public class FeatureVectorizer {
 
         // pgvector 使用 L2 距离。所有维度必须具有可比尺度，否则 RSI、价格量级或
         // 平均成交量会单独支配相似度，导致跨交易对召回失真。归一化规则是表征契约的一部分，
-        // 修改时必须同步更新 PgvectorClient 的 representation digest 并重新生成历史向量。
+        // 修改表征时必须同步 PgvectorClient 的版本与摘要，避免混合不可比向量。
         normalizeVector(vector, latestClose);
         for (double value : vector) {
             if (!Double.isFinite(value)) {

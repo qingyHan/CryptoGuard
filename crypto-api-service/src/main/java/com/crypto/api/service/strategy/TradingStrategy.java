@@ -51,14 +51,14 @@ public interface TradingStrategy {
 
     /**
      * 计算最后一根 K 线的信号：与 {@link #run} 同一套预热与逐根循环，因此在同一 K 线序列上与回测
-     * 在该根给出的信号相同（模拟盘按此计算策略信号，FR-18）。
+     * 在该根给出的信号相同（模拟盘按此计算策略信号，该约束）。
      *
      * @throws IllegalArgumentException K 线不足 {@link #requiredBars} 根，或最后一根没有收盘价
      */
     AbstractTradingStrategy.SignalResult latestSignal(List<KlineData> klines, BacktestParams params);
 
     /**
-     * 校验策略参数（FR-12）：越界、无法解析或相互矛盾时抛出 {@link IllegalArgumentException} 并指明参数。
+     * 校验策略参数：越界、无法解析或相互矛盾时抛出 {@link IllegalArgumentException} 并指明参数。
      * 提交回测（含任务）时在载入数据之前调用。
      */
     void validateParams(BacktestParams params);

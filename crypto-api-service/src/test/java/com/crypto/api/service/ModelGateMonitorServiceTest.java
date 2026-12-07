@@ -1,24 +1,32 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.utils.JsonUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
+import java.time.Clock;
+import com.crypto.api.exception.ClickHouseQueryException;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -85,13 +93,13 @@ class ModelGateMonitorServiceTest {
                         "reason", "canary-outperforms-baseline", "reasons", List.of("bestModel=linear-candidate")));
 
         ModelGateMonitorService service = newService(properties);
-        ReflectionTestUtils.setField(service, "refreshEnabled", true);
-        ReflectionTestUtils.setField(service, "refreshIntervalMs", 300_000L);
+        properties.getGate().setRefreshEnabled(true);
+        properties.getGate().setRefreshIntervalMs(300_000L);
         service.refreshInternal();
         service.refreshInternal();
 
         verify(valueOperations, times(2)).set(eq("monitor:model:gate:current:BTC-USDT"),
-                org.mockito.ArgumentMatchers.anyString(), eq(1200L), eq(java.util.concurrent.TimeUnit.SECONDS));
+                org.mockito.ArgumentMatchers.anyString(), eq(300_000L), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
         verify(listOperations, times(2)).leftPush(eq("monitor:model:gate:audit"),
                 org.mockito.ArgumentMatchers.anyString());
         assertTrue(service.getCurrentOrEvaluateGate("BTC-USDT", 72).switchAllowed());
@@ -102,15 +110,38 @@ class ModelGateMonitorServiceTest {
     void recentAuditsFilterBySymbol() {
         ModelProperties properties = properties();
         when(redisTemplate.opsForList()).thenReturn(listOperations);
-        when(listOperations.range("monitor:model:gate:audit", 0, 20L)).thenReturn(List.of(
+        String otherSymbol = JsonUtil.toJson(Map.of("symbol", "ETH-USDT", "gateStatus", "BASELINE_LOCKED"));
+        when(listOperations.range("monitor:model:gate:audit", 0, 49L)).thenReturn(List.of(
+                otherSymbol, otherSymbol, otherSymbol, otherSymbol, otherSymbol, otherSymbol,
                 JsonUtil.toJson(Map.of("symbol", "BTC-USDT", "gateStatus", "CANARY_OBSERVE")),
-                JsonUtil.toJson(Map.of("symbol", "ETH-USDT", "gateStatus", "BASELINE_LOCKED"))));
+                JsonUtil.toJson(Map.of("symbol", "BTC-USDT", "gateStatus", "BASELINE_LOCKED"))));
 
         ModelGateMonitorService service = newService(properties);
-        List<Map<String, Object>> results = service.getRecentGateAudits("BTC-USDT", 5);
+        AuditHistory<Map<String, Object>> history = service.getRecentGateAudits("BTC-USDT", 1);
+        assertEquals(AuditHistory.Status.AVAILABLE, history.status());
+        List<Map<String, Object>> results = history.items();
 
         assertEquals(1, results.size());
         assertEquals("CANARY_OBSERVE", results.getFirst().get("gateStatus"));
+    }
+
+    @Test
+    void recentAuditsDistinguishEmptyRedisHistoryFromUnavailableHistory() {
+        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        Map<String, Object> matching = Map.of("symbol", "BTC-USDT", "gateStatus", "CANARY_OBSERVE");
+        when(listOperations.range("monitor:model:gate:audit", 0, 49L))
+                .thenReturn(List.of())
+                .thenThrow(new RedisConnectionFailureException("private Redis detail"))
+                .thenReturn(List.of("{invalid audit"))
+                .thenReturn(List.of("{invalid audit", JsonUtil.toJson(matching), "{}"));
+        ModelGateMonitorService service = newService(properties());
+
+        assertEquals(AuditHistory.observed(List.of()), service.getRecentGateAudits("BTC-USDT", 5));
+        assertEquals(AuditHistory.unavailable(), service.getRecentGateAudits("BTC-USDT", 5));
+        assertEquals(AuditHistory.unavailable(), service.getRecentGateAudits("BTC-USDT", 5));
+        AuditHistory<Map<String, Object>> partial = service.getRecentGateAudits("BTC-USDT", 1);
+        assertEquals(AuditHistory.Status.PARTIAL, partial.status());
+        assertEquals(List.of(matching), partial.items());
     }
 
     @Test
@@ -202,6 +233,32 @@ class ModelGateMonitorServiceTest {
         verify(recommendationService, times(2)).recommend("BTC-USDT", 72, List.of());
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = {-1L, 1000L})
+    void expiredOrFutureCachedGateMustReevaluateAndExposeStorageFailure(long ageMs) {
+        ModelProperties properties = properties();
+        properties.setSymbols(List.of("BTC-USDT"));
+        properties.getGate().setRefreshIntervalMs(1000L);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(analysisService.getModelOutcomeScorecards(eq("BTC-USDT"), eq(""), eq(72), eq(12),
+                org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of())
+                .thenThrow(new ClickHouseQueryException("querySignalOutcomeScorecards",
+                        new DataAccessResourceFailureException("unavailable")));
+        when(recommendationService.recommend("BTC-USDT", 72, List.of())).thenReturn(Map.of("status", "NO_DATA"));
+        Clock clock = mock(Clock.class);
+        when(clock.millis()).thenReturn(1_000_000L);
+        ModelGateMonitorService service = new ModelGateMonitorService(analysisService, recommendationService,
+                properties, new ModelVersionRegistry(properties), redisTemplate, scheduledJobCoordinator, clock);
+        service.refreshInternal();
+        assertEquals("NO_DATA", service.getCurrentOrEvaluateGate("BTC-USDT", 72).gateStatus());
+
+        when(clock.millis()).thenReturn(1_000_000L + ageMs);
+
+        assertThrows(ClickHouseQueryException.class, () -> service.getCurrentOrEvaluateGate("BTC-USDT", 72));
+        verify(analysisService, times(2)).getModelOutcomeScorecards(eq("BTC-USDT"), eq(""), eq(72), eq(12),
+                org.mockito.ArgumentMatchers.anyList());
+    }
+
     private ModelProperties properties() {
         ModelProperties properties = new ModelProperties();
         properties.setBaselineModelName("rule-baseline");
@@ -212,10 +269,7 @@ class ModelGateMonitorServiceTest {
 
     private ModelGateMonitorService newService(ModelProperties properties) {
         ModelGateMonitorService service = new ModelGateMonitorService(analysisService, recommendationService,
-                properties, redisTemplate, scheduledJobCoordinator);
-        ReflectionTestUtils.setField(service, "gateScorecardLimit", 12);
-        ReflectionTestUtils.setField(service, "gateLookbackHours", 72);
-        ReflectionTestUtils.setField(service, "gateAuditLimit", 50);
+                properties, new ModelVersionRegistry(properties), redisTemplate, scheduledJobCoordinator);
         return service;
     }
 

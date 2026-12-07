@@ -4,7 +4,7 @@
 从 Java 业务系统拉取数据（K线、告警、链上、模型预测、特征快照等）。
 
 通讯：HTTP/JSON
-认证：可选的 X-Internal-Token header（防止外部直接访问 internal endpoint）
+认证：X-Internal-Token 服务令牌；用户资源另需当前会话的签名 principal
 重试：tenacity 指数退避，失败抛出 JavaApiError
 """
 
@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from functools import partial
 from typing import Any
 from urllib.parse import quote
 
 import httpx
+from pydantic import ValidationError
 from tenacity import (
     AsyncRetrying,
     retry_if_exception_type,
@@ -26,8 +28,18 @@ from tenacity import (
 from crypto_cognition_sidecar import __version__
 from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.integrations.java_api.context import get_principal_header
+from crypto_cognition_sidecar.integrations.java_api.outcomes import HistoricalOutcomeStatistics
+from crypto_cognition_sidecar.request_budget import (
+    DEADLINE_EXCEEDED_CODE,
+    DEADLINE_HEADER,
+    RequestBudget,
+    RequestBudgetExpiredError,
+    current_budget,
+    retry_sleep,
+)
 
 logger = logging.getLogger(__name__)
+CASE_RECALL_CONTRACT_VERSION = "case-recall-v3"
 
 
 class JavaApiError(Exception):
@@ -51,7 +63,7 @@ class JavaApiClient:
         GET  /api/internal/model/prediction?symbol=BTC&ts=...
         GET  /api/internal/feature/snapshot?symbol=BTC&ts=...
         GET  /api/internal/orderbook?symbol=BTC
-        POST /api/internal/cases/recall {eventId, k}
+        POST /api/internal/cases/recall {eventId, eventRevision, k}
         GET  /api/internal/alert/{alertId}
         GET  /api/internal/suspect?symbol=BTC&start=...&end=...
         GET  /api/internal/ops/runtime
@@ -61,6 +73,7 @@ class JavaApiClient:
         s = get_settings()
         self._base_url = s.java_api.java_api_base_url.rstrip("/")
         self._token = s.java_api.java_api_internal_token
+        self._request_timeout_ms = s.service.cognition_py_timeout_ms
         self._client: httpx.AsyncClient | None = None
         self._client_lock = asyncio.Lock()
 
@@ -81,47 +94,68 @@ class JavaApiClient:
         return self._client
 
     async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        client = await self._ensure()
-        retryer = AsyncRetrying(
-            stop=stop_after_attempt(3),
-            wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
-            retry=retry_if_exception_type((httpx.ConnectError, httpx.ReadTimeout)),
-            reraise=True,
-        )
-        response: httpx.Response | None = None
-        async for attempt in retryer:
-            with attempt:
-                response = await client.get(path, params=params, headers=self._principal_headers())
-        if response is None:
-            raise JavaApiError(path, 0, "no response")
-        if response.status_code >= 400:
-            raise JavaApiError(path, response.status_code, response.text[:500])
-        return self._decode_json(path, response)
+        return await self._request("GET", path, attempts=3, params=params)
 
     async def _post(self, path: str, json_body: dict[str, Any]) -> Any:
-        client = await self._ensure()
+        # 当前唯一 POST 是只读案例召回，保留它原有的有界重试策略。
+        return await self._request("POST", path, attempts=2, json_body=json_body)
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        attempts: int,
+        params: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
+    ) -> Any:
+        budget = current_budget() or RequestBudget.start([], self._request_timeout_ms)
+        budget.remaining()
         retryer = AsyncRetrying(
-            stop=stop_after_attempt(2),
+            stop=stop_after_attempt(attempts),
             wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
             retry=retry_if_exception_type((httpx.ConnectError, httpx.ReadTimeout)),
             reraise=True,
+            sleep=partial(retry_sleep, budget=budget),
         )
         response: httpx.Response | None = None
-        async for attempt in retryer:
-            with attempt:
-                response = await client.post(
-                    path, json=json_body, headers=self._principal_headers()
-                )
+        try:
+            async with asyncio.timeout_at(budget.monotonic_end) as timeout:
+                client = await self._ensure()
+                async for attempt in retryer:
+                    with attempt:
+                        response = await client.request(
+                            method,
+                            path,
+                            params=params,
+                            json=json_body,
+                            **self._request_options(budget),
+                        )
+        except TimeoutError as error:
+            if timeout.expired() or isinstance(error, RequestBudgetExpiredError):
+                raise RequestBudgetExpiredError(DEADLINE_EXCEEDED_CODE) from error
+            raise
+        except httpx.HTTPError as error:
+            # 传输层统一失败类型，调用方不用猜底层客户端异常；取消与程序错误不吞掉。
+            raise JavaApiError(path, 0, "transport_unavailable") from error
         if response is None:
             raise JavaApiError(path, 0, "no response")
         if response.status_code >= 400:
             raise JavaApiError(path, response.status_code, response.text[:500])
         return self._decode_json(path, response)
 
-    @staticmethod
-    def _principal_headers() -> dict[str, str]:
+    def _request_options(self, budget: RequestBudget) -> dict[str, Any]:
         value = get_principal_header()
-        return {"X-Cognition-Principal": value} if value else {}
+        headers = {"X-Cognition-Principal": value} if value else {}
+        left = budget.remaining()
+        if self._token:
+            headers[DEADLINE_HEADER] = str(budget.epoch_ms)
+        return {
+            "headers": headers,
+            "timeout": httpx.Timeout(
+                connect=min(2, left), read=min(15, left), write=min(5, left), pool=min(2, left)
+            ),
+        }
 
     def _decode_json(self, path: str, response: httpx.Response) -> Any:
         try:
@@ -215,15 +249,25 @@ class JavaApiClient:
             raise
 
     async def get_historical_hit_rate(
-        self, symbol: str, signal: str, horizon_minutes: int = 30
-    ) -> dict[str, Any] | None:
+        self, symbol: str, signal: str, horizon_minutes: int
+    ) -> HistoricalOutcomeStatistics | None:
+        endpoint = "/api/internal/model/outcome/hit-rate"
         data = await self._get(
-            "/api/internal/model/outcome/hit-rate",
+            endpoint,
             {"symbol": symbol, "signal": signal, "horizonMinutes": horizon_minutes},
         )
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or "historicalHitRate" not in data:
+            raise JavaApiError(endpoint, 502, "invalid_outcome_statistics")
+        payload = data["historicalHitRate"]
+        if payload is None:
             return None
-        return data.get("historicalHitRate")
+        try:
+            statistics = HistoricalOutcomeStatistics.model_validate(payload)
+        except ValidationError:
+            raise JavaApiError(endpoint, 502, "invalid_outcome_statistics") from None
+        if statistics.horizon_minutes != horizon_minutes:
+            raise JavaApiError(endpoint, 502, "outcome_horizon_mismatch")
+        return statistics
 
     async def get_feature_snapshot(self, symbol: str, ts: str) -> dict[str, Any] | None:
         try:
@@ -241,8 +285,21 @@ class JavaApiClient:
                 return None
             raise
 
-    async def recall_similar_cases(self, event_id: str, k: int = 5) -> dict[str, Any]:
-        data = await self._post("/api/internal/cases/recall", {"eventId": event_id, "k": k})
+    async def recall_similar_cases(
+        self, event_id: str, event_revision: int, k: int = 5
+    ) -> dict[str, Any]:
+        data = await self._post(
+            "/api/internal/cases/recall",
+            {"eventId": event_id, "eventRevision": event_revision, "k": k},
+        )
+        if (
+            not isinstance(data, dict)
+            or data.get("contract_version") != CASE_RECALL_CONTRACT_VERSION
+            or data.get("event_id") != event_id
+            or type(data.get("event_revision")) is not int
+            or data["event_revision"] != event_revision
+        ):
+            raise JavaApiError("/api/internal/cases/recall", 502, "case_reference_mismatch")
         return data
 
     async def get_suspect_events(

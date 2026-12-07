@@ -9,9 +9,13 @@ import sys
 from pathlib import Path
 
 EXPECTED_SCHEMA_VERSION = "signal-feature-preprocess"
-EXPECTED_FEATURE_SPEC_DIGEST = (
-    "836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5"
+EXPECTED_FEATURE_SPEC = (
+    "rsi14|macdRatio=(ema12-ema26)/close|realizedVolatility20=log-return-stddev-ddof0|"
+    "trendBias|window=120|closed=exclusive-period-end|timezone=UTC"
+    "|candles=decimal8-half-up|features=rsi4,macd6,vol8,ratio10,volatility10"
+    "|identity=technical-feature-identity-v2"
 )
+EXPECTED_FEATURE_SPEC_DIGEST = hashlib.sha256(EXPECTED_FEATURE_SPEC.encode("utf-8")).hexdigest()
 EXPECTED_FEATURE_NAMES = [
     "normalizedRsi",
     "normalizedMacdRatio",
@@ -86,10 +90,7 @@ def check_manifest(models_dir: Path, strict: bool) -> list[str]:
             errors.append(f"manifest hash mismatch: {kind}")
     dataset = manifest.get("dataset") or {}
     if str(dataset.get("source", "")).lower() in {"bootstrap", "synthetic"}:
-        if (
-            manifest.get("status") != "BOOTSTRAP"
-            or dataset.get("promotionEligible") is not False
-        ):
+        if manifest.get("status") != "BOOTSTRAP" or dataset.get("promotionEligible") is not False:
             errors.append("bootstrap artifact must not be promotion eligible")
     return errors
 

@@ -6,22 +6,23 @@ import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
+import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.model.DqAggregateResult;
 import com.crypto.flink.model.DqDiagnosisRecord;
 import com.crypto.flink.schema.DecodedKafkaRecord;
 import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
 import com.crypto.flink.schema.KafkaDecodedSource;
 import com.crypto.flink.sink.DqDiagnosisClickHouseSink;
-import com.crypto.flink.config.KafkaSinkUtils;
+
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.AggregateFunction;
 import org.apache.flink.api.common.functions.OpenContext;
-import org.apache.flink.connector.kafka.source.KafkaSource;
-import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
-import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.api.common.serialization.SimpleStringSchema;
 import org.apache.flink.api.common.typeinfo.Types;
+import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
+import org.apache.flink.connector.kafka.sink.KafkaSink;
+import org.apache.flink.connector.kafka.source.KafkaSource;
 import org.apache.flink.streaming.api.datastream.AsyncDataStream;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -32,6 +33,7 @@ import org.apache.flink.streaming.api.windowing.assigners.TumblingEventTimeWindo
 import org.apache.flink.streaming.api.windowing.windows.TimeWindow;
 import org.apache.flink.util.Collector;
 import org.apache.flink.util.ParameterTool;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 
 import java.io.Serializable;
 import java.net.URI;
@@ -40,7 +42,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -48,8 +49,8 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * 从 Kafka 的 `crypto-trades-dq-quarantine` 主题实时消费被隔离的低质量交易数据，
  * 按交易对与数据源进行 5秒 Tumbling 窗口聚合统计。
- * 随后，通过高并发异步 I/O (Async I/O) 调用 API 服务的智能因果自愈诊断接口 (/api/cognition/diagnose) 进行归因。
- * 如果大模型诊断失败或超时，自动无缝降级到本地规则引擎计算诊断与自愈建议。
+ * 随后，通过高并发异步 I/O (Async I/O) 调用 API 服务的智能因果自愈内部诊断接口 (/api/internal/dq/diagnose) 进行归因。
+ * Python 持有诊断规则；调用失败或超时时保存明确的 FAILED 记录，不伪造诊断与处置建议。
  * 最终，将智能诊断数据批量存入 ClickHouse ads_dq_diagnosis 表。
  * </p>
  *
@@ -69,7 +70,7 @@ public class DqDiagnosticJob {
         String diagnoseApiUrl = params.get(
                 "diagnose.api.url",
                 "http://crypto-api:8080/api/internal/dq/diagnose");
-        // C-10：令牌经环境变量传入，不出现在程序参数与作业配置页
+        // 令牌经环境变量传入，不出现在程序参数与作业配置页
         String diagnoseApiToken = FlinkJobParameterUtils.resolveString(
                 params, "diagnose.api.token", null, "DQ_DIAGNOSE_API_TOKEN", "");
         boolean debugPrintEnabled = params.getBoolean("debug.print.enabled", false);
@@ -88,6 +89,7 @@ public class DqDiagnosticJob {
                 .setTopics(params.get("trade.quarantine.topic", KafkaTopics.CRYPTO_TRADES_DQ_QUARANTINE))
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
+                .setProperty(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed")
                 .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(DqRejectedTradeEvent.class, "v1.dq-rejected-trade"))
                 .build();
 
@@ -126,7 +128,7 @@ public class DqDiagnosticJob {
         DataStream<DqDiagnosisRecord> diagnosisStream = AsyncDataStream.unorderedWait(
                 aggregatedStream,
                 new DqDiagnoseAsyncFunction(diagnoseApiUrl, diagnoseApiToken),
-                15, TimeUnit.SECONDS, // 15秒超强熔断防线
+                15, TimeUnit.SECONDS, // 异步等待上限，超时产生明确失败记录
                 100 // 允许的最大并发 outstanding 请求数
         ).name("Async Causality Diagnosis");
 
@@ -266,9 +268,9 @@ public class DqDiagnosticJob {
     }
 
     /**
-     * 用于通过 Async I/O 进行大模型诊断调用并支持规则自愈退避降级的 RichAsyncFunction。
+     * 通过 Async I/O 调用 Python 所有的诊断能力，区分业务未知与调用失败。
      */
-    public static class DqDiagnoseAsyncFunction extends RichAsyncFunction<DqAggregateResult, DqDiagnosisRecord> {
+    public static final class DqDiagnoseAsyncFunction extends RichAsyncFunction<DqAggregateResult, DqDiagnosisRecord> {
         private static final long serialVersionUID = 1L;
 
         private final String diagnoseApiUrl;
@@ -334,111 +336,69 @@ public class DqDiagnosticJob {
                     .timeout(Duration.ofSeconds(10))
                     .build();
 
-            // 发起异步 HTTP 调用
-            CompletableFuture<HttpResponse<String>> httpResponseFuture = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString());
-
-            httpResponseFuture.whenComplete((response, throwable) -> {
-                DqDiagnosisRecord record = null;
-                if (throwable != null || response == null || response.statusCode() != 200) {
-                    log.warn("DqDiagnosticJob 调用智能诊断接口失败，将自动降级为本地规则引擎进行自愈诊断。异常: {}",
-                            throwable != null ? throwable.getMessage() : "HTTP 状态码 " + (response != null ? response.statusCode() : "null"));
-                } else {
-                    try {
-                        String body = response.body();
-                        // 解析 ApiResponse<DqDiagnoseResponse> 结构
-                        Map<String, Object> apiResponse = JsonUtil.fromJsonToMap(body);
-                        if (apiResponse != null && Integer.valueOf(200).equals(apiResponse.get("code"))) {
-                            Map<?, ?> data = apiResponse.get("data") instanceof Map<?, ?> map ? map : Map.of();
-                            if (data.get("cause") != null) {
-                                String cause = String.valueOf(data.get("cause"));
-                                Number confidenceVal = data.get("confidence") instanceof Number number ? number : null;
-                                float confidence = confidenceVal != null ? confidenceVal.floatValue() : 0.8f;
-                                Object suggestedActionValue = data.get("suggestedAction");
-                                String suggestedAction = suggestedActionValue == null
-                                        ? null
-                                        : String.valueOf(suggestedActionValue);
-
-                                record = DqDiagnosisRecord.builder()
-                                        .eventTime(input.getWindowEnd())
-                                        .symbol(input.getSymbol())
-                                        .source(input.getSource())
-                                        .cause(cause)
-                                        .confidence(confidence)
-                                        .suggestedAction(suggestedAction)
-                                        .evidenceRefs(input.getReasonCodes())
-                                        .autoExecuted(false)
-                                        .createdAt(System.currentTimeMillis())
-                                        .build();
-                            }
+            try {
+                httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString()).whenComplete((response, failure) -> {
+                    DqDiagnosisRecord record;
+                    if (failure != null || response == null) {
+                        record = failed(input, DqDiagnosisRecord.FailureReason.TRANSPORT_FAILURE);
+                    } else if (response.statusCode() != 200) {
+                        record = failed(input, DqDiagnosisRecord.FailureReason.HTTP_ERROR);
+                    } else {
+                        try {
+                            // 内部接口返回原始 DTO；公共接口的 ApiResponse 包装不适用于此路由。
+                            DiagnosisResponse diagnosis = JsonUtil.fromJsonOrThrow(response.body(), DiagnosisResponse.class);
+                            if (!diagnosis.valid()) throw new IllegalArgumentException("invalid diagnosis response");
+                            record = record(input).cause(diagnosis.cause()).confidence(diagnosis.confidence())
+                                    .suggestedAction(diagnosis.suggestedAction()).executionPath(diagnosis.executionPath())
+                                    .degradedReason(diagnosis.degradedReason()).build();
+                        } catch (RuntimeException invalid) {
+                            record = failed(input, DqDiagnosisRecord.FailureReason.INVALID_RESPONSE);
                         }
-                    } catch (Exception parseException) {
-                        log.warn("解析智能诊断接口返回数据格式异常，将自动降级为本地规则诊断: {}", parseException.getMessage());
                     }
-                }
-
-                // ── 本地规则自愈退避防线 ──
-                if (record == null) {
-                    record = executeRuleBasedDiagnostics(input);
-                }
-
-                resultFuture.complete(Collections.singletonList(record));
-            });
+                    resultFuture.complete(Collections.singletonList(record));
+                });
+            } catch (RuntimeException failure) {
+                resultFuture.complete(Collections.singletonList(failed(input, DqDiagnosisRecord.FailureReason.TRANSPORT_FAILURE)));
+            }
         }
 
-        /**
-         * 本地硬规则诊断计算 (与 CognitionController 自愈退避逻辑完美契合)
-         */
-        private DqDiagnosisRecord executeRuleBasedDiagnostics(DqAggregateResult input) {
-            String cause = "unknown";
-            float confidence = 0.50f;
-            String suggestedAction = "ignore";
+        @Override
+        public void timeout(DqAggregateResult input, ResultFuture<DqDiagnosisRecord> resultFuture) {
+            resultFuture.complete(Collections.singletonList(failed(input, DqDiagnosisRecord.FailureReason.TIMEOUT)));
+        }
 
-            int skew = input.getClockSkewCount();
-            int latency = input.getLatencySpikeCount();
-            int gap = input.getSeqGapCount();
-            int lowScore = input.getLowDqScoreCount();
-            int invalidPayload = input.getInvalidPayloadCount();
+        @Override
+        public void close() throws Exception {
+            if (httpClient != null) httpClient.shutdownNow();
+            super.close();
+        }
 
-            if (invalidPayload > 0
-                    && invalidPayload >= skew
-                    && invalidPayload >= latency
-                    && invalidPayload >= gap
-                    && invalidPayload >= lowScore) {
-                cause = "invalid_payload";
-                confidence = 0.95f;
-                suggestedAction = "quarantine";
-            } else if (lowScore > 0
-                    && lowScore >= skew
-                    && lowScore >= latency
-                    && lowScore >= gap) {
-                cause = "low_dq_score";
-                confidence = 0.85f;
-                suggestedAction = "quarantine";
-            } else if (skew > 0 && skew >= latency && skew >= gap) {
-                cause = "clock_skew";
-                confidence = 0.90f;
-                suggestedAction = "throttle";
-            } else if (latency > 0 && latency >= skew && latency >= gap) {
-                cause = "latency_spike";
-                confidence = 0.85f;
-                suggestedAction = "warn";
-            } else if (gap > 0 && gap >= skew && gap >= latency) {
-                cause = "seq_gap";
-                confidence = 0.80f;
-                suggestedAction = "quarantine";
+        private static DqDiagnosisRecord.DqDiagnosisRecordBuilder record(DqAggregateResult input) {
+            return DqDiagnosisRecord.builder().eventTime(input.getWindowEnd()).symbol(input.getSymbol())
+                    .source(input.getSource()).evidenceRefs(input.getReasonCodes()).autoExecuted(false)
+                    .createdAt(System.currentTimeMillis());
+        }
+
+        private static DqDiagnosisRecord failed(DqAggregateResult input, DqDiagnosisRecord.FailureReason reason) {
+            log.warn("DQ 诊断不可用: reason={}", reason);
+            return record(input).executionPath(DqDiagnosisRecord.ExecutionPath.FAILED).degradedReason(reason.name()).build();
+        }
+
+        private record DiagnosisResponse(String cause, Float confidence, String suggestedAction, String reason,
+                DqDiagnosisRecord.ExecutionPath executionPath, String degradedReason) {
+            private static final Set<String> CAUSES = Set.of("clock_skew", "latency_spike", "seq_gap",
+                    "low_dq_score", "invalid_payload", "unknown");
+            private static final Set<String> ACTIONS = Set.of("quarantine", "throttle", "warn", "ignore");
+
+            boolean valid() {
+                return cause != null && CAUSES.contains(cause)
+                        && confidence != null && confidence >= 0 && confidence <= 1
+                        && suggestedAction != null && ACTIONS.contains(suggestedAction)
+                        && reason != null && !reason.isBlank() && reason.length() <= 1000
+                        && (executionPath == DqDiagnosisRecord.ExecutionPath.SIDECAR
+                                || (executionPath == DqDiagnosisRecord.ExecutionPath.DETERMINISTIC_FALLBACK
+                                        && degradedReason != null && !degradedReason.isBlank() && degradedReason.length() <= 256));
             }
-
-            return DqDiagnosisRecord.builder()
-                    .eventTime(input.getWindowEnd())
-                    .symbol(input.getSymbol())
-                    .source(input.getSource())
-                    .cause(cause)
-                    .confidence(confidence)
-                    .suggestedAction(suggestedAction)
-                    .evidenceRefs(input.getReasonCodes())
-                    .autoExecuted(false)
-                    .createdAt(System.currentTimeMillis())
-                    .build();
         }
     }
 }

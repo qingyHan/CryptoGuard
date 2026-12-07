@@ -2,7 +2,6 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeAll, describe, expect, it } from 'vitest'
-import 'vitest-canvas-mock'
 
 import { sample, type SampleName } from '@test/fixtures/samples'
 import { paperRecovery } from '@test/fixtures/paper-recovery'

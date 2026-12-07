@@ -1,11 +1,13 @@
 package com.crypto.cognition.evidence.model;
 
 import com.crypto.common.utils.DateTimeUtil;
+
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -49,7 +51,7 @@ public class EvidenceGraph {
     private final List<EvidenceEdge> edges = new ArrayList<>();
 
     /** 每路查询的收集状态；RETURNED 只表示返回非空，不等于证据质量合格。 */
-    private final Map<String, String> collectionStatus = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, String> collectionStatus = new ConcurrentHashMap<>();
 
     /** 图创建时间 */
     private final LocalDateTime createdAt;
@@ -68,6 +70,22 @@ public class EvidenceGraph {
         this.triggerType = triggerType;
         this.symbol = symbol;
         this.createdAt = DateTimeUtil.nowUtc();
+    }
+
+    public List<EvidenceNode> getNodes() {
+        return List.copyOf(nodes);
+    }
+
+    public List<EvidenceEdge> getEdges() {
+        return List.copyOf(edges);
+    }
+
+    public Map<String, String> getCollectionStatus() {
+        return Map.copyOf(collectionStatus);
+    }
+
+    public void recordCollectionStatus(NodeType type, String status) {
+        collectionStatus.put(type.name(), status);
     }
 
     /**

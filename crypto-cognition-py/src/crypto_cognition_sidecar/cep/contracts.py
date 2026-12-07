@@ -64,10 +64,10 @@ def _threshold(value: object) -> str:
         number = Decimal(value)
     except InvalidOperation as exc:
         raise ValueError("CEP value 必须是有限十进制字符串") from exc
-    if not number.is_finite() or number < 0 or number > Decimal("1e18"):
-        raise ValueError("CEP value 必须非负且不大于 1e18")
     # normalize() 依赖当前 Decimal context，会把长阈值提前舍入；直接检查数位。
     _, raw_digits, exponent = number.as_tuple()
+    if not isinstance(exponent, int) or number < 0 or number > Decimal("1e18"):
+        raise ValueError("CEP value 必须非负且不大于 1e18")
     digits = list(raw_digits)
     while len(digits) > 1 and digits[-1] == 0:
         digits.pop()

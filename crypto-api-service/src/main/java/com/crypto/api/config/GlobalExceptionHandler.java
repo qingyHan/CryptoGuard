@@ -4,32 +4,61 @@ import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.common.exception.DataValidationException;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.crypto.cognition.cep.CepCompilationException;
+import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.authentication.AuthenticationServiceException;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.accept.HeaderContentNegotiationStrategy;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.NativeWebRequest;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.stream.Collectors;
+import com.crypto.api.exception.ClickHouseQueryException;
+import com.crypto.api.security.RevocationStoreUnavailableException;
+import java.time.format.DateTimeParseException;
+import java.util.concurrent.TimeoutException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * 将异常映射为 HTTP 状态和 API 响应。
  * <p>
  * 覆盖范围：Bean Validation / 业务异常 / 认证鉴权 / HTTP 协议层 / 空指针 / 兜底。
- * 所有异常响应均返回标准 {@link ApiResponse} 格式，内部细节不对外暴露。
+ * 异常响应使用标准 {@link ApiResponse} 格式，406 仅在客户端接受 JSON 时带包络。
+ * 内部细节不对外暴露。
  */
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final HeaderContentNegotiationStrategy ACCEPT_HEADER = new HeaderContentNegotiationStrategy();
+
+    @ExceptionHandler(CognitionDiagnosisException.class)
+    public ResponseEntity<ApiResponse<Void>> handleCognitionDiagnosis(
+            CognitionDiagnosisException exception) {
+        BizCode code = exception.failure() == CognitionDiagnosisException.Failure.INPUT_REJECTED
+                ? BizCode.INVALID_PARAMETER : BizCode.SERVICE_UNAVAILABLE;
+        log.warn("认知诊断失败: reason={}", exception.failure());
+        return ResponseEntity.status(code.getHttpStatus())
+                .body(ApiResponse.error(code.getCode(), exception.getMessage()));
+    }
 
     @ExceptionHandler(CepCompilationException.class)
     public ResponseEntity<ApiResponse<Void>> handleCepCompilation(CepCompilationException exception) {
@@ -68,10 +97,10 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 日期时间参数无法解析（N-08）：此前未映射，落到 500。各入口能指明参数名的先自行转成 400，这里兜底。
+     * 日期时间参数无法解析：此前未映射，落到 500。各入口能指明参数名的先自行转成 400，这里兜底。
      */
-    @ExceptionHandler(java.time.format.DateTimeParseException.class)
-    public ResponseEntity<ApiResponse<Void>> handleDateTimeParse(java.time.format.DateTimeParseException e) {
+    @ExceptionHandler(DateTimeParseException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDateTimeParse(DateTimeParseException e) {
         String msg = "日期时间格式错误：'" + e.getParsedString() + "'，期望 UTC ISO-8601 或 yyyy-MM-dd HH:mm:ss";
         log.warn("日期时间参数无法解析");
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
@@ -115,9 +144,9 @@ public class GlobalExceptionHandler {
      * 当 classpath 内也无对应 static 资源时就抛 NoResourceFoundException，默认会被
      * 兜底 handler 当作 500。这里显式拦下并归位 404。</p>
      */
-    @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+    @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ApiResponse<Void>> handleNoResource(
-            org.springframework.web.servlet.resource.NoResourceFoundException e) {
+            NoResourceFoundException e) {
         log.warn("未匹配的路径: {}", e.getResourcePath());
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(ApiResponse.error(404, "请求路径不存在: /" + e.getResourcePath()));
@@ -131,6 +160,37 @@ public class GlobalExceptionHandler {
         log.warn("不支持的 Content-Type: {}", e.getContentType());
         return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
                 .body(ApiResponse.error(415, "不支持的 Content-Type: " + e.getContentType()));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMediaTypeNotAcceptable(
+            HttpMediaTypeNotAcceptableException exception, NativeWebRequest request) {
+        var response = ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE)
+                .headers(exception.getHeaders())
+                .varyBy(HttpHeaders.ACCEPT);
+        if (!acceptsJson(request)) {
+            return response.build();
+        }
+        return response.contentType(MediaType.APPLICATION_JSON)
+                .body(ApiResponse.error(HttpStatus.NOT_ACCEPTABLE.value(), "请求的响应媒体类型不可用"));
+    }
+
+    private static boolean acceptsJson(NativeWebRequest request) {
+        try {
+            MediaType bestMatch = null;
+            for (MediaType mediaType : ACCEPT_HEADER.resolveMediaTypes(request)) {
+                if (!mediaType.includes(MediaType.APPLICATION_JSON)) {
+                    continue;
+                }
+                // 更具体的拒绝优先于范围更宽的通配项。
+                if (bestMatch == null || mediaType.removeQualityValue().isMoreSpecific(bestMatch.removeQualityValue())) {
+                    bestMatch = mediaType;
+                }
+            }
+            return bestMatch != null && bestMatch.getQualityValue() > 0;
+        } catch (HttpMediaTypeNotAcceptableException invalidAccept) {
+            return false;
+        }
     }
 
     /**
@@ -154,20 +214,20 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error(401, "认证失败，请重新登录"));
     }
 
-    /**
-     * 业务异常（BizCode 携带 HTTP 状态码）
-     */
-    /** 令牌吊销存储不可用（FR-50）：503，前端据此保留会话、显示服务故障并重试。 */
-    @ExceptionHandler(com.crypto.api.security.RevocationStoreUnavailableException.class)
-    public ResponseEntity<ApiResponse<Void>> handleRevocationStoreUnavailable(
-            com.crypto.api.security.RevocationStoreUnavailableException e) {
-        log.warn("令牌吊销存储不可用 type={}", exceptionType(e));
+    /** 认证基础设施不可用，与凭据拒绝区分；会话状态与重试由调用方决定。 */
+    @ExceptionHandler({RevocationStoreUnavailableException.class, AuthenticationServiceException.class})
+    public ResponseEntity<ApiResponse<Void>> handleAuthBackendUnavailable(
+            RuntimeException e) {
+        log.warn("认证后端不可用 type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                .header(org.springframework.http.HttpHeaders.RETRY_AFTER, "5")
-                .body(ApiResponse.error(com.crypto.api.exception.BizCode.AUTH_BACKEND_UNAVAILABLE.getCode(),
+                .header(HttpHeaders.RETRY_AFTER, "5")
+                .body(ApiResponse.error(BizCode.AUTH_BACKEND_UNAVAILABLE.getCode(),
                         "Authentication backend unavailable"));
     }
 
+    /**
+     * 业务异常（BizCode 携带 HTTP 状态码）
+     */
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusiness(BusinessException e) {
         int statusCode = e.getHttpStatus() != null ? e.getHttpStatus().value() : 500;
@@ -187,10 +247,10 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 未声明为公开错误的参数异常仅返回通用提示。
+     * 调用入口已确认的无效参数返回统一公开提示。
      */
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<ApiResponse<Void>> handleIllegalArgument(IllegalArgumentException e) {
+    @ExceptionHandler(InvalidRequestParameterException.class)
+    public ResponseEntity<ApiResponse<Void>> handleInvalidRequestParameter(InvalidRequestParameterException e) {
         log.warn("参数错误: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ApiResponse.badRequest("请求参数不合法"));
@@ -212,20 +272,18 @@ public class GlobalExceptionHandler {
      * - 通信失败 → 503 Service Unavailable
      * - 其他 → 500
      */
-    @ExceptionHandler(com.crypto.api.exception.ClickHouseQueryException.class)
+    @ExceptionHandler(ClickHouseQueryException.class)
     public ResponseEntity<ApiResponse<Void>> handleClickHouseQuery(
-            com.crypto.api.exception.ClickHouseQueryException e) {
+            ClickHouseQueryException e) {
         Throwable cause = e.getCause();
-        boolean timeout = cause instanceof java.util.concurrent.TimeoutException
-                || (cause != null && cause.getClass().getSimpleName().toLowerCase().contains("timeout"));
-        boolean unavailable = cause instanceof org.springframework.dao.DataAccessResourceFailureException;
+        ClickHouseQueryException.FailureKind kind = e.failureKind();
         log.error("ClickHouse 查询失败 sqlKey={} type={} cause={}",
                 e.getSqlKey(), exceptionType(e), exceptionType(cause));
-        if (timeout) {
+        if (kind == ClickHouseQueryException.FailureKind.TIMEOUT) {
             return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
                     .body(ApiResponse.error(504, "查询超时，请缩小时间范围后重试"));
         }
-        if (unavailable) {
+        if (kind == ClickHouseQueryException.FailureKind.UNAVAILABLE) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(ApiResponse.error(503, "数据服务暂不可用，请稍后重试"));
         }
@@ -236,9 +294,9 @@ public class GlobalExceptionHandler {
     /**
      * 数据访问层资源失败（数据库 / 第三方依赖宕机）→ 503 Service Unavailable
      */
-    @ExceptionHandler(org.springframework.dao.DataAccessResourceFailureException.class)
+    @ExceptionHandler(DataAccessResourceFailureException.class)
     public ResponseEntity<ApiResponse<Void>> handleDataAccessUnavailable(
-            org.springframework.dao.DataAccessResourceFailureException e) {
+            DataAccessResourceFailureException e) {
         log.error("依赖服务暂不可用: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(ApiResponse.error(503, "依赖服务暂不可用，请稍后重试"));
@@ -248,13 +306,18 @@ public class GlobalExceptionHandler {
      * 超时类异常（JDBC / HTTP client） → 504 Gateway Timeout
      */
     @ExceptionHandler({
-            java.util.concurrent.TimeoutException.class,
-            org.springframework.dao.QueryTimeoutException.class
+            TimeoutException.class,
+            QueryTimeoutException.class
     })
     public ResponseEntity<ApiResponse<Void>> handleTimeout(Exception e) {
         log.error("请求超时: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
                 .body(ApiResponse.error(504, "请求超时，请稍后重试或缩小查询范围"));
+    }
+
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public void handleAsyncResponseUnavailable() {
+        log.debug("异步响应已不可用，结束响应处理");
     }
 
     /**

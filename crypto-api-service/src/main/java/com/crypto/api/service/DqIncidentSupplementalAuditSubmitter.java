@@ -35,16 +35,26 @@ final class DqIncidentSupplementalAuditSubmitter {
             String redisKey,
             int auditLimit,
             DqIncidentMonitorService.DqManualOverrideSnapshot previousSnapshot,
-            DqIncidentMonitorService.DqManualOverrideSnapshot currentSnapshot) {
+            DqIncidentMonitorService.DqManualOverrideSnapshot currentSnapshot,
+            boolean currentRecordPresent) {
         if (previousSnapshot == null
                 || !previousSnapshot.active()
-                || !DqIncidentAuditPayloads.isExpiredManualOverride(currentSnapshot)) {
+                || currentSnapshot == null || currentSnapshot.active()) {
+            return new DqAuditResult(false, false);
+        }
+        long now = System.currentTimeMillis();
+        boolean expired = currentRecordPresent ? DqIncidentAuditPayloads.isExpiredManualOverride(currentSnapshot)
+                : previousSnapshot.expireAt() > 0L && previousSnapshot.expireAt() <= now;
+        if (!expired) {
             return new DqAuditResult(false, false);
         }
         Map<String, Object> payload = DqIncidentAuditPayloads.manualOverrideAuditPayload(
                 "MANUAL_EXPIRED",
-                currentSnapshot,
-                System.currentTimeMillis());
+                currentRecordPresent ? currentSnapshot : previousSnapshot,
+                now);
+        payload.put("active", false);
+        payload.put("forceLoadShedding", false);
+        payload.put("pauseExchange", false);
         return new DqAuditResult(
                 true,
                 auditHistoryStore.append(redisKey, payload, auditLimit, "manual override"));

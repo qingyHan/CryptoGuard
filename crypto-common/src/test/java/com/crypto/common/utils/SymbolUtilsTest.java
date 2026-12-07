@@ -1,10 +1,14 @@
 package com.crypto.common.utils;
 
+import com.crypto.common.constants.RedisKeys;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
+
+import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -12,7 +16,26 @@ import static org.junit.jupiter.api.Assertions.*;
  * SymbolUtils 单元测试
  */
 @DisplayName("SymbolUtils — 交易对符号标准化")
+@Isolated
 class SymbolUtilsTest {
+
+    @Test
+    void marketIdentitiesDoNotDependOnTheJvmLanguage() {
+        Locale previous = Locale.getDefault();
+        Locale display = Locale.getDefault(Locale.Category.DISPLAY);
+        Locale format = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            assertEquals("LINK-USDT", SymbolUtils.normalizeSymbol("linkusdt"));
+            assertEquals("INJ-USDT", SymbolUtils.normalizeSymbol("inj/usdt"));
+            assertEquals("MATICUSDT", SymbolUtils.toRawSymbol("matic_usdt"));
+            assertEquals("market:source:binance:LINK-USDT", RedisKeys.buildMarketSourceStateKey("BINANCE", "LINK-USDT"));
+        } finally {
+            Locale.setDefault(previous);
+            Locale.setDefault(Locale.Category.DISPLAY, display);
+            Locale.setDefault(Locale.Category.FORMAT, format);
+        }
+    }
 
     // ========== normalizeSymbol ==========
 

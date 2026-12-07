@@ -15,6 +15,8 @@ from urllib.parse import quote
 from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from crypto_cognition_sidecar.request_budget import MAX_TIMEOUT_MS
+
 
 class ServiceSettings(BaseSettings):
     """服务级别配置"""
@@ -25,6 +27,8 @@ class ServiceSettings(BaseSettings):
     # 检查点在多 worker 下各自初始化后互相覆盖。完成容量实测后才允许显式扩容。
     workers: int = Field(default=1, ge=1, le=8)
     log_level: str = "info"
+    cognition_py_timeout_ms: int = Field(default=60_000, ge=1, le=MAX_TIMEOUT_MS)
+    cognition_chat_turn_timeout_ms: int = Field(default=105_000, ge=1, le=MAX_TIMEOUT_MS)
     env: Literal["dev", "test", "prod"] = Field(
         default="dev",
         validation_alias=AliasChoices("COGNITION_ENV", "SERVICE_ENV", "ENV"),
@@ -267,7 +271,20 @@ class CepSettings(BaseSettings):
 class Settings:
     """聚合配置入口；通过 lru_cache 保证单例。"""
 
-    SETTINGS_TYPES = (
+    service: ServiceSettings
+    llm: LlmSettings
+    budget: BudgetSettings
+    redis: RedisSettings
+    postgres: PostgresSettings
+    clickhouse: ClickHouseSettings
+    java_api: JavaApiSettings
+    security: SecuritySettings
+    observability: ObservabilitySettings
+    agent: AgentSettings
+    why_engine: WhyEngineSettings
+    cep: CepSettings
+
+    SETTINGS_TYPES: tuple[tuple[str, type[BaseSettings]], ...] = (
         ("service", ServiceSettings),
         ("llm", LlmSettings),
         ("budget", BudgetSettings),

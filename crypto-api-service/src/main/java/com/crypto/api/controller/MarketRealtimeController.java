@@ -8,6 +8,7 @@ import com.crypto.api.service.MarketDataService;
 import com.crypto.common.market.QuoteAvailability;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
+
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -19,6 +20,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -75,7 +77,7 @@ public class MarketRealtimeController {
                     ? recomputeConfidence(selectedSources, sourcePrices, sourceDq)
                     : fusedDetail.get("confidence"));
             enrichSourceSelection(data, selectedSources, sourcePrices);
-            // FR-25：本次融合使用的剔除与偏离阈值；旧快照与 K 线降级没有时不给
+            // 本次融合使用的剔除与偏离阈值；旧快照与 K 线降级没有时不给
             if (fusedDetail.get("thresholds") != null) {
                 data.put("thresholds", fusedDetail.get("thresholds"));
             }
@@ -109,7 +111,7 @@ public class MarketRealtimeController {
             @RequestParam(defaultValue = "1m") String interval,
             @RequestParam(defaultValue = "fused") String source,
             @RequestParam(defaultValue = "100") Integer limit) {
-        // K 线只有融合口径（N-14）：此前 source 被忽略、okx 等还原样回显，读者以为拿到的是单所 K 线
+        // K 线只有融合口径：此前 source 被忽略、okx 等还原样回显，读者以为拿到的是单所 K 线
         if (!"fused".equalsIgnoreCase(source.trim())) {
             throw BusinessException.badRequest("kline source must be fused: only fused klines are stored");
         }
@@ -264,7 +266,7 @@ public class MarketRealtimeController {
         if (source == null || source.isBlank()) {
             return "fused";
         }
-        String normalized = source.trim().toLowerCase();
+        String normalized = source.trim().toLowerCase(Locale.ROOT);
         return switch (normalized) {
             case "fused", "okx", "binance", "bybit" -> normalized;
             default -> "fused";

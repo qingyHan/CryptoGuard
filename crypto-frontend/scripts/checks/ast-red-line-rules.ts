@@ -577,7 +577,7 @@ export function findAstViolations(
   }
   visit(body, moduleScope(body), 'value')
 
-  if (/^src\/domains\/[^/]+\/api\/queries\.ts$/.test(path)) {
+  if (/^src\/domains\/[^/]+\/api\/(?:queries|[a-z][a-z-]*-queries)\.ts$/.test(path)) {
     for (const node of queriesExportProblems(body)) report(STRUCTURAL.queriesExport, node)
   }
   return violations

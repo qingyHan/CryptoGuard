@@ -34,7 +34,7 @@ crypto-api-service
 
 ### 3. ClickHouse 启动校验
 
-`ClickHouseSchemaInitializer` 只读取当前数据库的表、视图和列元数据。Compose 先执行模式初始化，直接启动 API 或在 Kubernetes 使用外部 ClickHouse 时，应先准备对应版本的模式。若存量表需要改引擎或键，按停写迁移流程操作。 [存量迁移说明](../docker/clickhouse/migrations/README.md)
+`ClickHouseSchemaInitializer` 只读取表、视图和列元数据。Compose 的 ClickHouse 在空数据卷上执行当前 DDL。使用外部数据库时，先在目标空库执行 [ClickHouse 初始化 SQL](../docker/clickhouse/init/schema-00-layered.sql)。
 
 ### 4. 毒丸防阻塞 Kafka 容错保障 (`KafkaConsumerConfig.java`)
 - **死信路由 (DLQ/DLT)**：在 `KafkaConsumerConfig` 中配置 `DefaultErrorHandler` 并结合 `DeadLetterPublishingRecoverer`。
@@ -54,6 +54,14 @@ crypto-api-service
    - 依赖 Redis 6+（用于 Token 吊销、限流统计及分布式调度锁）。
 2. **测试回归命令**：
    ```bash
+   python3 tools/quality/bootstrap_mybatis_backport.py
    mvn clean test -pl crypto-api-service -am
    ```
+   在仓库根目录执行。准备步骤需要 Python 3.12、Git、Maven 和 JDK 21。Windows 可使用 `python`。
+   构建使用固定的 MyBatis 维护提交与依赖摘要，并将核对过的制品安装到 Maven 当前使用的本地仓库。
+   使用命令行指定 Maven 本地仓库时，向准备脚本传入同一路径的 `--local-repository`。
    该指令会自动加载测试配置，拉起 H2/内存数据库环境，并对 API 服务的 100+ 个单元测试进行全量覆盖校验。
+
+### 案例召回连接回收
+
+`cognition.caselib.datasource.deadline-read-transport-grace` 默认为 `250ms`，可通过 `COGNITION_CASELIB_DATASOURCE_DEADLINEREADTRANSPORTGRACE` 配置。HTTP 等待及 PostgreSQL 语句使用原请求期限。案例读取借出连接后，底层 TCP 入站读取受同一绝对期限加清理宽限约束，供服务端返回取消结果和事务收尾。期限到达时直接关闭本次连接的底层 socket，避免 TLS 关闭额外等待。健康连接保留原有的更短读超时和回池行为，后台案例写入沿用池的默认配置。

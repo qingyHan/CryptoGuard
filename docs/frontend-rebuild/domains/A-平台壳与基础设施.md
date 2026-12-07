@@ -650,3 +650,9 @@ ACL 关键语义：任何不被允许的 SUBSCRIBE 都会被后端抛 `MessageDe
 - `features/copilot/*`、`features/market/*` 等其他域文件仅为核实与外壳/实时层的接口而 grep，不在本范围（由其他清单覆盖）。
 - 待确认项：①部署中 `VITE_API_BASE_URL` 是否会跨域/改前缀（影响 refresh Cookie `Path=/api/auth` 回送）；②`crypto:price` 中 `symbol` 是否恒为 `BASE-QUOTE` 格式（FusionPriceEngine 写入 `stdSymbol` 同值，推测为标准格式）；③独立套利作业事件是否填充 `tenantId`；④`/topic/market|dq|notification|heartbeat|public/**` 在后端是否仍有生产者（未检出）。
 
+
+## 2026-12-07 变更记录
+
+| 原行为 | 新行为 | 原因与依据 |
+|---|---|---|
+| 桌面侧栏的页链接、组间距和设置区较高 | 收紧桌面间距，常见笔记本尺寸下主导航完整可见，矮屏仍可滚动 | 2026-12-07 浏览器标记 1–4 |

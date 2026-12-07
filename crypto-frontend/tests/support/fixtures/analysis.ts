@@ -857,6 +857,133 @@ export function analysisCapture<N extends AnalysisCaptureName>(name: N): (typeof
   return structuredClone(CAPTURE[name])
 }
 
+/** RealtimeRiskDecisionEngine contract example with a confirmed zero-position account. */
+const KNOWN_POSITION_RISK = {
+  ...CAPTURE.risk,
+  decisionStatus: 'READY',
+  riskLevel: 'MEDIUM',
+  action: 'OPEN_LONG',
+  side: 'LONG',
+  signal: 'BUY',
+  confidence: 82.6,
+  reasons: [],
+  source: {
+    ...CAPTURE.risk.source,
+    confluenceStatus: 'STRONG_CONFLUENCE',
+    confluenceSignal: 'BUY',
+    dominantDirection: 'BULLISH',
+    confidence: 82.6,
+    availableCount: 4,
+    riskFlags: [],
+  },
+  riskProfile: { ...CAPTURE.risk.riskProfile, effectiveRiskAmount: 40, stopDistanceBps: 80, sizeMultiplier: 1 },
+  portfolioRisk: {
+    ...CAPTURE.risk.portfolioRisk,
+    projectedExposure: 5000,
+    projectedExposurePct: 50,
+    valueAtRisk95: 66,
+    valueAtRiskPct: 0.66,
+    expectedShortfall95: 82.5,
+    expectedShortfallPct: 0.825,
+    correlationMultiplier: 1,
+    gateStatus: 'PASS',
+    gateReasons: [],
+  },
+  preTradeGate: { ...CAPTURE.risk.preTradeGate, status: 'PASS', allowed: true, primaryReason: 'NONE', reasons: [] },
+  position: { side: 'LONG', entryPrice: 100, quantity: 50, notional: 5000, maxLossAmount: 40 },
+  orderIntent: {
+    ...CAPTURE.risk.orderIntent,
+    action: 'OPEN_LONG',
+    side: 'LONG',
+    entryPrice: 100,
+    stopLossPrice: 99.2,
+    takeProfitPrice: 101.6,
+    positionSize: 50,
+    positionNotional: 5000,
+    maxLossAmount: 40,
+    cappedByMaxNotional: true,
+  },
+  riskConfig: {
+    ...CAPTURE.risk.riskConfig,
+    configVersion: 'risk-v2',
+    source: 'MYSQL',
+    accountProvider: 'TEST_EXCHANGE',
+  },
+  accountSnapshot: {
+    available: true,
+    provider: 'TEST_EXCHANGE',
+    accountEquity: 10000,
+    currentExposure: 0,
+    metadata: {},
+  },
+}
+
+/** The same market with an unavailable position snapshot, based on the engine and account DTO. */
+const UNKNOWN_POSITION_REASONS = ['ACCOUNT_POSITION_UNKNOWN']
+const UNKNOWN_POSITION_RISK = {
+  ...KNOWN_POSITION_RISK,
+  decisionStatus: 'WATCH_ONLY',
+  riskLevel: 'HIGH',
+  action: 'NO_TRADE',
+  reasons: UNKNOWN_POSITION_REASONS,
+  riskProfile: {
+    ...KNOWN_POSITION_RISK.riskProfile,
+    accountEquity: null,
+    riskAmount: null,
+    effectiveRiskAmount: null,
+    maxNotional: null,
+    sizeMultiplier: 0,
+  },
+  portfolioRisk: {
+    ...KNOWN_POSITION_RISK.portfolioRisk,
+    currentExposure: null,
+    projectedExposure: null,
+    currentExposurePct: null,
+    projectedExposurePct: null,
+    valueAtRisk95: null,
+    valueAtRiskPct: null,
+    expectedShortfall95: null,
+    expectedShortfallPct: null,
+    riskBudget: null,
+    gateStatus: 'UNKNOWN',
+    gateReasons: UNKNOWN_POSITION_REASONS,
+  },
+  preTradeGate: {
+    ...KNOWN_POSITION_RISK.preTradeGate,
+    status: 'UNKNOWN',
+    allowed: false,
+    primaryReason: 'ACCOUNT_POSITION_UNKNOWN',
+    reasons: UNKNOWN_POSITION_REASONS,
+  },
+  position: { ...KNOWN_POSITION_RISK.position, quantity: 0, notional: 0, maxLossAmount: 0 },
+  orderIntent: {
+    ...KNOWN_POSITION_RISK.orderIntent,
+    action: 'NO_TRADE',
+    stopLossPrice: KNOWN_POSITION_RISK.orderIntent.entryPrice,
+    takeProfitPrice: KNOWN_POSITION_RISK.orderIntent.entryPrice,
+    positionSize: 0,
+    positionNotional: 0,
+    maxLossAmount: 0,
+    cappedByMaxNotional: false,
+  },
+  riskConfig: { ...KNOWN_POSITION_RISK.riskConfig, effectiveAccountEquity: null },
+  accountSnapshot: {
+    ...KNOWN_POSITION_RISK.accountSnapshot,
+    available: false,
+    accountEquity: null,
+    currentExposure: null,
+    metadata: { reason: 'invalid-snapshot' },
+  },
+}
+
+export function riskWithKnownPosition(): typeof KNOWN_POSITION_RISK {
+  return structuredClone(KNOWN_POSITION_RISK)
+}
+
+export function riskWithUnknownPosition(): typeof UNKNOWN_POSITION_RISK {
+  return structuredClone(UNKNOWN_POSITION_RISK)
+}
+
 /** The backend's envelope around `data`. */
 export const envelopeOf = (data: unknown): { code: number; message: string; data: unknown } => ({
   code: 200,

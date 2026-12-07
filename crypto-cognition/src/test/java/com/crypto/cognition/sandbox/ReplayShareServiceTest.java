@@ -1,15 +1,16 @@
 package com.crypto.cognition.sandbox;
 
 import com.crypto.cognition.testsupport.MockitoGenericSupport;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 
-import java.sql.Timestamp;
+import java.sql.ResultSet;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -30,6 +31,19 @@ public class ReplayShareServiceTest {
         mysqlJdbcTemplate = mock(JdbcTemplate.class);
         objectMapper = new ObjectMapper();
         replayShareService = new ReplayShareService(mysqlJdbcTemplate, objectMapper);
+    }
+
+    @Test
+    void rejectsInvalidShareTitleAndSymbolBeforeStorage() {
+        var eventTime = LocalDateTime.of(2026, 5, 23, 12, 0);
+
+        assertThrows(InvalidRequestParameterException.class,
+                () -> replayShareService.shareReplay(null, null, "BTC-USDT", eventTime, null, null));
+        assertThrows(InvalidRequestParameterException.class,
+                () -> replayShareService.shareReplay("x".repeat(129), null, "BTC-USDT", eventTime, null, null));
+        assertThrows(InvalidRequestParameterException.class,
+                () -> replayShareService.shareReplay("回放", null, "invalid symbol", eventTime, null, null));
+        verifyNoInteractions(mysqlJdbcTemplate);
     }
 
     @Test
@@ -85,7 +99,7 @@ public class ReplayShareServiceTest {
         assertEquals(32, anonymousContributorId.length());
         assertNotEquals("88888", anonymousContributorId);
 
-        assertEquals(Timestamp.from(eventTime.toInstant(ZoneOffset.UTC)), capturedParams.get(4));
+        assertEquals(eventTime, capturedParams.get(4));
         assertEquals("BTC-USDT", capturedParams.get(5));
 
         // 验证敏感信息（userId, orderId, apiKey, ipAddress）已被成功剥离净化，只留下非敏感的 excludeWhaleTxHash
@@ -102,28 +116,29 @@ public class ReplayShareServiceTest {
     }
 
     @Test
-    public void testListSharedReplays_按Symbol和点赞数进行画廊过滤检索() {
+    public void testListSharedReplays_按Symbol和点赞数进行画廊过滤检索() throws Exception {
         // Arrange
         String symbol = "ETH_USDT";
         String sortBy = "LIKES";
         int limit = 10;
 
-        ReplayShareService.SharedReplayDto mockDto = ReplayShareService.SharedReplayDto.builder()
-                .id("rep-share-123")
-                .title("以太坊清算 What-If")
-                .description("测试")
-                .symbol("ETH_USDT")
-                .mutationSpec("{}")
-                .postOutcomeAnalysis("Markdown 分析")
-                .likes(45)
-                .downloads(12)
-                .build();
+        var eventTime = LocalDateTime.of(2026, 12, 31, 17, 30);
+        var createdAt = LocalDateTime.of(2027, 1, 1, 0, 0);
+        var row = mock(ResultSet.class);
+        when(row.getString("id")).thenReturn("rep-share-123");
+        when(row.getString("symbol")).thenReturn("ETH_USDT");
+        when(row.getInt("likes")).thenReturn(45);
+        when(row.getObject("event_time", LocalDateTime.class)).thenReturn(eventTime);
+        when(row.getObject("created_at", LocalDateTime.class)).thenReturn(createdAt);
 
         when(mysqlJdbcTemplate.query(
                 anyString(),
                 MockitoGenericSupport.<ReplayShareService.SharedReplayDto>anyRowMapper(),
                 any(Object[].class)))
-                .thenReturn(List.of(mockDto));
+                .thenAnswer(invocation -> {
+                    RowMapper<ReplayShareService.SharedReplayDto> mapping = invocation.getArgument(1);
+                    return List.of(mapping.mapRow(row, 0));
+                });
 
         // Act
         List<ReplayShareService.SharedReplayDto> results = replayShareService.listSharedReplays(symbol, sortBy, limit);
@@ -134,6 +149,8 @@ public class ReplayShareServiceTest {
         assertEquals("rep-share-123", results.get(0).getId());
         assertEquals("ETH_USDT", results.get(0).getSymbol());
         assertEquals(45, results.get(0).getLikes());
+        assertEquals(eventTime, results.get(0).getEventTime());
+        assertEquals(createdAt, results.get(0).getCreatedAt());
 
         // 捕获 SQL 判定是否绑定了 symbol 及进行了 ORDER BY likes 排序
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);

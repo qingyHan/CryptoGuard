@@ -2,8 +2,6 @@ package com.crypto.api.repository;
 
 import com.crypto.common.entity.KlineData;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -39,21 +37,15 @@ public class ClickHouseRepository {
     private final ClickHouseMetadataRepository metadataRepository;
     private final ClickHouseDqRepository dqRepository;
     private final ClickHouseArbitrageRepository arbitrageRepository;
-    private final ClickHouseSourceHealthRepository sourceHealthRepository;
+    private final ClickHouseMonitoringTrends monitoringTrends;
 
-    public ClickHouseRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
-        this(clickHouseJdbcTemplate, false);
-    }
-
-    @Autowired
-    public ClickHouseRepository(
-            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
-            @Value("${crypto.kline.canonical-strict-mode:false}") boolean canonicalStrictMode) {
-        this.klineRepository = new ClickHouseKlineRepository(clickHouseJdbcTemplate, canonicalStrictMode);
+    public ClickHouseRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            ClickHouseMonitoringTrends monitoringTrends) {
+        this.klineRepository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
         this.metadataRepository = new ClickHouseMetadataRepository(clickHouseJdbcTemplate);
         this.dqRepository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
         this.arbitrageRepository = new ClickHouseArbitrageRepository(clickHouseJdbcTemplate);
-        this.sourceHealthRepository = new ClickHouseSourceHealthRepository(clickHouseJdbcTemplate);
+        this.monitoringTrends = monitoringTrends;
     }
 
     public boolean supportsCanonicalKlineInterval(String interval) {
@@ -222,7 +214,7 @@ public class ClickHouseRepository {
      * @return 指标列表
      */
     public List<java.util.Map<String, Object>> queryDqMetrics(int limit) {
-        return dqRepository.queryDqMetrics(limit);
+        return monitoringTrends.queryDqMetrics(limit);
     }
 
     /**
@@ -232,7 +224,7 @@ public class ClickHouseRepository {
      * @return 指标列表
      */
     public List<java.util.Map<String, Object>> querySourceHealthMetrics(int limit) {
-        return sourceHealthRepository.querySourceHealthMetrics(limit);
+        return monitoringTrends.querySourceHealthMetrics(limit);
     }
 
     /**
@@ -261,6 +253,10 @@ public class ClickHouseRepository {
      */
     public List<java.util.Map<String, Object>> queryArbitrageAlerts(String symbol, String exchange, Double minSpreadPct, int recentHours, int limit) {
         return arbitrageRepository.queryArbitrageAlerts(symbol, exchange, minSpreadPct, recentHours, limit);
+    }
+
+    public List<Map<String, Object>> queryArbitrageEvidence(String symbol, LocalDateTime start, LocalDateTime end) {
+        return arbitrageRepository.queryArbitrageEvidence(symbol, start, end);
     }
 
     /**
@@ -315,6 +311,10 @@ public class ClickHouseRepository {
     public List<java.util.Map<String, Object>> querySuspectEvents(String symbol, String source,
             double minSigma, int recentHours, int limit) {
         return dqRepository.querySuspectEvents(symbol, source, minSigma, recentHours, limit);
+    }
+
+    public List<Map<String, Object>> querySuspectEventsBetween(String symbol, LocalDateTime start, LocalDateTime end) {
+        return dqRepository.querySuspectEventsBetween(symbol, start, end);
     }
 
     public java.util.Map<String, Object> querySuspectSummary(String symbol, String source,

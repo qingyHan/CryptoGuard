@@ -188,10 +188,19 @@ async def test_dispatch_rejects_unknown_argument():
 
 @pytest.mark.asyncio
 async def test_dispatch_validates_array_items():
-    obs = await ToolRegistry().dispatch("recall_similar_cases", {"event_id": 42})
+    obs = await ToolRegistry().dispatch(
+        "recall_similar_cases", {"event_id": 42, "event_revision": 1}
+    )
 
     assert obs.success is False
     assert obs.error == "invalid_tool_arguments:invalid_type:event_id"
+
+
+@pytest.mark.asyncio
+async def test_case_recall_requires_a_persistent_event_revision():
+    obs = await ToolRegistry().dispatch("recall_similar_cases", {"event_id": "alert-1"})
+    assert obs.success is False
+    assert obs.error == "invalid_tool_arguments:missing_required:event_revision"
 
 
 @pytest.mark.asyncio

@@ -1,53 +1,23 @@
 # CryptoGuard 文档导航与治理规则
 
-本目录只保留能长期帮助开发、审查、运行和接手的文档。源码与可执行契约优先于文字；历史阶段日志、
-重复状态表和一次性验收输出不得继续充当当前事实源。
+本目录提供架构入口、工程规范、关键决策和审查证据。**源码优先于文字说明，测试结论须核对其输入和实际断言**。历史审查保留当时的失败与判断，不能把文档标题或历史通过记录当作当前验收结果。
 
-## 权威入口
+## 文档入口
 
-| 主题 | 权威文档 | 维护时机 |
+| 主题 | 权威文档 | 内容与职责 |
 |---|---|---|
-| 当前系统结构与数据流 | [`architecture/system-overview.md`](architecture/system-overview.md) | 模块、数据所有权、部署拓扑或主链路变化 |
-| 开发、验证与人工接手 | [`development/setup-and-handoff.md`](development/setup-and-handoff.md) | 工具链、启动方式、交付流程变化 |
-| AI 全景接手与代码重建 | [`development/ai-codebase-handoff.md`](development/ai-codebase-handoff.md) | 模块边界、事实源、AI 启动协议、状态词汇、部署/安全规则或验证矩阵变化 |
-| 命名与代码规范 | [`development/standards.md`](development/standards.md) | 仓库级开发规则变化 |
-| 跨项目工程规约 | [`standards/project-engineering-charter.md`](standards/project-engineering-charter.md) | 适用于个人、团队和多语言项目的架构、代码、API、数据、测试、安全与 AI 协作基线 |
-| 当前可执行规划 | [`plans/roadmap.md`](plans/roadmap.md) | 需求准入、优先级、状态或验收口径变化 |
-| 当前规划—实现证据 | [`plans/implementation-evidence-ledger.md`](plans/implementation-evidence-ledger.md) | 实施状态、离线证据、扩展审查或运行时边界变化 |
-| 前端重建架构与领域契约 | [`frontend-rebuild/`](frontend-rebuild/) | 前端分层、视觉语言、契约清单与工程规范变化 |
-| 后端全面审查与可靠性整改 | [`backend-review/`](backend-review/) | 可靠性审查、优化推进与整改交接 |
-| AI 专项研究与合同设计 | [`development/ai-upgrade-implementation-plan.md`](development/ai-upgrade-implementation-plan.md) | 证据资格、主张验证、Agent/模型边界与专项验收变化；执行顺序仍由 roadmap 决定 |
+| 协作者与 Agent 总纲 | [`../AGENTS.md`](../AGENTS.md) | 真理源优先级、不可违反的工程红线与模块边界 |
+| Git 协作规范 | [`git-workflow.md`](git-workflow.md) | 分支命名、Conventional Commits 中文提交与验收规范 |
+| 系统全景架构与数据流 | [`architecture/system-overview.md`](architecture/system-overview.md) | 模块职责、端到端数据流、存储所有权、安全边界与门禁矩阵 |
+| 跨语言开发规范 | [`development/standards.md`](development/standards.md) | Java / Python / TypeScript 命名、中文注释与时区规范 |
+| 领域专题契约 | [`development/`](development/) | CEP 规则语义、模拟盘顺序恢复、回测输入与提交、实时报价资格、执行成本、成交身份与回放校验 |
+| 前端重建架构与契约 | [`frontend-rebuild/`](frontend-rebuild/) | `01–10` 架构/设计系统/工程规范/决策记录，以及 `domains/A–E` 领域行为契约清单 |
+| 后端全面审查与可靠性推进 | [`backend-review/`](backend-review/) | `06–09` 历史审查与整改；`10-整改后全面复审.md` 为复核矩阵，`11-新增问题整改推进.md` 与 `12-项目整体收尾.md` 记录后续处理和当前验收边界 |
+| 前端驱动的后端需求记录 | [`backend-audit/03-前端驱动的后端需求清单.md`](backend-audit/03-前端驱动的后端需求清单.md) | 前端重建期间登记的后端接口与口径对齐事项 |
+| 通用工程规约 | [`standards/project-engineering-charter.md`](standards/project-engineering-charter.md) | 跨语言架构、代码、API、数据、测试与安全基线 |
 
-## 文档分类与维护责任
+## 维护与治理原则
 
-| 类别 | 保留范围 | 负责人角色 | 维护规则 |
-|---|---|---|---|
-| 当前事实 | architecture、API.md、模块 README | 对应代码维护者 | 随代码一起更新，删除过时描述 |
-| 工程规范 | development/standards、工程规约、frontend-rebuild | 技术负责人 | 约束接口、注释、质量和依赖方向；不记录逐日进度 |
-| 唯一执行规划 | plans/roadmap | 产品与技术负责人 | 所有专项优先级汇总于此，每个包有根因、验收和退出条件 |
-| 实施证据 | plans/implementation-evidence-ledger | 工作包实施者 | 命令、版本、结果和未验证范围；不把历史通过当当前通过 |
-| 设计决策 | 仍在实施的专项设计 | 模块负责人 | 写备选方案、后果、兼容与复核触发器 |
-| 历史证据 | reviews、已结束的专项记录 | 原审查角色 | 只作检索；不再使用“当前最终报告”作为权威入口 |
-| 教学材料 | document | 文档维护者 | 解释与学习，不维护第二份路线图或安全政策 |
-
-`development/ai-upgrade-implementation-plan.md` 是持续维护的专项研究设计，
-不能维护第二套全局优先级。保留其中独有的设计和测量依据；新增工作回写现有权威文档，
-不再追加重复的“最终、再次最终、当前验收”报告。只有信息完成迁移且入链引用更新后才删除旧文件。
-
-每个工作包结束检查：事实是否回写、旧说法是否移除、链接是否有效、命令是否可执行、
-失败与未验证范围是否明确。每月复核规划价值；数量统计等可生成内容不手工维护第二份副本。
-
-## 目录责任
-
-- `architecture/` 只写当前系统事实，不记录阶段任务流水账。
-- `development/` 写可重复执行的开发、质量和接手规则。
-- `plans/` 只保留尚有现实价值的规划，并明确已完成、待实现和依赖真实环境的部分。
-- `reviews/` 保存带日期的审查快照；快照不是当前状态入口。
-
-仓库根 `tests/` 负责跨模块架构、部署和文档治理契约；各模块自己的 `tests/` 或 `src/test/`
-负责该模块行为。根目录不得自动收集 Sidecar/SDK 测试，避免依赖环境和配置串扰。
-
-## 删除规则
-
-以下内容不进入 `docs/`：聊天过程、逐日完成记录、重复代码清单、可由命令重建的统计、临时截图、
-构建输出和真实环境凭据。阶段文档在有效事实已进入架构、审查或路线图后直接删除，不保留“归档垃圾场”。
+- `architecture/` 与 `development/` 只写当前系统事实与可执行规则，随代码变更同步更新。
+- 仓库根 `tests/` 负责跨模块架构、部署配置和契约治理门禁；各模块内部的 `src/test/` 或 `tests/` 负责本模块单元与集成行为验证。
+- 已替代的草稿和设计样张按审查范围清理；历史失败证据和仍有效的决策保留，不能通过删除材料掩盖未解决项。

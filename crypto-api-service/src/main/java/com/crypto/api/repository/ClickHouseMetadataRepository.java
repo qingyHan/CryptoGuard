@@ -1,8 +1,10 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.dao.DataRetrievalFailureException;
 
 import java.util.List;
 
@@ -20,9 +22,9 @@ class ClickHouseMetadataRepository {
 
         try {
             return clickHouseJdbcTemplate.queryForList(sql, String.class);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.error("从ClickHouse查询交易对列表失败：err={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("querySymbolList", e);
         }
     }
 
@@ -32,10 +34,10 @@ class ClickHouseMetadataRepository {
 
         try {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class);
-            return count != null ? count : 0L;
-        } catch (Exception e) {
+            return requireCount(count);
+        } catch (RuntimeException e) {
             log.error("从ClickHouse统计K线数据总数失败：err={}", failureReason(e));
-            return 0L;
+            throw new ClickHouseQueryException("countKlineData", e);
         }
     }
 
@@ -46,14 +48,21 @@ class ClickHouseMetadataRepository {
 
         try {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, dbSymbol);
-            return count != null ? count : 0L;
-        } catch (Exception e) {
+            return requireCount(count);
+        } catch (RuntimeException e) {
             log.error("从ClickHouse统计交易对K线数据数量失败：err={}", failureReason(e));
-            return 0L;
+            throw new ClickHouseQueryException("countKlineBySymbol", e);
         }
     }
 
     private static String failureReason(Throwable cause) {
         return cause == null ? "UnknownCause" : cause.getClass().getSimpleName();
+    }
+
+    private static long requireCount(Long count) {
+        if (count == null || count < 0) {
+            throw new DataRetrievalFailureException("ClickHouse COUNT query returned no valid count");
+        }
+        return count;
     }
 }

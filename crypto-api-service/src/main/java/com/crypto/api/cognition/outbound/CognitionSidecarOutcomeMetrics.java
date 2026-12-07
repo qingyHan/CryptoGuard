@@ -2,18 +2,20 @@ package com.crypto.api.cognition.outbound;
 
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
- * 将认知能力的最终执行路径投影为低基数 Micrometer 指标。
+ * 将认知能力的执行路径与独立归档降级投影为低基数 Micrometer 指标。
  */
 @Component
 @Slf4j
 public class CognitionSidecarOutcomeMetrics implements CognitionSidecarOutcomeRecorder {
 
     static final String METRIC_NAME = "cognition.sidecar.semantic.outcomes";
+    static final String OPS_ARCHIVE_METRIC_NAME = "cognition.ops.archive.degraded";
 
     private final MeterRegistry meterRegistry;
 
@@ -22,6 +24,29 @@ public class CognitionSidecarOutcomeMetrics implements CognitionSidecarOutcomeRe
             justification = "MeterRegistry 是由 Spring 管理并按设计共享的线程安全指标基础设施")
     public CognitionSidecarOutcomeMetrics(MeterRegistry meterRegistry) {
         this.meterRegistry = meterRegistry;
+        // 先暴露零值，让首次单次丢档也可在抓取后被 increase 告警识别。
+        for (OpsArchiveDegradation reason : OpsArchiveDegradation.values()) {
+            try {
+                opsArchiveCounter(reason);
+            } catch (RuntimeException exception) {
+                log.warn("Ops 归档指标注册失败: reason={}, failureType={}",
+                        reason.tagValue(), exception.getClass().getSimpleName());
+            }
+        }
+    }
+
+    @Override
+    public void recordOpsArchiveDegraded(OpsArchiveDegradation reason) {
+        try {
+            opsArchiveCounter(reason).increment();
+        } catch (RuntimeException exception) {
+            log.warn("Ops 归档降级指标记录失败: reason={}, failureType={}",
+                    reason.tagValue(), exception.getClass().getSimpleName());
+        }
+    }
+
+    private Counter opsArchiveCounter(OpsArchiveDegradation reason) {
+        return meterRegistry.counter(OPS_ARCHIVE_METRIC_NAME, "reason", reason.tagValue());
     }
 
     @Override

@@ -47,5 +47,6 @@ ODS 的物理行数只表示审计写入量。对账分母为其可识别身份�
 单元行为由 `ReplayValidationToolTest` 固定，生产表上的身份对账、修订 K 线与时间边界由 `ReplayValidationToolIntegrationTest` 验证。CI 的 ClickHouse JDBC 门禁使用 24.11 镜像；执行须有 Docker，可单独运行：
 
 ```text
+python3 tools/quality/bootstrap_mybatis_backport.py
 mvn -pl crypto-api-service -Pintegration-tests -Dtest=ReplayValidationToolIntegrationTest test
 ```

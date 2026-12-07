@@ -153,37 +153,31 @@ export function StoragePage({ platform, address, onAddress }: StoragePageProps):
               />
             )}
           </Panel>
-          <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
-            <div className="flex min-w-0 flex-col gap-6">
-              {overview !== undefined && (
-                <Panel title="库表用量" question="各存储自身的占用，不含数据卷上的其他数据">
-                  <StoreUsage overview={overview} trend={trend} />
-                </Panel>
-              )}
-              <Panel title="保留策略" question="各层保留多少天，清理是否执行">
-                {policies === undefined ? (
-                  storage.policies.isError ? (
-                    <ErrorState title="生命周期策略读取失败" onRetry={storage.refresh} retrying={fetching}>
-                      {failureText(storage.policies.error)}
-                    </ErrorState>
-                  ) : (
-                    <p className="text-sm text-text-3">读取中…</p>
-                  )
-                ) : (
-                  <PolicyTables policies={policies} onEdit={canMaintain ? setEditing : undefined} busy={actions.busy} />
-                )}
-              </Panel>
-            </div>
-            <aside aria-label="作业" className="flex flex-col gap-6">
-              <Panel title="最新作业" question="最近一次保留期清理或演练">
-                {job === undefined ? (
-                  <p className="text-sm text-text-3">{overview === undefined ? '读取中…' : '还没有执行过清理作业。'}</p>
-                ) : (
-                  <JobFacts job={job} />
-                )}
-              </Panel>
-            </aside>
-          </div>
+          {overview !== undefined && (
+            <Panel title="库表用量" question="各存储自身的占用，不含数据卷上的其他数据">
+              <StoreUsage overview={overview} trend={trend} />
+            </Panel>
+          )}
+          <Panel title="最新作业" question="最近一次保留期清理或演练">
+            {job === undefined ? (
+              <p className="text-sm text-text-3">{overview === undefined ? '读取中…' : '还没有执行过清理作业。'}</p>
+            ) : (
+              <JobFacts job={job} />
+            )}
+          </Panel>
+          <Panel title="保留策略" question="各层保留多少天，清理是否执行">
+            {policies === undefined ? (
+              storage.policies.isError ? (
+                <ErrorState title="生命周期策略读取失败" onRetry={storage.refresh} retrying={fetching}>
+                  {failureText(storage.policies.error)}
+                </ErrorState>
+              ) : (
+                <p className="text-sm text-text-3">读取中…</p>
+              )
+            ) : (
+              <PolicyTables policies={policies} onEdit={canMaintain ? setEditing : undefined} busy={actions.busy} />
+            )}
+          </Panel>
         </div>
       )}
       {/* Loaded when a dialog is first opened, then mounted while the page is refused too, so a dialog

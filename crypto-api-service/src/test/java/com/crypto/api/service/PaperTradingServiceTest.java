@@ -144,7 +144,7 @@ class PaperTradingServiceTest {
                         runId, sourceParams, "canonical-v1", "build-123"));
         when(persistenceService.findAccessibleSnapshotBySourceRun(runId))
                 .thenReturn(null, existing);
-        doThrow(new org.springframework.dao.DataIntegrityViolationException("duplicate source run"))
+        doThrow(new org.springframework.dao.DuplicateKeyException("duplicate source run"))
                 .when(persistenceService).saveSnapshot(any(PaperTradingSnapshot.class));
 
         PaperTradingService service = new PaperTradingService(
@@ -170,10 +170,11 @@ class PaperTradingServiceTest {
     }
 
     @Test
-    @DisplayName("FR-17 从回测再建账户时，该回测建过的账户已删除 → 409，不把已删除账户交回")
+    @DisplayName("续建时保留既有回测账户的冲突响应，不再查找回测来源")
     void startFromBacktestRun_deletedAccountIsConflict() {
-        when(persistenceService.findAccessibleSnapshotBySourceRun("run-1")).thenReturn(
-                PaperTradingSnapshot.builder().accountId("paper-deleted").status("DELETED").build());
+        when(persistenceService.findAccessibleSnapshotBySourceRun("run-1")).thenThrow(
+                new com.crypto.api.exception.BusinessException(com.crypto.api.exception.BizCode.RESOURCE_CONFLICT,
+                        "the paper trading account created from this backtest run was deleted"));
         PaperTradingService service = new PaperTradingService(
                 persistenceService, realtimeFeedSource, backtestRunPersistenceService);
 

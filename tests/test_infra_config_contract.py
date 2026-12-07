@@ -7,15 +7,32 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
+import json
 import re
 import shutil
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
+from xml.etree import ElementTree
 
 import yaml
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_local_acceptance_invokes_registered_frontend_scripts():
+    gate = (ROOT / "deploy/scripts/Run-LocalAcceptanceGate.ps1").read_text(encoding="utf-8")
+    manifest = ROOT / "crypto-frontend/package.json"
+    scripts = json.loads(manifest.read_text(encoding="utf-8"))["scripts"]
+    dispatch = r'-Executable \$npmExecutable\s+`\s+-Arguments @\("run", "([^"]+)"\)'
+    commands = set(re.findall(dispatch, gate))
+    unregistered = commands - scripts.keys()
+
+    assert commands
+    assert not unregistered, f"Unregistered npm scripts: {sorted(unregistered)}"
 
 
 def test_prometheus_discovers_optional_worker_without_static_down_target():
@@ -248,7 +265,7 @@ def _clickhouse_db_from_jdbc(yml_path: Path) -> str:
 
 def test_local_clickhouse_jdbc_defaults_match_the_deployment_default():
     services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
-    database_config = services["clickhouse-migrator"]["environment"]["CLICKHOUSE_DB"]
+    database_config = services["clickhouse"]["environment"]["CLICKHOUSE_DB"]
     match = re.fullmatch(r"\$\{CLICKHOUSE_DB:-(\w+)\}", database_config)
     assert match
     expected = match.group(1)
@@ -312,6 +329,48 @@ def test_local_flink_runtime_is_safe_for_a_low_memory_java21_host():
     assert "--add-opens=java.base/java.util=ALL-UNNAMED" in java_opts
 
 
+def test_flink_container_dependencies_match_the_maven_reactor():
+    pom = ElementTree.parse(ROOT / "pom.xml")
+    version = pom.findtext("{*}properties/{*}flink.version")
+    log4j_version = pom.findtext("{*}properties/{*}log4j2.version")
+    assert version and log4j_version
+
+    dockerfile = (ROOT / "docker/flink/Dockerfile").read_text(encoding="utf-8")
+    base_stage = re.search(
+        rf"^FROM flink:{re.escape(version)}-scala_2[.]12-java21@sha256:[a-f0-9]{{64}}"
+        r" AS (?P<stage>[a-z][a-z0-9-]*)$",
+        dockerfile,
+        re.MULTILINE,
+    )
+    assert base_stage
+    assert f"COPY --from={base_stage['stage']} / /" in dockerfile
+    verified_archives = re.findall(
+        r"^ADD --checksum=sha256:[a-f0-9]{64} --chmod=0644 "
+        r"https://repo[.]maven[.]apache[.]org/maven2/org/apache/logging/log4j/"
+        r"(log4j-[a-z0-9.-]+)/([0-9.]+)/\1-\2[.]jar /log4j/\1-\2[.]jar$",
+        dockerfile,
+        re.MULTILINE,
+    )
+    assert sorted(verified_archives) == [
+        (component, log4j_version)
+        for component in ("log4j-1.2-api", "log4j-api", "log4j-core", "log4j-slf4j-impl")
+    ]
+    services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    java_version = re.search(
+        r"^ENV JAVA_VERSION=jdk-(21[.][0-9.]+)[+]([0-9]+)$", dockerfile, re.MULTILINE
+    )
+    assert java_version
+    java_tag = "_".join(java_version.groups())
+    expected_image = f"crypto-flink-runtime:{version}-java{java_tag}-log4j{log4j_version}"
+    assert all(
+        services[name]["image"] == expected_image
+        for name in (
+            "flink-volume-init", "flink-jobmanager", "flink-taskmanager",
+            "flink-taskmanager-2", "flink-job-submitter",
+        )
+    )
+
+
 def test_default_core_flink_parallelism_fits_the_default_worker():
     """跨作业不能共享 slot；默认提交预算必须能装入默认 worker。"""
     services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
@@ -350,7 +409,6 @@ def test_rolling_trust_age_is_wired_across_runtime_inputs():
     assert "rolling-trust-max-age-ms: ${TRUST_ROLLING_MAX_AGE_MS:300000}" in (
         COLLECTOR_YML.read_text(encoding="utf-8")
     )
-    assert "TRUST_ROLLING_MAX_AGE_MS=300000" in PLATFORM_ENV.read_text(encoding="utf-8")
 
 
 def test_postgres_password_is_shared_by_compose_and_local_api_runtime():
@@ -372,7 +430,19 @@ def test_postgres_password_is_shared_by_compose_and_local_api_runtime():
 def test_flink_state_volume_permissions_and_kline_parallelism_are_wired():
     """命名卷必须先交给 flink-user，Kline 并行度必须从 Compose 传到提交器。"""
     compose_text = COMPOSE.read_text(encoding="utf-8")
+    services = yaml.safe_load(compose_text)["services"]
     submitter_text = FLINK_SUBMITTER.read_text(encoding="utf-8")
+
+    state_mounts = {
+        "flink-checkpoints:/opt/flink/checkpoints",
+        "flink-savepoints:/opt/flink/savepoints",
+    }
+    for name in ("flink-jobmanager", "flink-taskmanager", "flink-taskmanager-2"):
+        assert state_mounts <= set(services[name]["volumes"])
+    assert {
+        "./deploy/reports:/app/reports:ro",
+        "model-training-artifacts:/app/var/model-training",
+    } <= set(services["crypto-api"]["volumes"])
 
     assert 'user: "0:0"' in compose_text
     assert (
@@ -459,13 +529,18 @@ def test_funding_history_uses_one_switch_for_collection_and_release_gate():
 
 
 def test_cross_source_deviation_signal_is_wired_to_flink_and_collector():
-    env_text = PLATFORM_ENV.read_text(encoding="utf-8")
     compose_text = COMPOSE.read_text(encoding="utf-8")
     submitter_text = FLINK_SUBMITTER.read_text(encoding="utf-8")
 
-    assert "CROSS_SOURCE_SIGMA_THRESHOLD=3.0" in env_text
-    assert "CROSS_SOURCE_MIN_SOURCES=3" in env_text
-    assert "TRUST_DEVIATION_PENALTY_PER_SIGMA=0.25" in env_text
+    assert (
+        "CROSS_SOURCE_SIGMA_THRESHOLD: ${CROSS_SOURCE_SIGMA_THRESHOLD:-3.0}"
+        in compose_text
+    )
+    assert "CROSS_SOURCE_MIN_SOURCES: ${CROSS_SOURCE_MIN_SOURCES:-3}" in compose_text
+    assert (
+        "TRUST_DEVIATION_PENALTY_PER_SIGMA: ${TRUST_DEVIATION_PENALTY_PER_SIGMA:-0.25}"
+        in compose_text
+    )
     assert '--redis.host "${REDIS_HOST}"' in submitter_text
     assert (
         '--deviation.signal.ttl.seconds "${CROSS_SOURCE_DEVIATION_SIGNAL_TTL_SECONDS}"'
@@ -476,333 +551,33 @@ def test_cross_source_deviation_signal_is_wired_to_flink_and_collector():
 
 
 def test_decision_quality_statistical_assumptions_are_explicitly_configured():
-    env_text = PLATFORM_ENV.read_text(encoding="utf-8")
     compose_text = COMPOSE.read_text(encoding="utf-8")
 
-    assert "DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT=30" in env_text
-    assert "DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS=10.0" in env_text
-    assert "DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS=20.0" in env_text
-    assert "DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT:" in compose_text
-    assert "DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS:" in compose_text
-    assert "DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS:" in compose_text
-
-
-def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
-    kustomization = (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
-    job = (K8S_BASE / "mysql-migration-job.yaml").read_text(encoding="utf-8")
-    migration_secret = (K8S_BASE / "mysql-migration-secret.yaml").read_text(
-        encoding="utf-8"
-    )
-    policy = (K8S_BASE / "network-policy.yaml").read_text(encoding="utf-8")
-    configmap = (K8S_BASE / "configmap.yaml").read_text(encoding="utf-8")
-    compose = COMPOSE.read_text(encoding="utf-8")
-    migrator_image = (ROOT / "docker/mysql/Dockerfile.migrator").read_text(
-        encoding="utf-8"
-    )
-    migration_readme = (ROOT / "docker/mysql/README.md").read_text(encoding="utf-8")
-    api_deployment = (K8S_BASE / "api-deployment.yaml").read_text(encoding="utf-8")
-    api_application = API_YML.read_text(encoding="utf-8")
-    schema_health = (
-        ROOT
-        / "crypto-api-service"
-        / "src"
-        / "main"
-        / "java"
-        / "com"
-        / "crypto"
-        / "api"
-        / "config"
-        / "MysqlSchemaHealthIndicator.java"
-    ).read_text(encoding="utf-8")
-    principal_script = (
-        ROOT / "docker/mysql/init/reconcile-app-principal.sh"
-    ).read_text(encoding="utf-8")
-    prod_overlay = (ROOT / "deploy/k8s/overlays/prod/kustomization.yaml").read_text(
-        encoding="utf-8"
-    )
-    prod_secret_deletions = (
-        ROOT / "deploy/k8s/overlays/prod/secret-delete-patch.yaml"
-    ).read_text(encoding="utf-8")
-
-    assert "- mysql-migration-secret.yaml" in kustomization
-    assert "- mysql-migration-job.yaml" in kustomization
-    assert "argocd.argoproj.io/hook: Sync" in job
-    assert 'argocd.argoproj.io/sync-wave: "-1"' in job
-    assert "BeforeHookCreation,HookSucceeded" in job
-    assert "image: crypto-mysql-migrator:1.0.0" in job
-    assert "name: crypto-migration-secrets" in job
-    assert "name: FLYWAY_URL" in job
-    assert "name: FLYWAY_USER" in job
-    assert "name: FLYWAY_PASSWORD" in job
-    assert "key: MYSQL_MIGRATION_USER" in job
-    assert "key: MYSQL_MIGRATION_PASSWORD" in job
-    assert 'argocd.argoproj.io/sync-wave: "-2"' in configmap
-    assert 'argocd.argoproj.io/sync-wave: "-2"' in migration_secret
-    assert 'MYSQL_MIGRATION_USER: ""' in migration_secret
-    assert 'MYSQL_MIGRATION_PASSWORD: ""' in migration_secret
-    assert "name: allow-mysql-migrator" in policy
-    assert "app: crypto-mysql-migrator" in policy
-    assert "port: 3306" in policy
-    assert "name: crypto-mysql-migrator" in prod_overlay
-    assert "- path: secret-delete-patch.yaml" in prod_overlay
-    assert "- path: secret-patch.yaml" not in prod_overlay
-    assert prod_secret_deletions.count("$patch: delete") == 2
-    assert "name: crypto-secrets" in prod_secret_deletions
-    assert "name: crypto-migration-secrets" in prod_secret_deletions
-
-    assert "dockerfile: docker/mysql/Dockerfile.migrator" in compose
-    assert "image: crypto-mysql-migrator:1.0.0" in compose
-    assert "mysql-principal-init:" in compose
-    assert "container_name: crypto-mysql-principal-init" in compose
     assert (
-        "mysql-principal-init:\n        condition: service_completed_successfully"
-        in compose
-    )
-    assert "FLYWAY_URL: jdbc:mysql://mysql:3306/crypto_analysis" in compose
-    assert (
-        "FLYWAY_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}"
-        in compose
+        "DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT: ${DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT:-30}"
+        in compose_text
     )
     assert (
-        "FLYWAY_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}"
-        in compose
-    )
-    assert "FLYWAY_USER: root" not in compose
-    assert "FLYWAY_PASSWORD: ${MYSQL_ROOT_PASSWORD}" not in compose
-    assert "MYSQL_ADMIN_PASSWORD: ${MYSQL_ROOT_PASSWORD}" in compose
-    assert (
-        "MYSQL_MIGRATION_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}"
-        in compose
+        "DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS: ${DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS:-10.0}"
+        in compose_text
     )
     assert (
-        "MYSQL_MIGRATION_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}"
-        in compose
-    )
-    assert "condition: service_completed_successfully" in compose
-    assert "FROM_BASE64" in principal_script
-    assert "QUOTE(@migration_password)" in principal_script
-    assert "CREATE USER IF NOT EXISTS '${mysql_migration_user}'@'%'" in principal_script
-    assert "ALTER USER '${mysql_migration_user}'@'%'" in principal_script
-    assert "GRANT ALL PRIVILEGES ON ${mysql_database}.*" in principal_script
-    assert "WITH GRANT OPTION" not in principal_script
-    assert "GRANT ALL PRIVILEGES ON *.*" not in principal_script
-    assert "QUOTE(@app_password)" in principal_script
-    assert "ALTER USER 'crypto_app'@'%'" in principal_script
-    assert "GRANT SELECT, INSERT, UPDATE, DELETE, EXECUTE" in principal_script
-    assert (
-        "flyway/flyway:13.2.0-alpine@"
-        "sha256:f3b8f682e55a0cde89a13ad432e27f9df75902da50bc9a205344475756936ae0"
-        in migrator_image
-    )
-    assert "FLYWAY_VALIDATE_MIGRATION_NAMING=true" in migrator_image
-    assert "FLYWAY_BASELINE_ON_MIGRATE=false" in migrator_image
-    assert "FLYWAY_CLEAN_DISABLED=true" in migrator_image
-    assert 'CMD ["migrate"]' in migrator_image
-    assert "Never enable `baselineOnMigrate`" in migration_readme
-    assert "Do not automate repair" in migration_readme
-    assert "path: /actuator/health/readiness" in api_deployment
-    assert "path: /actuator/health/liveness" in api_deployment
-    assert "include: readinessState,db,mysqlSchema" in api_application
-    # FR-13：API 需要 V20261104 的 backtest_jobs；低于它的迁移头不得就绪
-    assert "MINIMUM_COMPATIBLE_VERSION = 20261104L" in schema_health
-    assert "MINIMUM_COMPATIBLE_MINOR = 0L" in schema_health
-    assert "minor >= MINIMUM_COMPATIBLE_MINOR" in schema_health
-    assert "backtest_jobs_ready" in schema_health
-    assert "alert_outbox_ready" in schema_health
-    assert "alert_receipt_ready" in schema_health
-    assert "alert_optional_price_ready" in schema_health
-    assert "VERSION_PATTERN" in schema_health
-    assert "major > MINIMUM_COMPATIBLE_VERSION" in schema_health
-    assert "alert_view_ownership_ready" in schema_health
-    assert "cleanup_routine_ownership_ready" in schema_health
-    assert "schema_object_common_owner_ready" in schema_health
-    assert "expected-migration-definer" in schema_health
-    assert "BINARY DEFINER = BINARY ?" in schema_health
-    assert "BINARY object_owner = BINARY ?" in schema_health
-    assert "CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER" in configmap
-    assert (
-        "CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER" in api_deployment
-        or "envFrom:" in api_deployment
-    )
-    assert "schema_contract_mismatch" in schema_health
-    assert not (ROOT / "docker/mysql/run-migrations.sh").exists()
-
-
-def test_mysql_legacy_adoption_uses_frozen_snapshot_and_mysql_compatible_ddl():
-    fixture = (
-        ROOT
-        / "crypto-api-service"
-        / "src"
-        / "test"
-        / "resources"
-        / "db"
-        / "mysql"
-        / "legacy-20260807"
-        / "V20260807__released_schema.sql"
-    )
-    assert hashlib.sha256(fixture.read_bytes()).hexdigest() == (
-        "dc371a02b6c57dcdebf4a6593e844ae7de8cae3c264c7a7b4ad5f5e954c80cdf"
+        "DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS: ${DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS:-20.0}"
+        in compose_text
     )
 
-    migrations = "\n".join(
-        path.read_text(encoding="utf-8")
-        for path in sorted((ROOT / "docker" / "mysql" / "migrations").glob("V*.sql"))
-    )
-    assert "ADD COLUMN IF NOT EXISTS" not in migrations.upper()
-    assert "SIGNAL SQLSTATE '45000'" in migrations
-    assert "incompatible index: uk_paper_source_owner_run" in migrations
-    assert "incompatible training lease index" in migrations
 
-    definer_migration = (
-        ROOT
-        / "docker"
-        / "mysql"
-        / "migrations"
-        / "V20260811__normalize_schema_object_definers.sql"
-    ).read_text(encoding="utf-8")
-    assert definer_migration.count("DEFINER = CURRENT_USER") == 3
-    assert definer_migration.count("SQL SECURITY DEFINER") == 3
-    assert "DROP PROCEDURE IF EXISTS sp_cleanup_old_alerts" in definer_migration
-    assert "DROP PROCEDURE IF EXISTS sp_cleanup_storage_data" in definer_migration
-    assert definer_migration.count("SIGNAL SQLSTATE '45000'") == 2
-    assert "days IS NULL OR days < 1" in definer_migration
-    assert "p_alert_days IS NULL OR p_alert_days < 1" in definer_migration
-    assert "p_audit_days IS NULL OR p_audit_days < 1" in definer_migration
-    assert "p_backtest_days IS NULL OR p_backtest_days < 1" in definer_migration
-
-
-def test_mysql_legacy_adoption_requires_explicit_verified_snapshot_and_supports_dry_run():
-    script = ROOT / "deploy/scripts/Invoke-LegacyMysqlFlywayAdoption.ps1"
-    content = script.read_text(encoding="utf-8")
-    assert "UnversionedCumulative" not in content
-    assert "finally" in content and "$previousEnvironment" in content
-    assert "release-legacy-definers.sql" in content
-    assert content.index("$source --check") < content.index("-e $releaseSql")
-    runner = (ROOT / "deploy/scripts/java/LegacyMysqlFlywayAdoption.java").read_text(
-        encoding="utf-8"
-    )
-    assert 'baselineVersion.equals("20260807")' in runner
-    assert 'baselineVersion.equals("20260810.99")' not in runner
-    assert "flyway.info().applied().length != 0" in runner
-    release = (ROOT / "docker/mysql/adoption/release-legacy-definers.sql").read_text(
-        encoding="utf-8"
-    )
-    statements = [line for line in release.splitlines() if line.startswith("DROP ")]
-    assert statements == [
-        "DROP VIEW IF EXISTS v_unread_alerts_summary;",
-        "DROP PROCEDURE IF EXISTS sp_cleanup_old_alerts;",
-        "DROP PROCEDURE IF EXISTS sp_cleanup_storage_data;",
-    ]
-    pwsh = shutil.which("pwsh")
-    if not pwsh:
-        pytest.skip("PowerShell runtime unavailable")
-    fixture = (
-        ROOT
-        / "crypto-api-service/src/test/resources/db/mysql/legacy-20260807/V20260807__released_schema.sql"
-    )
-    args = [
-        pwsh,
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        str(script),
-        "-BackupPath",
-        str(fixture),
-    ]
-    refused = subprocess.run(args + ["-WhatIf"], capture_output=True, timeout=30)
-    assert refused.returncode != 0
-    dry_run = subprocess.run(
-        args + ["-VerifiedReleasedSnapshot", "-WhatIf"], capture_output=True, timeout=30
-    )
-    assert dry_run.returncode == 0, dry_run.stderr.decode(errors="replace")
-
-
-def test_alert_dedup_migration_is_self_contained_after_baseline_procedure_cleanup():
-    migration = (
-        ROOT / "docker/mysql/migrations/V20260901__alert_active_dedup_key.sql"
-    ).read_text(encoding="utf-8")
-    baseline = (
-        ROOT / "docker/mysql/migrations/B20260810_99__baseline_schema.sql"
-    ).read_text(encoding="utf-8")
-
-    assert "DROP PROCEDURE IF EXISTS sp_add_column_if_missing" in baseline
-    assert "DROP PROCEDURE IF EXISTS sp_add_index_if_missing" in baseline
-    assert "sp_add_column_if_missing" not in migration
-    assert "sp_add_index_if_missing" not in migration
-    assert "ALTER TABLE alert_records" in migration
-    assert "ADD COLUMN active_dedup_key" in migration
-    assert "ADD UNIQUE KEY uk_alert_active_dedup" in migration
-
-
-def test_mysql_migration_versions_cannot_be_added_below_the_baseline_cutover():
-    migration_dir = ROOT / "docker" / "mysql" / "migrations"
-    immutable_cutover_files = {
-        "B20260810_99__baseline_schema.sql": (
-            "54c2d1016490f388f77394c669c2590011134b8ed5ec1bd4b7deff6b56536607"
-        ),
-        "V20260808__paper_trading_provenance.sql": (
-            "f47906303645b9df604d45e731e45e54a6e101f79467caea6430513b714f5ea8"
-        ),
-        "V20260809__model_training_run_lease.sql": (
-            "5eeee1d9877a49b2e981b4bc525c3bb9b6442050876dbb79cd62998fddf98ed1"
-        ),
-        "V20260810__model_training_lifecycle_deadline.sql": (
-            "30a3fff332e81e58de32e91441604dd433f55601e5bf247db34b03f4600cf6bc"
-        ),
-    }
-    frozen_legacy_versions = {
-        name for name in immutable_cutover_files if name.startswith("V")
-    }
-    versioned = {path.name for path in migration_dir.glob("V*.sql")}
-
-    def version_key(name: str) -> tuple[int, int]:
-        match = re.match(r"V(\d+)(?:_(\d+))?__", name)
-        assert match, f"invalid Flyway migration name: {name}"
-        return int(match.group(1)), int(match.group(2) or 0)
-
-    legacy_or_cutover = {
-        name for name in versioned if version_key(name) <= (20260810, 99)
-    }
-
-    assert legacy_or_cutover == frozen_legacy_versions
-    for name, expected_sha256 in immutable_cutover_files.items():
-        migration = migration_dir / name
-        assert migration.is_file(), name
-        assert hashlib.sha256(migration.read_bytes()).hexdigest() == expected_sha256, (
-            name
-        )
-
-
-def test_mysql_migration_job_security_contract_matches_ci_runtime_smoke():
-    job = yaml.safe_load(
-        (K8S_BASE / "mysql-migration-job.yaml").read_text(encoding="utf-8")
-    )
-    pod_spec = job["spec"]["template"]["spec"]
-    container = pod_spec["containers"][0]
-
-    assert pod_spec["automountServiceAccountToken"] is False
-    assert pod_spec["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
-    assert container["securityContext"] == {
-        "allowPrivilegeEscalation": False,
-        "capabilities": {"drop": ["ALL"]},
-        "readOnlyRootFilesystem": True,
-        "runAsNonRoot": True,
-        "runAsUser": 10001,
-    }
-    assert container["volumeMounts"] == [
-        {"name": "temporary-files", "mountPath": "/tmp"}
-    ]
-    assert pod_spec["volumes"] == [
-        {"name": "temporary-files", "emptyDir": {"sizeLimit": "32Mi"}}
-    ]
-
-
-def test_clickhouse_release_sql_uses_the_database_selected_by_the_migrator():
-    init_dir = ROOT / "docker" / "clickhouse" / "init"
-    for migration in init_dir.glob("schema-*.sql"):
-        sql = migration.read_text(encoding="utf-8")
-        assert not re.search(r"(?im)^\s*(?:USE|CREATE DATABASE)\b", sql), migration.name
-        assert not re.search(r"\bcrypto_data\.", sql), migration.name
+def test_database_servers_bootstrap_before_docker_consumers_start():
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    for store, path in (
+        ("mysql", "docker/mysql/init"),
+        ("clickhouse", "docker/clickhouse/init"),
+        ("postgres", "docker/postgres/init"),
+    ):
+        assert any(path in mount for mount in services[store]["volumes"])
+        assert services["crypto-api"]["depends_on"][store]["condition"] == "service_healthy"
+    assert not {"mysql-migrator", "mysql-principal-init", "clickhouse-migrator"} & services.keys()
+    assert "mysql-migration" not in (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
 
 
 def test_production_release_is_digest_pinned_and_argocd_consumes_the_committed_bundle():
@@ -819,7 +594,6 @@ def test_production_release_is_digest_pinned_and_argocd_consumes_the_committed_b
         "crypto-collector": "${CRYPTO_COLLECTOR_IMAGE_DIGEST}",
         "crypto-frontend": "${CRYPTO_FRONTEND_IMAGE_DIGEST}",
         "crypto-cognition-py": "${CRYPTO_COGNITION_PY_IMAGE_DIGEST}",
-        "crypto-mysql-migrator": "${CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST}",
     }
     parsed_overlay = yaml.safe_load(prod_overlay)
     assert {
@@ -865,9 +639,6 @@ def test_production_secrets_are_materialized_only_in_memory_with_explicit_apply(
     )
     application_secret = yaml.safe_load(
         (K8S_BASE / "secret.yaml").read_text(encoding="utf-8")
-    )
-    migration_secret = yaml.safe_load(
-        (K8S_BASE / "mysql-migration-secret.yaml").read_text(encoding="utf-8")
     )
     api_deployment = yaml.safe_load(
         (K8S_BASE / "api-deployment.yaml").read_text(encoding="utf-8")
@@ -920,7 +691,6 @@ def test_production_secrets_are_materialized_only_in_memory_with_explicit_apply(
     assert set(application_secret["stringData"]) == (
         ordered_map_keys("applicationValues") | optional_keys | rotation_keys
     )
-    assert set(migration_secret["stringData"]) == ordered_map_keys("migrationValues")
     assert (
         "COGNITION_CASELIB_DATASOURCE_PASSWORD" not in application_secret["stringData"]
     )
@@ -997,9 +767,6 @@ def test_production_secrets_are_materialized_only_in_memory_with_explicit_apply(
     assert "argocd.argoproj.io/sync-options: Prune=false" not in (
         K8S_BASE / "secret.yaml"
     ).read_text(encoding="utf-8")
-    assert "argocd.argoproj.io/sync-options: Prune=false" not in (
-        K8S_BASE / "mysql-migration-secret.yaml"
-    ).read_text(encoding="utf-8")
 
     for channel, flag in (
         ("Webhook", "ALERT_WEBHOOK_ENABLED"),
@@ -1050,44 +817,21 @@ def test_collector_symbol_mapping_uses_internal_service_token_without_admin_logi
     )
 
 
-def test_production_readiness_materializes_flyway_url_with_identity_verified_tls():
-    readiness = (ROOT / "deploy/scripts/Test-K8sProductionReadiness.ps1").read_text(
-        encoding="utf-8"
-    )
-    prod_config = (ROOT / "deploy/k8s/overlays/prod/configmap-patch.yaml").read_text(
-        encoding="utf-8"
-    )
+def test_chat_turn_budget_is_shared_by_api_and_sidecar():
+    key = "COGNITION_CHAT_TURN_TIMEOUT_MS"
+    data = yaml.safe_load((K8S_BASE / "configmap.yaml").read_text(encoding="utf-8"))["data"]
+    assert 0 < int(data[key]) <= 105_000
 
-    assert 'FLYWAY_URL: "${FLYWAY_URL}"' in prod_config
-    assert 'SPRING_DATASOURCE_URL: "${MYSQL_JDBC_URL}"' in prod_config
-    assert 'MYSQL_USE_SSL: "true"' in prod_config
-    assert '[string]$MysqlJdbcUrl = ""' in readiness
-    assert '[string]$FlywayUrl = ""' in readiness
-    assert 'EnvName "MYSQL_JDBC_URL"' in readiness
-    assert 'EnvName "FLYWAY_URL"' in readiness
-    assert 'Test-MysqlJdbcUrl -Name "MYSQL_JDBC_URL"' in readiness
-    assert 'Test-MysqlJdbcUrl -Name "FLYWAY_URL"' in readiness
-    assert "must target the same host, port, and database" in readiness
-    assert "sslMode=VERIFY_IDENTITY" in readiness
-    assert "must not embed database credentials" in readiness
-    assert "must not disable or weaken TLS authentication" in readiness
-    assert "'${MYSQL_JDBC_URL}' = $resolved.MysqlJdbcUrl" in readiness
-    assert "'${FLYWAY_URL}' = $resolved.FlywayUrl" in readiness
-    assert "FlywayUrl = Get-MaskedFlywayUrl -Value $resolved.FlywayUrl" in readiness
-
-
-def test_documentation_has_no_deleted_mysql_init_schema_reference():
-    stale_reference = "docker/mysql/init/init.sql"
-    offenders = [
-        str(path.relative_to(ROOT))
-        for path in (ROOT / "docs").rglob("*.md")
-        if stale_reference in path.read_text(encoding="utf-8")
-    ]
-
-    assert not offenders, (
-        "documentation still points to deleted MySQL init schema: "
-        + ", ".join(offenders)
-    )
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    for service, deployment in (
+        ("crypto-api", "api-deployment.yaml"),
+        ("crypto-cognition-py", "cognition-py-deployment.yaml"),
+    ):
+        assert compose["services"][service]["environment"][key] == f"${{{key}:-{data[key]}}}"
+        resource = yaml.safe_load((K8S_BASE / deployment).read_text(encoding="utf-8"))
+        container = resource["spec"]["template"]["spec"]["containers"][0]
+        assert {"configMapRef": {"name": "crypto-config"}} in container["envFrom"]
+        assert key not in {entry["name"] for entry in container.get("env", [])}
 
 
 def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_networking():
@@ -1112,8 +856,14 @@ def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_ne
     assert "readOnlyRootFilesystem: true" in deployment
     assert "allowPrivilegeEscalation: false" in deployment
     assert "path: /health" in deployment
-    assert "http://127.0.0.1:8090/ready" in deployment
-    assert "X-Internal-Token: ${COGNITION_PY_INTERNAL_TOKEN}" in deployment
+    container = _deployment_container(K8S_BASE / "cognition-py-deployment.yaml")
+    token = next(
+        entry for entry in container["env"] if entry["name"] == "COGNITION_PY_INTERNAL_TOKEN"
+    )
+    assert token["valueFrom"]["secretKeyRef"] == {
+        "name": "crypto-secrets",
+        "key": "COGNITION_PY_INTERNAL_TOKEN",
+    }
     assert "name: crypto-config" in deployment
     assert "name: crypto-secrets" in deployment
     assert "name: crypto-cognition-py" in service
@@ -1138,6 +888,64 @@ def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_ne
     )
 
 
+@pytest.mark.parametrize(
+    ("token", "status", "body", "exit_code"),
+    [
+        ("synthetic-token", 200, b'{"ready": true}', 0),
+        ("synthetic-token", 200, b'{"ready": false}', 1),
+        ("synthetic-token", 200, b'{"ready": "true"}', 1),
+        ("synthetic-token", 200, b'{"ready": 1}', 1),
+        ("synthetic-token", 200, b'[]', 1),
+        ("synthetic-token", 200, b'invalid JSON', 1),
+        ("synthetic-token", 200, OSError(), 1),
+        ("synthetic-token", 200, http.client.HTTPException(), 1),
+        ("synthetic-token", 302, b'{"ready": true}', 1),
+        ("synthetic-token", 401, b'{"ready": true}', 1),
+        (None, 200, b'{"ready": true}', 1),
+        ("", 200, b'{"ready": true}', 1),
+    ],
+)
+def test_cognition_sidecar_readiness_exec_keeps_token_on_loopback(
+    monkeypatch, token, status, body, exit_code
+):
+    container = _deployment_container(K8S_BASE / "cognition-py-deployment.yaml")
+    executable, flag, source = container["readinessProbe"]["exec"]["command"]
+    assert (executable, flag) == ("python", "-c")
+    if token is None:
+        monkeypatch.delenv("COGNITION_PY_INTERNAL_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("COGNITION_PY_INTERNAL_TOKEN", token)
+    response = Mock(spec=http.client.HTTPResponse, status=status)
+    response.getheader.return_value = "http://127.0.0.1:1024/would-leak"
+    if isinstance(body, Exception):
+        response.read.side_effect = body
+    else:
+        response.read.return_value = body
+    connection = Mock(spec=http.client.HTTPConnection)
+    connection.getresponse.return_value = response
+    connect = Mock(return_value=connection)
+    monkeypatch.setattr(http.client, "HTTPConnection", connect)
+
+    with pytest.raises(SystemExit) as result:
+        exec(compile(source, "<cognition-py readiness>", "exec"), {})
+    assert result.value.code == exit_code
+
+    if not token:
+        connect.assert_not_called()
+        return
+    connect.assert_called_once_with("127.0.0.1", 8090, timeout=4)
+    connection.request.assert_called_once_with(
+        "GET", "/ready", headers={"X-Internal-Token": token}
+    )
+    connection.getresponse.assert_called_once_with()
+    connection.close.assert_called_once_with()
+    if status == 200:
+        response.read.assert_called_once_with()
+    else:
+        response.read.assert_not_called()
+        response.getheader.assert_not_called()
+
+
 def test_stage_replica_targets_fit_within_hpa_bounds():
     """stage 副本目标必须落在 HPA 范围内，并保持 API 单副本 broker 门禁。"""
     kustomization = (STAGE_OVERLAY / "kustomization.yaml").read_text(encoding="utf-8")
@@ -1156,11 +964,159 @@ def test_stage_replica_targets_fit_within_hpa_bounds():
         assert min_replicas <= desired_replicas <= max_replicas
 
 
+def test_k8s_public_gateway_routes_cover_public_api_families():
+    gateway = yaml.safe_load((K8S_BASE / "gateway.yaml").read_text(encoding="utf-8"))
+    gateway_class = yaml.safe_load(
+        (K8S_BASE.parent / "platform/gatewayclass.yaml").read_text(encoding="utf-8")
+    )
+    routes = {
+        route["metadata"]["name"]: route["spec"]
+        for route in yaml.safe_load_all(
+            (K8S_BASE / "http-routes.yaml").read_text(encoding="utf-8")
+        )
+    }
+    stream_policy = yaml.safe_load(
+        (K8S_BASE / "stream-timeouts.yaml").read_text(encoding="utf-8")
+    )
+    api_service = yaml.safe_load((K8S_BASE / "api-service.yaml").read_text(encoding="utf-8"))
+    frontend_service = yaml.safe_load(
+        (K8S_BASE / "frontend-service.yaml").read_text(encoding="utf-8")
+    )
+    java_source = ROOT / "crypto-api-service/src/main/java/com/crypto/api"
+    mapping = re.compile(
+        r'(?m)^\s*@(?:Request|Get|Post|Put|Patch|Delete)Mapping\(\s*'
+        r'(?:(?:value|path)\s*=\s*)?"/api/([a-z][a-z-]*)(?=[/"])'
+    )
+    public_families = {
+        f"/api/{family}"
+        for source in java_source.rglob("*Controller.java")
+        for family in mapping.findall(source.read_text(encoding="utf-8"))
+        if family != "internal"
+    }
+    assert public_families
+
+    listeners = {listener["name"]: listener for listener in gateway["spec"]["listeners"]}
+    assert gateway["spec"]["gatewayClassName"] == gateway_class["metadata"]["name"]
+    assert gateway_class["spec"]["controllerName"] == "gateway.envoyproxy.io/gatewayclass-controller"
+    assert (listeners["http"]["protocol"], listeners["http"]["port"]) == ("HTTP", 80)
+    assert (listeners["https"]["protocol"], listeners["https"]["port"]) == ("HTTPS", 443)
+    assert listeners["https"]["tls"]["mode"] == "Terminate"
+    assert all(
+        listener["allowedRoutes"]["namespaces"]["from"] == "Same"
+        for listener in listeners.values()
+    )
+    gateway_name = gateway["metadata"]["name"]
+    assert set(routes) == {"crypto-api", "crypto-streams", "crypto-frontend", "crypto-https-redirect"}
+    for name, spec in routes.items():
+        listener = "http" if name == "crypto-https-redirect" else "https"
+        assert spec["parentRefs"] == [{"name": gateway_name, "sectionName": listener}]
+    assert routes["crypto-https-redirect"]["rules"] == [
+        {"filters": [{"type": "RequestRedirect", "requestRedirect": {"scheme": "https", "statusCode": 308}}]}
+    ]
+
+    api_backend = {
+        "name": api_service["metadata"]["name"],
+        "port": api_service["spec"]["ports"][0]["port"],
+    }
+    frontend_backend = {
+        "name": frontend_service["metadata"]["name"],
+        "port": frontend_service["spec"]["ports"][0]["port"],
+    }
+    public_rules = routes["crypto-api"]["rules"]
+    matches = [match["path"] for rule in public_rules for match in rule["matches"]]
+    assert len(matches) == len(public_families)
+    assert {path["value"] for path in matches} == public_families
+    assert all(path["type"] == "PathPrefix" for path in matches)
+    assert all(rule["backendRefs"] == [api_backend] for rule in public_rules)
+    assert all(rule["timeouts"]["request"] == "0s" for rule in public_rules)
+    assert routes["crypto-streams"]["rules"] == [
+        {
+            "matches": [
+                {"path": {"type": "PathPrefix", "value": "/ws"}},
+                {"path": {"type": "Exact", "value": "/api/cognition/chat/stream"}, "method": "POST"},
+            ],
+            "timeouts": {"request": "0s"},
+            "backendRefs": [api_backend],
+        }
+    ]
+    targets = stream_policy["spec"]["targetRefs"]
+    assert all(
+        item["group"] == "gateway.networking.k8s.io" and item["kind"] == "HTTPRoute"
+        for item in targets
+    )
+    assert {item["name"] for item in targets} == routes.keys() - {"crypto-https-redirect"}
+    assert stream_policy["spec"]["timeout"]["http"]["streamIdleTimeout"] == "3600s"
+    assert routes["crypto-frontend"]["rules"] == [
+        {
+            "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
+            "timeouts": {"request": "0s"},
+            "backendRefs": [frontend_backend],
+        }
+    ]
+
+    namespace = yaml.safe_load(
+        (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
+    )["namespace"]
+    gateway_peer = {
+        "namespaceSelector": {
+            "matchLabels": {"kubernetes.io/metadata.name": "envoy-gateway-system"}
+        },
+        "podSelector": {
+            "matchLabels": {
+                "gateway.envoyproxy.io/owning-gateway-name": gateway_name,
+                "gateway.envoyproxy.io/owning-gateway-namespace": namespace,
+            }
+        },
+    }
+    policies = {
+        policy["metadata"]["name"]: policy["spec"]
+        for policy in yaml.safe_load_all(
+            (K8S_BASE / "network-policy.yaml").read_text(encoding="utf-8")
+        )
+    }
+    assert policies["allow-frontend"]["ingress"] == [
+        {
+            "from": [gateway_peer],
+            "ports": [{"protocol": "TCP", "port": frontend_service["spec"]["ports"][0]["targetPort"]}],
+        }
+    ]
+    assert policies["allow-acme-http01-solver"]["podSelector"]["matchLabels"] == {
+        "acme.cert-manager.io/http01-solver": "true"
+    }
+    assert policies["allow-acme-http01-solver"]["ingress"] == [
+        {"from": [gateway_peer], "ports": [{"protocol": "TCP", "port": 8089}]}
+    ]
+    api_ingress = policies["allow-api-service"]["ingress"]
+    assert api_ingress[0]["ports"] == [
+        {"protocol": "TCP", "port": api_service["spec"]["ports"][0]["targetPort"]}
+    ]
+    assert gateway_peer in api_ingress[0]["from"]
+    assert all(
+        {"podSelector": policies["allow-frontend"]["podSelector"]} not in rule.get("from", [])
+        for rule in api_ingress
+    )
+
+
+@pytest.mark.parametrize("environment", ["stage", "prod"])
+def test_k8s_gateway_certificate_matches_listener(environment):
+    overlay = K8S_BASE.parent / "overlays" / environment
+    kustomization = yaml.safe_load((overlay / "kustomization.yaml").read_text(encoding="utf-8"))
+    assert "certificate.yaml" in kustomization["resources"]
+    certificate = yaml.safe_load((overlay / "certificate.yaml").read_text(encoding="utf-8"))
+    changes = {
+        patch["path"]: patch["value"]
+        for patch in yaml.safe_load((overlay / "gateway-patch.yaml").read_text(encoding="utf-8"))
+    }
+    assert certificate["spec"]["dnsNames"] == [changes["/spec/listeners/1/hostname"]]
+    assert changes["/spec/listeners/0/hostname"] == changes["/spec/listeners/1/hostname"]
+    assert certificate["spec"]["secretName"] == changes["/spec/listeners/1/tls/certificateRefs/0/name"]
+    assert certificate["spec"]["issuerRef"]["kind"] == "ClusterIssuer"
+
+
 def test_stage_and_production_networking_are_explicit_and_production_like():
     configmap = yaml.safe_load(
         (K8S_BASE / "configmap.yaml").read_text(encoding="utf-8")
     )
-    ingress = yaml.safe_load((K8S_BASE / "ingress.yaml").read_text(encoding="utf-8"))
     policies = list(
         yaml.safe_load_all(
             (K8S_BASE / "network-policy.yaml").read_text(encoding="utf-8")
@@ -1190,23 +1146,31 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     )
     assert "SYMBOL_MAPPING_AUTH_URL" not in configmap["data"]
     assert "SYMBOL_MAPPING_AUTH_USERNAME" not in configmap["data"]
-    assert ingress["spec"]["ingressClassName"] == "nginx"
     guard = 'if ($uri ~* "^/api/internal(?:/|$)") {'
-    ingress_snippet = ingress["metadata"]["annotations"][
-        "nginx.ingress.kubernetes.io/configuration-snippet"
-    ]
     compose_proxy = (ROOT / "docker/nginx/nginx.conf").read_text(encoding="utf-8")
-    for config in (ingress_snippet, compose_proxy):
-        assert re.search(re.escape(guard) + r"\s*return 404;\s*}", config)
+    assert re.search(re.escape(guard) + r"\s*return 404;\s*}", compose_proxy)
 
     collector_policy = next(
         policy for policy in policies if policy["metadata"]["name"] == "allow-collector"
     )
+    api_policy = next(
+        policy for policy in policies if policy["metadata"]["name"] == "allow-api-service"
+    )
+    api_service = yaml.safe_load((K8S_BASE / "api-service.yaml").read_text(encoding="utf-8"))
+    api_port = api_service["spec"]["ports"][0]["targetPort"]
+    api_ports = [{"protocol": "TCP", "port": api_port}]
+    assert api_policy["spec"]["podSelector"] == {
+        "matchLabels": api_service["spec"]["selector"]
+    }
+    assert any(
+        {"podSelector": collector_policy["spec"]["podSelector"]} in rule["from"]
+        and rule["ports"] == api_ports
+        for rule in api_policy["spec"]["ingress"]
+    )
     collector_egress = collector_policy["spec"]["egress"]
     assert any(
-        rule.get("to", [{}])[0].get("podSelector", {}).get("matchLabels", {}).get("app")
-        == "crypto-api"
-        and {port["port"] for port in rule["ports"]} == {8080}
+        {"podSelector": api_policy["spec"]["podSelector"]} in rule.get("to", [])
+        and rule["ports"] == api_ports
         for rule in collector_egress
     )
     assert any(
@@ -1217,7 +1181,12 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
 
     assert stage_config["data"]["SPRING_PROFILES_ACTIVE"] == "prod"
     assert stage_config["data"]["ENV"] == "prod"
-    assert stage_secret_patch.count("$patch: delete") == 2
+    assert yaml.safe_load(stage_secret_patch) == {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": "crypto-secrets"},
+        "$patch": "delete",
+    }
     assert all("newTag" not in image and "digest" in image for image in stage["images"])
     assert {
         patch["path"] if isinstance(patch, dict) else patch
@@ -1227,7 +1196,7 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
         "secret-delete-patch.yaml",
         "collector-hpa-patch.yaml",
         "model-artifacts-pvc-patch.yaml",
-        "ingress-patch.yaml",
+        "gateway-patch.yaml",
         "external-mysql-egress-patch.yaml",
         "external-clickhouse-egress-patch.yaml",
         "external-redis-egress-patch.yaml",
@@ -1239,7 +1208,7 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     }
     assert {
         "model-artifacts-pvc-patch.yaml",
-        "ingress-patch.yaml",
+        "gateway-patch.yaml",
         "external-mysql-egress-patch.yaml",
         "external-clickhouse-egress-patch.yaml",
         "external-redis-egress-patch.yaml",
@@ -1267,6 +1236,28 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
         stage_config["data"]["KAFKA_BOOTSTRAP_SERVERS"]
         == "${STAGE_KAFKA_BOOTSTRAP_SERVERS}"
     )
+    trust_component = "../../components/postgres-trust"
+    assert trust_component in stage["components"] and trust_component in prod["components"]
+    trust_dir = ROOT / "deploy/k8s/components/postgres-trust"
+    trust_manifest = yaml.safe_load((trust_dir / "kustomization.yaml").read_text())
+    [trust_patch] = trust_manifest["patches"]
+    config, *workloads = yaml.safe_load_all((trust_dir / trust_patch["path"]).read_text())
+    assert config["kind"] == "ConfigMap" and config["metadata"]["name"] == "crypto-config"
+    assert {item["metadata"]["name"] for item in workloads} == {"crypto-api", "crypto-cognition-py"}
+    ca_file = PurePosixPath(config["data"]["PGSSLROOTCERT"])
+    assert ca_file.is_absolute()
+    for workload in workloads:
+        assert workload["kind"] == "Deployment"
+        spec = workload["spec"]["template"]["spec"]
+        [volume] = spec["volumes"]
+        [container] = spec["containers"]
+        [mount] = container["volumeMounts"]
+        assert container["name"] == workload["metadata"]["name"]
+        assert mount == {"name": volume["name"], "mountPath": str(ca_file.parent), "readOnly": True}
+        assert volume["configMap"] == {
+            "name": "crypto-postgres-trust",
+            "items": [{"key": "ca.crt", "path": ca_file.name}],
+        }
     for data in (stage_config["data"], prod_config):
         assert data["CLICKHOUSE_PORT"] == "8443"
         assert data["CLICKHOUSE_SECURE"] == "true"
@@ -1277,7 +1268,12 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
         assert data["REDIS_SSL_ENABLED"] == "true"
         assert data["KAFKA_SECURITY_PROTOCOL"] == "SSL"
         assert data["PG_SSLMODE"] == "verify-full"
-        assert "sslmode=verify-full" in data["COGNITION_CASELIB_DATASOURCE_URL"]
+        jdbc_url = data["COGNITION_CASELIB_DATASOURCE_URL"].removeprefix("jdbc:")
+        assert urlsplit(jdbc_url).netloc == f"{data['PG_HOST']}:{data['PG_PORT']}"
+        assert parse_qs(urlsplit(jdbc_url).query) == {
+            "sslmode": ["verify-full"],
+            "sslrootcert": [str(ca_file)],
+        }
     for overlay in ("stage", "prod"):
         overlay_dir = ROOT / "deploy/k8s/overlays" / overlay
         assert yaml.safe_load(
@@ -1315,25 +1311,25 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     assert "between /16 and /32" in readiness
     assert "invalid MySQL DNS hostname" in readiness
     assert "invalid MySQL TCP port" in readiness
-    assert "MYSQL_MIGRATION_DEFINER must contain" in readiness
+    assert "MYSQL_MIGRATION_DEFINER must identify a dedicated MySQL schema owner" in readiness
     assert "CLICKHOUSE_HOST" in readiness
     assert "REDIS_HOST" in readiness
     assert "KAFKA_BOOTSTRAP_SERVERS" in readiness
     assert "POSTGRES_HOST" in readiness
     assert readiness.count("EgressCidr") >= 5
-    dns_egress = [
-        rule
+    dns_egress = {
+        policy["metadata"]["name"]: rule
         for policy in policies
         for rule in policy["spec"].get("egress", [])
         if {port["port"] for port in rule.get("ports", [])} == {53}
-    ]
-    assert len(dns_egress) == 5
-    assert all(rule.get("to") for rule in dns_egress)
+    }
+    assert set(dns_egress) == {"allow-api-service", "allow-cognition-py", "allow-collector", "allow-frontend"}
+    assert all(rule.get("to") for rule in dns_egress.values())
     assert all(
         rule["to"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"]
         == "kube-system"
         and rule["to"][0]["podSelector"]["matchLabels"]["k8s-app"] == "kube-dns"
-        for rule in dns_egress
+        for rule in dns_egress.values()
     )
     assert "CRYPTO_INGRESS_HOST must be a non-placeholder" in readiness
     assert "MODEL_ARTIFACTS_RWX_STORAGE_CLASS must be an explicit" in readiness
@@ -1350,7 +1346,6 @@ def test_stage_and_production_networking_are_explicit_and_production_like():
     assert "function Assert-MysqlJdbcUrl" in stage_readiness
     assert "must set exactly one sslMode=VERIFY_IDENTITY" in stage_readiness
     assert "must not disable or weaken TLS authentication" in stage_readiness
-    assert "must target the same host, port, and database" in stage_readiness
     assert "-notmatch 'sslMode=VERIFY_IDENTITY'" not in stage_readiness
     stage_tokens = set(
         re.findall(
@@ -1384,7 +1379,7 @@ def test_mysql_mapped_entities_exist_in_the_schema_source_of_truth():
     """MyBatis 实体不能只有 mock 测试而没有真实建表定义。"""
     java_root = ROOT / "crypto-api-service" / "src" / "main" / "java"
     mysql_schema = (
-        ROOT / "docker" / "mysql" / "migrations" / "B20260810_99__baseline_schema.sql"
+        ROOT / "docker" / "mysql" / "init" / "schema.sql"
     ).read_text(encoding="utf-8")
     mapped_tables: dict[str, Path] = {}
 
@@ -1400,7 +1395,7 @@ def test_mysql_mapped_entities_exist_in_the_schema_source_of_truth():
         f"{table} ({path.relative_to(ROOT)})"
         for table, path in sorted(mapped_tables.items())
         if not re.search(
-            rf"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+`?{re.escape(table)}`?",
+            rf"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?{re.escape(table)}`?",
             mysql_schema,
             re.IGNORECASE,
         )
@@ -1463,14 +1458,8 @@ def _pipeline_alert(name: str) -> dict:
     raise AssertionError(f"pipeline-alerts.yml 缺少告警 {name}")
 
 
-def test_collector_lag_alert_fires_per_source_with_the_tag_the_collector_records():
-    # N-15：全局 P99 会被其余来源的低延迟平均掉，单个交易所积压看不到
-    processor = (
-        ROOT
-        / "crypto-collector/src/main/java/com/crypto/collector/service/TradeEventProcessor.java"
-    ).read_text(encoding="utf-8")
-    assert '"collector.event.time.lag.ms"' in processor
-    assert '.tag("source", key)' in processor
+def test_collector_lag_alert_uses_the_source_label_from_the_published_histogram():
+    # TradeEventProcessorTest 通过注册表核对每个来源实际记录的滞后。
     rule = _pipeline_alert("CollectorEventTimeLagHigh")
     assert "sum by (le, source)" in rule["expr"]
     assert "collector_event_time_lag_ms_bucket" in rule["expr"]
@@ -1505,9 +1494,10 @@ def test_compose_runs_java_services_with_an_explicit_profile_at_info_level():
 
 def test_only_nginx_can_publish_to_a_configurable_host_address():
     services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
-    assert services["crypto-frontend"]["ports"] == [
-        "${HOST_BIND_IP:-127.0.0.1}:38000:8080"
-    ]
+    frontend = services["crypto-frontend"]
+    assert not frontend.get("profiles")
+    assert frontend["restart"] == "unless-stopped"
+    assert frontend["ports"] == ["${HOST_BIND_IP:-127.0.0.1}:38000:8080"]
     for name, service in services.items():
         if name != "crypto-frontend":
             assert all(
@@ -1515,27 +1505,22 @@ def test_only_nginx_can_publish_to_a_configurable_host_address():
             ), name
 
 
-def test_sidecar_audit_write_failures_are_counted_and_alerted():
-    logger = (
-        ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/llm/call_logger.py"
-    ).read_text(encoding="utf-8")
-    assert "logger.debug(" not in logger
-    assert logger.count("record_llm_call_log_write_failure(") == 2
-    metrics = (
-        ROOT
-        / "crypto-cognition-py/src/crypto_cognition_sidecar/observability/metrics.py"
-    ).read_text(encoding="utf-8")
-    assert '"cognition_llm_call_log_write_failures"' in metrics
+def test_ops_diagnosis_archive_alert_is_independent_of_diagnosis_outcomes():
+    rule = _pipeline_alert("OpsDiagnosisArchiveDegraded")
+    assert rule["expr"] == (
+        "sum by (reason) (increase(cognition_ops_archive_degraded_total[15m])) > 0"
+    )
+    assert rule["labels"]["severity"] == "warning"
+    assert "for" not in rule
+
+
+def test_sidecar_audit_write_failure_alert_reads_the_published_counter():
+    # test_llm_call_log_write_failures.py 核对两种写入失败实际产生的日志级别与计数。
     rule = _pipeline_alert("LlmCallAuditWriteFailing")
     assert "cognition_llm_call_log_write_failures_total" in rule["expr"]
 
 
-def test_concentrated_login_failures_alert_reads_the_counter_the_api_registers():
-    # 审查 R-04：锁定按「账号 + 来源」后，同一账号来自多个来源的失败只告警不锁定，告警必须读到这个计数
-    limiter = (
-        ROOT
-        / "crypto-api-service/src/main/java/com/crypto/api/security/LoginAttemptLimiter.java"
-    ).read_text(encoding="utf-8")
-    assert 'Counter.builder("auth.login.account.failure.alerts")' in limiter
+def test_concentrated_login_failures_alert_reads_the_published_counter():
+    # LoginAttemptLimiterTest 执行记录分支，核对阈值前后实际计数。
     rule = _pipeline_alert("LoginFailuresConcentratedOnOneAccount")
     assert "auth_login_account_failure_alerts_total" in rule["expr"]

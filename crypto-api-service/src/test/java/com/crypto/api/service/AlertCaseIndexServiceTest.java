@@ -14,6 +14,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -40,8 +41,8 @@ class AlertCaseIndexServiceTest {
     }
 
     @Test
-    @DisplayName("caseId 复用 alertId，字段映射完整（与 Why 召回同源）")
-    void shouldMapAlertToMarketEventWithAlertIdAsCaseId() {
+    @DisplayName("告警标识、归属和持久版本完整传入案例建档")
+    void shouldMapThePersistentAlertFactIdentity() {
         when(caseLibraryService.indexEvent(any())).thenReturn(true);
 
         service(true).indexResolvedAlertAsync(alert());
@@ -55,6 +56,10 @@ class AlertCaseIndexServiceTest {
         assertThat(event.getTriggerTime()).isEqualTo(LocalDateTime.of(2026, 7, 26, 10, 0));
         assertThat(event.getMessage()).isEqualTo("surge!");
         assertThat(event.getPayloadJson()).contains("\"score\":95");
+        assertThat(event.getCaseReference().tenantId()).isEqualTo(1);
+        assertThat(event.getCaseReference().eventId()).isEqualTo("alert-abc-1");
+        assertThat(event.getCaseReference().eventRevision()).isEqualTo(3);
+        assertThat(event.getCaseOwnerId()).isEqualTo(7);
     }
 
     @Test
@@ -76,30 +81,50 @@ class AlertCaseIndexServiceTest {
     }
 
     @Test
-    @DisplayName("alertId 缺失时回落 alert-{id}；triggerTime 缺失则放弃")
-    void shouldFallBackToRowIdAndRejectMissingTriggerTime() {
-        when(caseLibraryService.indexEvent(any())).thenReturn(true);
+    @DisplayName("缺少原告警标识、版本或触发时间时，不猜造案例身份")
+    void shouldRejectMissingPersistentFactsWithoutAffectingResolve() {
         AlertRecordPO noAlertId = alert();
         noAlertId.setAlertId(null);
         noAlertId.setId(77L);
 
         service(true).indexResolvedAlertAsync(noAlertId);
 
-        ArgumentCaptor<MarketEvent> captor = ArgumentCaptor.forClass(MarketEvent.class);
-        verify(caseLibraryService).indexEvent(captor.capture());
-        assertThat(captor.getValue().getEventId()).isEqualTo("alert-77");
-
         AlertRecordPO noTime = alert();
         noTime.setTriggerTime(null);
         service(true).indexResolvedAlertAsync(noTime);
-        // 仍只有上面那一次调用
-        verify(caseLibraryService).indexEvent(any());
+        AlertRecordPO noVersion = alert();
+        noVersion.setDedupCount(null);
+        service(true).indexResolvedAlertAsync(noVersion);
+        verifyNoInteractions(caseLibraryService);
+    }
+
+    @Test
+    void queuedIndexOwnsTheSnapshotCapturedBeforeDispatch() {
+        var queued = new AtomicReference<Runnable>();
+        var service = new AlertCaseIndexService(caseLibraryService, queued::set, objectMapper, true);
+        var record = alert();
+        service.indexResolvedAlertAsync(record);
+        record.setDedupCount(4);
+        record.setUserId(99L);
+        record.setTriggerTime(record.getTriggerTime().plusMinutes(2));
+        record.setMetadata(Map.of("score", 1));
+        when(caseLibraryService.indexEvent(any())).thenReturn(true);
+        queued.get().run();
+        var event = ArgumentCaptor.forClass(MarketEvent.class);
+        verify(caseLibraryService).indexEvent(event.capture());
+        assertThat(event.getValue().getCaseReference().eventRevision()).isEqualTo(3);
+        assertThat(event.getValue().getCaseOwnerId()).isEqualTo(7);
+        assertThat(event.getValue().getTriggerTime()).isEqualTo(LocalDateTime.of(2026, 7, 26, 10, 0));
+        assertThat(event.getValue().getPayloadJson()).contains("\"score\":95");
     }
 
     private AlertRecordPO alert() {
         AlertRecordPO po = new AlertRecordPO();
         po.setId(1L);
         po.setAlertId("alert-abc-1");
+        po.setTenantId(1L);
+        po.setUserId(7L);
+        po.setDedupCount(3);
         po.setAlertType(AlertType.PRICE_SPIKE);
         po.setSymbol("BTC-USDT");
         po.setTriggerTime(LocalDateTime.of(2026, 7, 26, 10, 0));

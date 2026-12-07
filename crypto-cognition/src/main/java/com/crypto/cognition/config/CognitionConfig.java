@@ -1,9 +1,16 @@
 package com.crypto.cognition.config;
 
+import com.crypto.cognition.caselib.PostgresCaseReads;
+import com.crypto.cognition.caselib.PostgresReadSocketFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.postgresql.Driver;
+import org.postgresql.PGProperty;
 
+import java.util.Properties;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -51,13 +58,20 @@ public class CognitionConfig {
     @Bean(name = "pgDataSource")
     public javax.sql.DataSource pgDataSource(CognitionProperties properties) {
         CognitionProperties.PgDataSourceProperties ds = properties.getCaselib().getDatasource();
+        String socketFactory = PostgresReadSocketFactory.class.getName();
+        Properties urlOptions = Driver.parseURL(ds.getUrl(), new Properties());
+        if (urlOptions != null && PGProperty.SOCKET_FACTORY.isPresent(urlOptions)
+                && !socketFactory.equals(PGProperty.SOCKET_FACTORY.getOrDefault(urlOptions))) {
+            throw new IllegalArgumentException("案例库 JDBC URL 不能覆盖限时读取的 socketFactory");
+        }
         com.zaxxer.hikari.HikariConfig config = new com.zaxxer.hikari.HikariConfig();
         config.setJdbcUrl(ds.getUrl());
         config.setUsername(ds.getUsername());
         config.setPassword(ds.getPassword());
         config.setDriverClassName(ds.getDriverClassName());
+        config.addDataSourceProperty(PGProperty.SOCKET_FACTORY.getName(), socketFactory);
         // 限制连接池大小，避免消耗过多本地 PostgreSQL 资源
-        config.setMaximumPoolSize(5);
+        config.setMaximumPoolSize(ds.getMaximumPoolSize());
         config.setMinimumIdle(2);
         config.setConnectionTimeout(5000); // 5秒超时
         config.setIdleTimeout(600000); // 10分钟
@@ -71,8 +85,24 @@ public class CognitionConfig {
      * @return 实例化后的 JdbcTemplate
      */
     @Bean(name = "pgJdbcTemplate")
-    public org.springframework.jdbc.core.JdbcTemplate pgJdbcTemplate(
-            @org.springframework.beans.factory.annotation.Qualifier("pgDataSource") javax.sql.DataSource pgDataSource) {
-        return new org.springframework.jdbc.core.JdbcTemplate(pgDataSource);
+    public JdbcTemplate pgJdbcTemplate(
+            @Qualifier("pgDataSource") javax.sql.DataSource pgDataSource) {
+        return new JdbcTemplate(pgDataSource);
+    }
+
+    @Bean
+    public PostgresCaseReads postgresCaseReads(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc,
+                                               CognitionProperties properties) {
+        var datasource = properties.getCaselib().getDatasource();
+        int concurrency = datasource.getDeadlineReadConcurrency();
+        if (concurrency < 1 || concurrency >= datasource.getMaximumPoolSize()) {
+            throw new IllegalArgumentException("案例限时读取并发须为正数且小于 PostgreSQL 池容量");
+        }
+        var shutdownGrace = datasource.getDeadlineReadShutdownGrace();
+        if (shutdownGrace.isNegative() || shutdownGrace.isZero()) {
+            throw new IllegalArgumentException("案例限时读取停机等待须为正数");
+        }
+        return new PostgresCaseReads(jdbc, jdbc.getDataSource(), concurrency, shutdownGrace,
+                datasource.getDeadlineReadTransportGrace());
     }
 }

@@ -177,7 +177,12 @@ public class RuntimeLineageService {
         List<Map<String, Object>> nodes = new ArrayList<>(NODE_REGISTRY.size() + 16);
         Map<String, NodeRuntime> nodeRuntimeByName = new LinkedHashMap<>();
         Map<String, String> nodeNameByRuntimeRef = new LinkedHashMap<>();
-        for (NodeDefinition definition : NODE_REGISTRY) {
+        List<String> requiredFlinkJobs = context.requiredFlinkJobs();
+        for (NodeDefinition registered : NODE_REGISTRY) {
+            NodeDefinition definition = "JOB".equals(registered.kind()) && !registered.required()
+                    && requiredFlinkJobs.contains(registered.runtimeRef())
+                    ? jobNode(registered.name(), registered.runtimeRef(), true, registered.description())
+                    : registered;
             NodeRuntime runtime = evaluateNode(definition, context);
             nodeRuntimeByName.put(definition.name(), runtime);
             if (definition.runtimeRef() != null && !definition.runtimeRef().isBlank()) {
@@ -364,14 +369,14 @@ public class RuntimeLineageService {
             case "JOB" -> evaluateJobRuntime(definition, context);
             case "TABLE" -> evaluateTableRuntime(definition, context);
             case "API" -> evaluateApiRuntime(definition, context);
-            default -> new NodeRuntime("UNKNOWN", false, "Unsupported lineage node kind", 0L, -1L, 0.0d, -1L, "registry");
+            default -> new NodeRuntime("UNKNOWN", false, "Unsupported lineage node kind", 0L, -1L, null, -1L, "registry");
         };
     }
 
     private NodeRuntime inferSourceRuntime(NodeDefinition definition, RuntimeContext context) {
         KafkaTopicMonitorService.TopicSnapshot rawTopic = context.topicHealth().topics().get(KafkaTopics.CRYPTO_TRADES);
         if (rawTopic == null) {
-            return new NodeRuntime("MISSING", false, "raw topic snapshot missing", 0L, -1L, 0.0d, -1L, "topic-proxy");
+            return new NodeRuntime("MISSING", false, "raw topic snapshot missing", null, null, null, -1L, "topic-proxy");
         }
         String status = switch (rawTopic.status()) {
             case "RUNNING" -> "INFERRED";
@@ -395,7 +400,7 @@ public class RuntimeLineageService {
         KafkaTopicMonitorService.TopicSnapshot snapshot = context.topicHealth().topics().get(definition.runtimeRef());
         if (snapshot == null) {
             String status = definition.required() ? "MISSING" : "UNOBSERVED";
-            return new NodeRuntime(status, isHealthyStatus(status), "topic snapshot missing", 0L, -1L, 0.0d, -1L, "kafka-topic-monitor");
+            return new NodeRuntime(status, isHealthyStatus(status), "topic snapshot missing", null, null, null, -1L, "kafka-topic-monitor");
         }
         String reason = buildTopicReason(snapshot);
         return new NodeRuntime(
@@ -418,31 +423,39 @@ public class RuntimeLineageService {
                 .orElse(null);
 
         List<String> runningRequiredJobs = toStringList(context.flinkStats().get("runningRequiredJobs"));
-        Map<String, Long> checkpointTimes = toLongMap(context.flinkStats().get("requiredJobLastCheckpointTimes"));
-        Map<String, Long> checkpointCounts = toLongMap(context.flinkStats().get("requiredJobCheckpointCounts"));
+        Object checkpointTimes = context.flinkStats().get("requiredJobLastCheckpointTimes");
+        Object checkpointCounts = context.flinkStats().get("requiredJobCheckpointCounts");
 
         if (matchedJob == null) {
             String status = definition.required() ? "MISSING" : "STOPPED";
             String reason = definition.required()
                     ? "required flink job not running"
                     : "optional flink job currently not running";
-            return new NodeRuntime(status, isHealthyStatus(status), reason, 0L, -1L, 0.0d, -1L, "flink-monitor");
+            return new NodeRuntime(status, isHealthyStatus(status), reason, 0L, -1L, null, -1L, "flink-monitor");
         }
 
         String rawStatus = String.valueOf(matchedJob.getOrDefault("status", "UNKNOWN")).toUpperCase(Locale.ROOT);
         String status = mapFlinkState(rawStatus);
-        long checkpointTime = MonitoringUtils.toLong(checkpointTimes.get(definition.runtimeRef()));
-        long checkpointAge = checkpointTime > 0L ? Math.max(context.now() - checkpointTime, 0L) : -1L;
-        long checkpointCount = MonitoringUtils.toLong(checkpointCounts.get(definition.runtimeRef()));
-        double throughput = MonitoringUtils.toDouble(matchedJob.get("recordsPerSecond"));
+        Long checkpointCount = checkpointCounts instanceof Map<?, ?> counts
+                ? FlinkMonitorService.checkpointCount(counts.get(definition.runtimeRef())) : null;
+        long checkpointEvaluatedAt = System.currentTimeMillis();
+        Long checkpointTime = checkpointCount != null && checkpointCount > 0L && checkpointTimes instanceof Map<?, ?> times
+                ? FlinkMonitorService.checkpointTime(times.get(definition.runtimeRef()), checkpointEvaluatedAt) : null;
+        long checkpointAge = checkpointTime == null ? -1L : checkpointEvaluatedAt - checkpointTime;
         String reason = "jobStatus=" + rawStatus;
 
         if (definition.required() && !runningRequiredJobs.contains(definition.runtimeRef())) {
             status = "MISSING";
             reason = "required flink job missing";
-        } else if (definition.required() && checkpointCount <= 0L) {
+        } else if (definition.required() && checkpointCount == null) {
+            status = "DEGRADED";
+            reason = "checkpointCount=UNKNOWN";
+        } else if (definition.required() && checkpointCount == 0L) {
             status = "DEGRADED";
             reason = "checkpointCount=0";
+        } else if (definition.required() && checkpointTime == null) {
+            status = "DEGRADED";
+            reason = "checkpointTime=UNKNOWN";
         } else if (definition.required() && checkpointAge > ReleaseGateService.MAX_CHECKPOINT_AGE_MS) {
             status = "DEGRADED";
             reason = "checkpoint stale: " + checkpointAge + "ms";
@@ -453,8 +466,8 @@ public class RuntimeLineageService {
                 isHealthyStatus(status),
                 reason,
                 checkpointTime,
-                checkpointAge,
-                throughput,
+                checkpointTime == null ? null : checkpointAge,
+                null,
                 -1L,
                 "flink-monitor"
         );
@@ -464,14 +477,15 @@ public class RuntimeLineageService {
         LatencyMonitorService.LatencySnapshot freshness = context.latencySnapshots().get(definition.runtimeRef());
         if (freshness != null) {
             String status = mapFreshnessStatus(freshness.status());
+            long lagSeconds = freshness.lagSeconds() == null ? -1L : freshness.lagSeconds();
             return new NodeRuntime(
                     status,
                     isHealthyStatus(status),
-                    "lagSeconds=" + freshness.lagSeconds(),
+                    freshness.lagSeconds() == null ? "freshness=" + freshness.status() : "lagSeconds=" + lagSeconds,
                     freshness.lastDataTime() == null ? 0L : freshness.lastDataTime().toEpochMilli(),
-                    freshness.lagSeconds() >= 0 ? freshness.lagSeconds() * 1000L : -1L,
-                    0.0d,
-                    freshness.lagSeconds(),
+                    lagSeconds >= 0 ? lagSeconds * 1000L : -1L,
+                    null,
+                    lagSeconds,
                     "latency-monitor"
             );
         }
@@ -482,7 +496,7 @@ public class RuntimeLineageService {
             String reason = snapshot == null || snapshot.rows() <= 0L
                     ? "table has no data yet"
                     : "table freshness timestamp unavailable";
-            return new NodeRuntime(status, isHealthyStatus(status), reason, 0L, -1L, 0.0d, -1L, "storage-stats");
+            return new NodeRuntime(status, isHealthyStatus(status), reason, 0L, -1L, null, -1L, "storage-stats");
         }
 
         long lastSeen = MonitoringUtils.toEpochMillis(snapshot.lastWriteTime());
@@ -499,7 +513,7 @@ public class RuntimeLineageService {
                 "rows=" + snapshot.rows(),
                 lastSeen,
                 ageMs,
-                0.0d,
+                null,
                 -1L,
                 "storage-stats"
         );
@@ -509,7 +523,7 @@ public class RuntimeLineageService {
         if ("WebSocket Push".equals(definition.name())) {
             KafkaTopicMonitorService.TopicSnapshot alertTopic = context.topicHealth().topics().get(KafkaTopics.CRYPTO_ALERTS);
             if (alertTopic == null) {
-                return new NodeRuntime("DEGRADED", false, "alerts topic snapshot missing", 0L, -1L, 0.0d, -1L, "topic-proxy");
+                return new NodeRuntime("DEGRADED", false, "alerts topic snapshot missing", null, null, null, -1L, "topic-proxy");
             }
             String status = switch (alertTopic.status()) {
                 case "RUNNING" -> "INFERRED";
@@ -527,7 +541,7 @@ public class RuntimeLineageService {
                     "topic-proxy"
             );
         }
-        return new NodeRuntime("RUNNING", true, "lineage endpoint is served by current API process", context.now(), 0L, 0.0d, -1L, "api-process");
+        return new NodeRuntime("RUNNING", true, "lineage endpoint is served by current API process", context.now(), 0L, null, -1L, "api-process");
     }
 
     private Map<String, Object> toNodeView(NodeDefinition definition, NodeRuntime runtime) {
@@ -542,9 +556,13 @@ public class RuntimeLineageService {
         node.put("description", definition.description());
         node.put("runtimeSource", runtime.runtimeSource());
         node.put("reason", runtime.reason());
-        node.put("lastSeenTime", runtime.lastSeenTime());
-        node.put("lastSeenAgeMs", runtime.lastSeenAgeMs());
-        if (runtime.throughputPerSecond() > 0.0d) {
+        if (runtime.lastSeenTime() != null) {
+            node.put("lastSeenTime", runtime.lastSeenTime());
+        }
+        if (runtime.lastSeenAgeMs() != null) {
+            node.put("lastSeenAgeMs", runtime.lastSeenAgeMs());
+        }
+        if (runtime.throughputPerSecond() != null) {
             node.put("throughputPerSecond", runtime.throughputPerSecond());
         }
         if (runtime.lagSeconds() >= 0L) {
@@ -588,7 +606,7 @@ public class RuntimeLineageService {
         if (snapshot.producer() != null && !snapshot.producer().isBlank()) {
             return "producer=" + snapshot.producer();
         }
-        if (snapshot.lastMessageAgeMs() >= 0L) {
+        if (snapshot.lastMessageAgeMs() != null) {
             return "lastMessageAgeMs=" + snapshot.lastMessageAgeMs();
         }
         return "topic=" + snapshot.topic();
@@ -679,19 +697,6 @@ public class RuntimeLineageService {
             }
         }
         return results;
-    }
-
-    private Map<String, Long> toLongMap(Object value) {
-        if (!(value instanceof Map<?, ?> rawMap)) {
-            return Map.of();
-        }
-        Map<String, Long> result = new LinkedHashMap<>();
-        for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
-            if (entry.getKey() != null) {
-                result.put(String.valueOf(entry.getKey()), MonitoringUtils.toLong(entry.getValue()));
-            }
-        }
-        return result;
     }
 
     private static NodeDefinition sourceNode(String name, String description) {
@@ -879,9 +884,9 @@ public class RuntimeLineageService {
             String status,
             boolean healthy,
             String reason,
-            long lastSeenTime,
-            long lastSeenAgeMs,
-            double throughputPerSecond,
+            Long lastSeenTime,
+            Long lastSeenAgeMs,
+            Double throughputPerSecond,
             long lagSeconds,
             String runtimeSource
     ) {}

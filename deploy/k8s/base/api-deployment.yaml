@@ -3,7 +3,11 @@ kind: Deployment
 metadata:
   name: crypto-api
 spec:
-  replicas: 1  # Single-node baseline until scheduler singleton/distributed ownership are ready
+  replicas: 1
+  # API 的 STOMP 订阅绑定进程，升级时先终止旧实例。
+  strategy:
+    type: Recreate
+    rollingUpdate: null
   selector:
     matchLabels:
       app: crypto-api

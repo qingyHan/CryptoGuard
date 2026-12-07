@@ -1,9 +1,14 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.exception.ClickHouseQueryException;
+import com.crypto.common.constants.MarketDataTables;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.dao.DataRetrievalFailureException;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
@@ -36,7 +41,9 @@ public class StorageStatsRepository {
             "dws_kline_15m",
             "dws_kline_1h",
             "ads_feature_snapshot_1m",
+            MarketDataTables.FEATURE_PUBLICATIONS,
             "ads_model_signal_1m",
+            "ads_model_decision_publication",
             "ads_model_signal_active_1m",
             "ads_model_drift_1h",
             "ads_signal_outcome_eval_1m",
@@ -50,6 +57,11 @@ public class StorageStatsRepository {
             "ads_onchain_exchange_flow_1h");
 
     private static final Set<String> ALLOWED_TABLES = Set.of(
+            MarketDataTables.FEATURE_PUBLICATIONS,
+            "ads_model_decision_publication",
+            MarketDataTables.SOURCE_BINDING,
+            MarketDataTables.FEATURE_CURRENT,
+            "v_dws_kline_5m_current", "v_dws_kline_15m_current", "v_dws_kline_1h_current",
             "ads_model_active_decision",
             "trade_details",
             "kline_data",
@@ -116,16 +128,15 @@ public class StorageStatsRepository {
                 "WHERE active = 1 AND database = currentDatabase() AND table IN (" + placeholders + ") " +
                 "GROUP BY table";
         try {
-            return clickHouseJdbcTemplate.queryForList(sql, safeTables.toArray());
+            return validateStorageStats(clickHouseJdbcTemplate.queryForList(sql, safeTables.toArray()));
         } catch (Exception e) {
-            // 个别表损坏不应清零全部统计：批量失败时退化为逐表查询，
-            // 单表失败仅丢该表，其余表统计照常返回。
+            // 使用相同事实的逐表查询恢复批量查询；不能将部分结果当作完整统计。
             log.warn("批量存储统计失败，降级逐表查询: reason={}", failureReason(e));
             return queryTableStorageStatsPerTable(safeTables);
         }
     }
 
-    /** 逐表查询 fallback：隔离单表故障，保证整体存储统计可用。 */
+    /** 逐表查询仍有失败时明确失败，避免把缺失表的容量与行数计为零。 */
     private List<Map<String, Object>> queryTableStorageStatsPerTable(List<String> safeTables) {
         List<Map<String, Object>> results = new java.util.ArrayList<>();
         String perTableSql = "SELECT table, sum(bytes_on_disk) AS bytes_on_disk, sum(rows) AS rows, " +
@@ -135,9 +146,10 @@ public class StorageStatsRepository {
                 "GROUP BY table";
         for (String table : safeTables) {
             try {
-                results.addAll(clickHouseJdbcTemplate.queryForList(perTableSql, table));
+                results.addAll(validateStorageStats(clickHouseJdbcTemplate.queryForList(perTableSql, table)));
             } catch (Exception ex) {
-                log.warn("表 {} 存储统计查询失败（已跳过）: reason={}", table, failureReason(ex));
+                log.warn("表 {} 存储统计查询失败: reason={}", table, failureReason(ex));
+                throw new ClickHouseQueryException("queryTableStorageStats", ex);
             }
         }
         return results;
@@ -155,10 +167,10 @@ public class StorageStatsRepository {
                 " WHERE " + timeColumn + " >= ?";
         try {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, cutoff);
-            return count == null ? 0L : count;
+            return requireCount(count);
         } catch (Exception e) {
             log.debug("统计{}最近{}秒写入失败: reason={}", table, seconds, failureReason(e));
-            return 0L;
+            throw new ClickHouseQueryException("countRowsLastSeconds", e);
         }
     }
 
@@ -169,7 +181,8 @@ public class StorageStatsRepository {
         if (!isAllowedTable(table) || !isAllowedTimeColumn(table, timeColumn)) {
             return null;
         }
-        String sql = "SELECT max(" + timeColumn + ") FROM " + table;
+        String readTable = MarketDataTables.currentView(table).orElse(table);
+        String sql = "SELECT max(" + timeColumn + ") FROM " + readTable;
         try {
             LocalDateTime maxTime = clickHouseJdbcTemplate.queryForObject(sql, LocalDateTime.class);
             // ClickHouse DateTime 的空表聚合值是 Unix epoch，而不是 SQL NULL。
@@ -180,7 +193,7 @@ public class StorageStatsRepository {
             return maxTime;
         } catch (Exception e) {
             log.debug("查询{}最大时间失败: reason={}", table, failureReason(e));
-            return null;
+            throw new ClickHouseQueryException("queryMaxTime", e);
         }
     }
 
@@ -194,10 +207,10 @@ public class StorageStatsRepository {
         String sql = "SELECT count() FROM " + table + " WHERE " + timeColumn + " = ?";
         try {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, timestamp);
-            return count != null && count > 0L;
+            return requireCount(count) > 0L;
         } catch (Exception e) {
             log.debug("查询{}时间桶{}是否存在失败: reason={}", table, timestamp, failureReason(e));
-            return false;
+            throw new ClickHouseQueryException("existsRowAtTimestamp", e);
         }
     }
 
@@ -215,7 +228,7 @@ public class StorageStatsRepository {
             return clickHouseJdbcTemplate.queryForList(sql, String.class, table);
         } catch (Exception e) {
             log.warn("查询{}列信息失败: reason={}", table, failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryTableColumns", e);
         }
     }
 
@@ -231,10 +244,27 @@ public class StorageStatsRepository {
         try {
             String engine = clickHouseJdbcTemplate.queryForObject(sql, String.class, table);
             return engine == null ? "" : engine;
+        } catch (EmptyResultDataAccessException e) {
+            return "";
         } catch (Exception e) {
             log.warn("查询{}表引擎失败: reason={}", table, failureReason(e));
-            return "";
+            throw new ClickHouseQueryException("queryTableEngine", e);
         }
+    }
+
+    private static long requireCount(Long count) {
+        if (count == null || count < 0L) {
+            throw new DataRetrievalFailureException("Invalid ClickHouse count result");
+        }
+        return count;
+    }
+
+    private static List<Map<String, Object>> validateStorageStats(List<Map<String, Object>> rows) {
+        for (Map<String, Object> row : rows) {
+            requireCount(MonitoringUtils.toNullableLong(row.get("rows")));
+            requireCount(MonitoringUtils.toNullableLong(row.get("bytes_on_disk")));
+        }
+        return rows;
     }
 
     private boolean isAllowedTable(String table) {

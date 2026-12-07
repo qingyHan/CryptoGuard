@@ -12,6 +12,7 @@ import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.common.constants.RedisKeys;
+import com.crypto.common.monitoring.DqOutlierObservation;
 import com.crypto.common.utils.MonitoringUtils;
 import com.crypto.common.utils.SymbolUtils;
 import jakarta.validation.Valid;
@@ -30,6 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * 统一监控接口。
@@ -66,7 +68,7 @@ public class MonitorController {
         this.sourceHealthEvidenceService = sourceHealthEvidenceService;
     }
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     public void setAlertLatencyMetricsService(AlertLatencyMetricsService alertLatencyMetricsService) {
         this.alertLatencyMetricsService = alertLatencyMetricsService;
     }
@@ -74,7 +76,7 @@ public class MonitorController {
     @GetMapping("/latency")
     public ApiResponse<Map<String, Object>> latency() {
         Map<String, Object> data = new HashMap<>();
-        // 键不存在（采集端两分钟内无融合样本）时为未知，不能报成 0 ms（FR-49）。
+        // 键不存在（采集端两分钟内无融合样本）时为未知，不能报成 0 ms。
         data.put("sourceToFusedP95Ms",
                 MonitoringUtils.toNullableLong(redisTemplate.opsForValue().get("monitor:latency:source_to_fused:p95")));
         data.put("sourceToAlertP95Ms",
@@ -98,10 +100,12 @@ public class MonitorController {
     @GetMapping("/dq")
     public ApiResponse<Map<String, Object>> dq() {
         Map<String, Object> data = new HashMap<>();
-        // 采集端两分钟无评分时均值未知；缺失率/异常率键不存在时同样未知。均不以 0 代替（FR-48）。
+        // 均分、缺失率和离群率各自需要有效观测。
         Double avgScore = averageDqScore();
-        Double missingRate = MonitoringUtils.toNullableDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_MISSING_RATE));
-        Double outlierRate = MonitoringUtils.toNullableDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIER_RATE));
+        Double missingRate = sourceHealthEvidenceService.currentMissingRate();
+        var outlierObservation = DqOutlierObservation.fromFields(redisTemplate.opsForHash()
+                .multiGet(DqOutlierObservation.KEY, DqOutlierObservation.FIELDS));
+        Double outlierRate = outlierObservation == null ? null : outlierObservation.rate();
         Double coverage = missingRate == null ? null : Math.max(0.0, Math.min(1.0, 1.0 - missingRate));
         data.put("measured", avgScore != null);
         data.put("avgScore", avgScore);
@@ -293,8 +297,8 @@ public class MonitorController {
     }
 
     /**
-     * DQ 写操作的操作人取自认证主体（FR-29），请求体不再携带 operator；
-     * 原因必填，人工接管必须带工单（FR-46）。
+     * DQ 写操作的操作人取自认证主体，请求体不再携带 operator；
+     * 原因必填，人工接管必须带工单。
      */
     private static String authenticatedOperator() {
         String operator = CurrentUserContext.usernameOrDefault(null);

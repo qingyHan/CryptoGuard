@@ -1,5 +1,5 @@
 /**
- * api/queries.ts is the only file of a domain's api/ that pages may reach (through index.ts). Its
+ * A domain's query-option entries (api/queries.ts and api/*-queries.ts) are reached through index.ts. Their
  * exports are therefore a whitelist, not a blacklist of leaks:
  *  - a call to TanStack Query's `queryOptions` / `mutationOptions` / `infiniteQueryOptions`;
  *  - a function whose every return value is allowed;

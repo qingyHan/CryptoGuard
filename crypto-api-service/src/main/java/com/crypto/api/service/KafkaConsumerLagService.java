@@ -9,7 +9,7 @@ import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
@@ -23,12 +23,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 
 /**
- * 按消费组计算 Kafka 积压（N-12）。
- *
- * <p>此前 {@code consumerLag} 读取的 Redis 键 {@code monitor:kafka:consumer_lag} 没有任何写入方，
- * 接口恒报「积压 0」。这里以 broker 上各分区的最新位移减去消费组已提交位移计算：Flink 作业在
- * checkpoint 完成时提交位移，因此积压包含最多一个 checkpoint 周期内已处理但未提交的消息。
- * 读取失败时返回 {@code UNAVAILABLE} 与 null，而不是 0。</p>
+ * 按已有提交位移的消费组分区计算 Kafka 积压。Flink 在 checkpoint 完成后提交位移，
+ * 因此读数包含已处理但尚未提交的位移。缺测和读取失败分别返回 NO_OFFSETS 与 UNAVAILABLE。
  */
 @Slf4j
 @Service
@@ -56,7 +52,7 @@ public class KafkaConsumerLagService {
 
     @Autowired
     public KafkaConsumerLagService(KafkaProperties kafkaProperties) {
-        Admin created = Admin.create(kafkaProperties.buildAdminProperties(null));
+        Admin created = Admin.create(kafkaProperties.buildAdminProperties());
         this.admin = created;
         this.reader = new AdminOffsetsReader(created);
         this.clock = System::currentTimeMillis;
@@ -88,20 +84,27 @@ public class KafkaConsumerLagService {
                 committedByGroup.put(group, committed);
                 partitions.addAll(committed.keySet());
             }
-            Map<TopicPartition, Long> latest = partitions.isEmpty() ? Map.of() : reader.latest(partitions);
+            if (partitions.isEmpty()) {
+                return new LagSnapshot("NO_OFFSETS", null, Map.of(), now);
+            }
+            Map<TopicPartition, Long> latest = reader.latest(partitions);
             Map<String, Long> byGroup = new LinkedHashMap<>();
             long total = 0L;
             for (Map.Entry<String, Map<TopicPartition, Long>> entry : committedByGroup.entrySet()) {
+                if (entry.getValue().isEmpty()) {
+                    continue;
+                }
                 long groupLag = 0L;
                 for (Map.Entry<TopicPartition, Long> offset : entry.getValue().entrySet()) {
                     Long end = latest.get(offset.getKey());
-                    if (end == null) {
-                        throw new IllegalStateException("latest offset missing for " + offset.getKey());
+                    long committed = offset.getValue();
+                    if (end == null || committed < 0L || end < committed) {
+                        throw new IllegalStateException("Incomparable offsets for " + offset.getKey());
                     }
-                    groupLag += Math.max(0L, end - offset.getValue());
+                    groupLag = Math.addExact(groupLag, end - committed);
                 }
                 byGroup.put(entry.getKey(), groupLag);
-                total += groupLag;
+                total = Math.addExact(total, groupLag);
             }
             return new LagSnapshot("OBSERVED", total, byGroup, now);
         } catch (InterruptedException e) {

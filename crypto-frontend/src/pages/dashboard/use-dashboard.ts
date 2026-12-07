@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 
-import { alertQueries, type AlertBacklog, type AlertSummary } from '@/domains/alerts'
+import { alertQueries, unreadAlertCountQuery, type AlertBacklog, type AlertSummary } from '@/domains/alerts'
 import {
   marketQueries,
   useFusedQuote,
@@ -80,7 +80,7 @@ export function useDashboard(platform: Platform, symbol: string, interval: Candl
   const candles = useQuery(marketQueries.candles(platform, symbol, CANDLES, interval))
   const tickers = useQuery(marketQueries.tickers(platform, live))
   const backlog = useQuery(alertQueries.backlog(platform))
-  const unread = useQuery(alertQueries.unreadCount(platform))
+  const unread = useQuery(unreadAlertCountQuery(platform))
   const latest = useQuery(alertQueries.latest(platform, LATEST_ALERTS))
   const pipeline = useQuery(monitorQueries.pipeline(platform))
   const latency = useQuery(monitorQueries.latency(platform))

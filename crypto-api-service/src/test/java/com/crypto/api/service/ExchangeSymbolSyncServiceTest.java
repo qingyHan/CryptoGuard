@@ -35,7 +35,7 @@ class ExchangeSymbolSyncServiceTest {
     @Test
     void syncShouldMergeBinanceSymbolsAcrossRegionalEndpoints() {
         when(instrumentDimMapper.selectOne(any())).thenReturn(null);
-        when(instrumentDimMapper.insert(any())).thenReturn(1);
+        when(instrumentDimMapper.insert((InstrumentDim) any())).thenReturn(1);
 
         Map<String, ObjectNode> payloadByUrl = new LinkedHashMap<>();
         payloadByUrl.put("https://api.binance.us/api/v3/exchangeInfo", binancePayload(List.of(
@@ -81,7 +81,7 @@ class ExchangeSymbolSyncServiceTest {
         Map<?, ?> binanceDetail = (Map<?, ?>) detail.get("binance");
         String error = String.valueOf(binanceDetail.get("error"));
         Assertions.assertTrue(error.contains("all Binance exchangeInfo endpoints failed"));
-        verify(instrumentDimMapper, never()).insert(any());
+        verify(instrumentDimMapper, never()).insert((InstrumentDim) any());
     }
 
     private static ObjectNode symbol(String symbol, String baseAsset, String quoteAsset, String status) {

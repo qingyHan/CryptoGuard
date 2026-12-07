@@ -3,6 +3,10 @@ package com.crypto.api.config;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
+import org.springframework.validation.annotation.Validated;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 
 import java.util.List;
 
@@ -12,6 +16,7 @@ import java.util.List;
 @Data
 @Component
 @ConfigurationProperties(prefix = "crypto.model")
+@Validated
 public class ModelProperties {
 
     /**
@@ -37,7 +42,12 @@ public class ModelProperties {
     /**
      * 特征计算回看 K 线数量
      */
+    @Positive
     private int featureLookbackBars = 120;
+
+    /** 实时特征的最大年龄为 K 线周期加处理延迟，单位为毫秒。 */
+    @PositiveOrZero
+    private long featureProcessingDelayMs = 120_000L;
 
     /**
      * 漂移监控任务间隔（毫秒）
@@ -118,9 +128,9 @@ public class ModelProperties {
     private String featureVersion = "technical-1m";
 
     /**
-     * 特征快照周期。
+     * Java 特征快照发布周期，省略或空列表使用全部规范模型周期。
      */
-    private List<String> featureTimeframes = List.of("1m", "5m", "15m", "1h");
+    private List<String> featureTimeframes = ModelTimeframes.supported();
 
     /**
      * 监控币对
@@ -135,6 +145,21 @@ public class ModelProperties {
     private SignalThreshold signal = new SignalThreshold();
     private DriftThreshold drift = new DriftThreshold();
     private OutcomeThreshold outcome = new OutcomeThreshold();
+    @Valid
+    private Gate gate = new Gate();
+
+    @Data
+    public static class Gate {
+        private boolean refreshEnabled = true;
+        @Positive
+        private long refreshIntervalMs = 300000;
+        @Positive
+        private int lookbackHours = 72;
+        @Positive
+        private int scorecardLimit = 12;
+        @Positive
+        private int auditLimit = 50;
+    }
 
     @Data
     public static class Training {

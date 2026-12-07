@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import time
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from datetime import datetime
 from typing import Literal
 
@@ -42,9 +43,16 @@ from crypto_cognition_sidecar.agent.session_store import (
     RequestIdConflictError,
     SessionInvalidatedError,
     SessionTurnConflictError,
+    bounded_shielded_cleanup,
     get_session_store,
 )
 from crypto_cognition_sidecar.config import get_settings
+from crypto_cognition_sidecar.request_budget import (
+    DEADLINE_EXCEEDED_CODE,
+    RequestBudgetExpiredError,
+    current_budget,
+    remaining_budget,
+)
 
 logger = logging.getLogger("crypto_cognition_sidecar.api.routes.agent")
 router = APIRouter(prefix="/api/cognition/agent", tags=["agent"])
@@ -297,6 +305,7 @@ async def _run_persisted_chat(
     """
     store, session_id, title, claim = prepared or await _prepare_persisted_chat(req, owner)
     if claim.status == "COMPLETED":
+        remaining_budget()
         if claim.response is None:
             raise SessionInvalidatedError("chat_completed_response_invalid")
         return _validate_persisted_response(claim.response)
@@ -314,7 +323,16 @@ async def _run_persisted_chat(
             lease_lost,
         )
     )
+
+    async def fail_claim() -> None:
+        heartbeat_stop.set()
+        if not heartbeat.done():
+            heartbeat.cancel()
+        await asyncio.gather(heartbeat, return_exceptions=True)
+        await store.fail_turn(session_id, req.request_id, owner_token)
+
     try:
+        remaining_budget()
         await _run_with_lease_guard(
             store.update_session_metadata(
                 session_id,
@@ -326,7 +344,9 @@ async def _run_persisted_chat(
             ),
             lease_lost,
         )
+        remaining_budget()
         history = await store.get_history(session_id, owner, exclude_request_id=req.request_id)
+        remaining_budget()
         await store.add_message(
             session_id,
             "user",
@@ -365,9 +385,11 @@ async def _run_persisted_chat(
                 resp = await run_agent(checkpointer)
         else:
             resp = await run_agent()
+        remaining_budget()
         response_payload = _persisted_response_payload(resp)
         if before_complete is not None:
             await before_complete(resp)
+        remaining_budget()
         await _run_with_lease_guard(
             store.complete_turn(
                 session_id,
@@ -388,22 +410,14 @@ async def _run_persisted_chat(
         await heartbeat
         return resp
     except CheckpointUnavailableError as exc:
-        heartbeat_stop.set()
-        if not heartbeat.done():
-            heartbeat.cancel()
-        await asyncio.gather(heartbeat, return_exceptions=True)
-        await _bounded_shielded_cleanup(
-            store.fail_turn(session_id, req.request_id, owner_token),
+        await bounded_shielded_cleanup(
+            fail_claim(),
             description="Agent turn checkpoint failure cleanup",
         )
         raise HTTPException(status_code=503, detail="agent_checkpoint_unavailable") from exc
     except (Exception, asyncio.CancelledError):
-        heartbeat_stop.set()
-        if not heartbeat.done():
-            heartbeat.cancel()
-        await asyncio.gather(heartbeat, return_exceptions=True)
-        await _bounded_shielded_cleanup(
-            store.fail_turn(session_id, req.request_id, owner_token),
+        await bounded_shielded_cleanup(
+            fail_claim(),
             description="Agent turn failure cleanup",
         )
         raise
@@ -485,47 +499,20 @@ def _utf8_chunks(value: str, maximum_encoded_bytes: int = _SSE_CHUNK_TARGET):
         yield "".join(chunk)
 
 
-async def _bounded_shielded_cleanup(awaitable, *, description: str) -> None:
-    cleanup = asyncio.create_task(awaitable)
-    try:
-        await asyncio.wait_for(asyncio.shield(cleanup), timeout=10.0)
-    except asyncio.CancelledError as cancellation:
-        # cleanup 始终 shield；重复取消只累计到外层语义，不得中断账本回收。
-        current = asyncio.current_task()
-        deadline = asyncio.get_running_loop().time() + 10.0
-        try:
-            while not cleanup.done():
-                if current is not None:
-                    while current.cancelling():
-                        current.uncancel()
-                remaining = deadline - asyncio.get_running_loop().time()
-                if remaining <= 0:
-                    raise TimeoutError
-                try:
-                    await asyncio.wait_for(asyncio.shield(cleanup), timeout=remaining)
-                except asyncio.CancelledError:
-                    continue
-            await cleanup
-        except TimeoutError:
-            cleanup.cancel()
-            await asyncio.gather(cleanup, return_exceptions=True)
-            logger.error("%s timed out during cancellation", description)
-        except Exception:
-            logger.exception("%s failed during cancellation", description)
-        raise cancellation
-    except TimeoutError:
-        cleanup.cancel()
-        await asyncio.gather(cleanup, return_exceptions=True)
-        logger.error("%s timed out", description)
-    except Exception:
-        logger.exception("%s failed", description)
-
-
 class _ClaimedStreamingResponse(StreamingResponse):
     """响应退出时关闭生产者，响应体未启动时释放预占的turn。"""
 
-    def __init__(self, *args, on_unstarted_close, started: asyncio.Event, **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        body: AsyncGenerator[bytes],
+        *,
+        on_unstarted_close: Callable[[], Awaitable[None]],
+        started: asyncio.Event,
+        media_type: str,
+        headers: Mapping[str, str],
+    ) -> None:
+        super().__init__(body, media_type=media_type, headers=headers)
+        self._body = body
         self._on_unstarted_close = on_unstarted_close
         self._started = started
 
@@ -536,12 +523,12 @@ class _ClaimedStreamingResponse(StreamingResponse):
             with anyio.CancelScope(shield=True):
                 if self._started.is_set():
                     # ASGI 2.4发送失败发生在迭代器外部，必须主动关闭才能进入生产者finally。
-                    await _bounded_shielded_cleanup(
-                        self.body_iterator.aclose(),
+                    await bounded_shielded_cleanup(
+                        self._body.aclose(),
                         description="Agent stream body cleanup",
                     )
                 else:
-                    await _bounded_shielded_cleanup(
+                    await bounded_shielded_cleanup(
                         self._on_unstarted_close(),
                         description="Unstarted Agent stream claim cleanup",
                     )
@@ -557,6 +544,7 @@ async def stream_chat(req: AgentChatRequest, request: Request) -> StreamingRespo
     owner = _chat_owner(request, AgentPrincipalScope.CHAT, req.request_id)
     prepared = await _prepare_persisted_chat(req, owner)
     store, session_id, _, claim = prepared
+    budget = current_budget()
     event_queue: asyncio.Queue[tuple[str, dict] | None] = asyncio.Queue(maxsize=32)
     consumer_closed = asyncio.Event()
     body_started = asyncio.Event()
@@ -575,8 +563,8 @@ async def stream_chat(req: AgentChatRequest, request: Request) -> StreamingRespo
     async def publish(event_type: str, payload: dict) -> None:
         nonlocal sequence
         envelope = envelope_for(event_type, payload, sequence + 1)
-        sequence += 1
         await event_queue.put((event_type, envelope))
+        sequence += 1
 
     async def validate_terminal(response: AgentResponse) -> None:
         projected_sequence = sequence
@@ -592,9 +580,16 @@ async def stream_chat(req: AgentChatRequest, request: Request) -> StreamingRespo
 
     async def run_turn() -> None:
         try:
-            response = await _run_persisted_chat(
-                req, owner, publish, validate_terminal, prepared=prepared
-            )
+            timeout = asyncio.timeout_at(budget.monotonic_end if budget is not None else None)
+            try:
+                async with timeout:
+                    response = await _run_persisted_chat(
+                        req, owner, publish, validate_terminal, prepared=prepared
+                    )
+            except TimeoutError as exc:
+                if not timeout.expired():
+                    raise
+                raise RequestBudgetExpiredError(DEADLINE_EXCEEDED_CODE) from exc
             await publish_terminal(response)
             await publish(
                 "completed",
@@ -607,6 +602,11 @@ async def stream_chat(req: AgentChatRequest, request: Request) -> StreamingRespo
             if not consumer_closed.is_set():
                 await publish("cancelled", {"reason": "client_cancelled"})
             raise
+        except RequestBudgetExpiredError:
+            payload = {"code": 504, "reason": DEADLINE_EXCEEDED_CODE}
+            await publish("failed", payload)
+            await publish("error", payload)
+            await publish("done", {"reason": DEADLINE_EXCEEDED_CODE})
         except SessionInvalidatedError:
             await publish("failed", {"code": 409, "reason": "chat_session_invalidated"})
             await publish("error", {"code": 409, "reason": "chat_session_invalidated"})
@@ -625,7 +625,7 @@ async def stream_chat(req: AgentChatRequest, request: Request) -> StreamingRespo
             if not consumer_closed.is_set():
                 await event_queue.put(None)
 
-    async def event_generator():
+    async def event_generator() -> AsyncGenerator[bytes]:
         body_started.set()
         task = asyncio.create_task(run_turn())
         try:
@@ -650,7 +650,7 @@ async def stream_chat(req: AgentChatRequest, request: Request) -> StreamingRespo
 
             # ASGI断连的重复取消不能中断生产者的会话回收；清理仍受统一超时约束。
             with anyio.CancelScope(shield=True):
-                await _bounded_shielded_cleanup(
+                await bounded_shielded_cleanup(
                     cancel_and_join(), description="Agent stream producer cleanup"
                 )
 

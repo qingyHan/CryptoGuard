@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.validation.annotation.Validated;
 
 /**
- * 回测任务的并发与失联判定（FR-13）。
+ * 回测任务的并发与失联判定。
  *
  * <p>两层上限：本实例同时执行 {@code maxConcurrent} 个、排队 {@code queueCapacity} 个（线程池有界，满则 503）；
  * 每个用户进行中（排队或执行）的任务不超过 {@code maxActivePerUser} 个（跨实例按库计数，超出 429）。

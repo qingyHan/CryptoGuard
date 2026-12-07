@@ -1,6 +1,6 @@
 /**
  * A monitoring strategy (StrategyController): a type, the pairs it watches, its parameters and whether
- * it is on. The backend syncs strategies to the Flink engine; how often one fired is counted there.
+ * it is on. The strategy monitor records runtime evaluations separately from trigger statistics.
  */
 import { normalizeSymbol } from '@/domains/market/model'
 import { countIn, isRecord, momentIn, numberIn, textIn, type Fields } from '@/shared/lib/fields'
@@ -21,6 +21,46 @@ export interface Strategy {
    * strategy with problems even when it is on. Undefined when the backend does not say.
    */
   parameterProblems: readonly StrategyProblem[] | undefined
+  evaluation: StrategyEvaluation | undefined
+}
+
+interface StrategyEvaluation {
+  status: 'EVALUATED' | 'PARTIALLY_EVALUATED' | 'NOT_EVALUATED'
+  observedAt: number
+  validUntil: number
+  targetCount: number
+  evaluatedTargetCount: number
+  reasons: ReadonlyMap<string, number>
+}
+
+/** Unusable runtime data leaves the configuration readable. */
+function evaluationOf(raw: unknown, readAt: number): StrategyEvaluation | undefined {
+  if (!isRecord(raw) || !isRecord(raw['reasons'])) return undefined
+  if (typeof raw['observedAt'] !== 'string' || typeof raw['validUntil'] !== 'string') return undefined
+  const observedAt = momentIn(raw, 'observedAt')
+  const validUntil = momentIn(raw, 'validUntil')
+  if (observedAt === undefined || validUntil === undefined || observedAt > readAt || validUntil <= readAt) {
+    return undefined
+  }
+  const targetCount = countIn(raw, 'targetCount')
+  const evaluatedTargetCount = countIn(raw, 'evaluatedTargetCount')
+  if (targetCount === undefined || evaluatedTargetCount === undefined || evaluatedTargetCount > targetCount) {
+    return undefined
+  }
+  const status =
+    evaluatedTargetCount === 0
+      ? 'NOT_EVALUATED'
+      : evaluatedTargetCount === targetCount
+        ? 'EVALUATED'
+        : 'PARTIALLY_EVALUATED'
+  if (raw['status'] !== status) return undefined
+  const reasons = new Map<string, number>()
+  for (const reason of Object.keys(raw['reasons']).toSorted()) {
+    const count = countIn(raw['reasons'], reason)
+    if (count === undefined || count === 0) return undefined
+    reasons.set(reason, count)
+  }
+  return { status, observedAt, validUntil, targetCount, evaluatedTargetCount, reasons }
 }
 
 /** Parameters that are neither an object nor JSON text of one: the whole list is unreadable. */
@@ -60,22 +100,24 @@ export function symbolsOf(text: string | undefined): Strategy['symbols'] {
 const enabledOf = (value: unknown): boolean => value === true || value === 1 || value === '1'
 
 /** One strategy as the backend writes it (`StrategyConfigView`); a row without an id is not one. */
-function strategyFrom(fields: Fields): Strategy | undefined {
+function strategyFrom(fields: Fields, readAt?: number): Strategy | undefined {
   const id = numberIn(fields, 'id')
   if (id === undefined || !Number.isSafeInteger(id)) return undefined
+  const enabled = enabledOf(fields['enabled'])
   return {
     id,
     name: textIn(fields, 'strategyName') ?? `策略 ${String(id)}`,
     type: textIn(fields, 'strategyType') ?? '未知类型',
     symbols: symbolsOf(textIn(fields, 'symbols')),
     parameters: parametersOf(fields['parameters']),
-    enabled: enabledOf(fields['enabled']),
+    enabled,
     triggerCount: countIn(fields, 'triggerCount'),
     lastTriggerAt: momentIn(fields, 'lastTriggerTime'),
     description: textIn(fields, 'description'),
     parameterProblems: Array.isArray(fields['parameterProblems'])
       ? fields['parameterProblems'].map(problemOf)
       : undefined,
+    evaluation: enabled && readAt !== undefined ? evaluationOf(fields['evaluation'], readAt) : undefined,
   }
 }
 
@@ -87,7 +129,8 @@ export function strategiesFrom(data: unknown): Strategy[] {
       ? data['records']
       : undefined
   if (rows === undefined) throw new TypeError('The strategy list is not a list.')
-  return rows.flatMap((row: unknown) => (isRecord(row) ? (strategyFrom(row) ?? []) : []))
+  const readAt = Date.now()
+  return rows.flatMap((row: unknown) => (isRecord(row) ? (strategyFrom(row, readAt) ?? []) : []))
 }
 
 /** One strategy, answering a create or an update. */

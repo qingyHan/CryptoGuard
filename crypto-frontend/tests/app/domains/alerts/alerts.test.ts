@@ -3,8 +3,9 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createPlatform } from '@/app/platform'
-import { alertQueries, alertTypeText } from '@/domains/alerts'
-import { fetchAlertBacklog, fetchUnreadCount } from '@/domains/alerts/api/alerts-api'
+import { alertTypeText, unreadAlertCountQuery } from '@/domains/alerts'
+import { fetchAlertBacklog } from '@/domains/alerts/api/alerts-api'
+import { fetchUnreadCount } from '@/domains/alerts/api/unread-count'
 import { alertPageOf, pageTotalOf } from '@/domains/alerts/api/dto'
 import { ApiError, createHttpClient } from '@/shared/lib/http'
 import { createSession } from '@/shared/lib/session'
@@ -164,7 +165,8 @@ describe('unread count', () => {
     )
     const queryClient = new QueryClient()
     const platform = createPlatform(queryClient, { channel: null, locks: null })
-    const query = alertQueries.unreadCount(platform)
+    const query = unreadAlertCountQuery(platform)
+    expect(query.queryKey).toEqual(['alerts', 'unread-count'])
     const observer = new QueryObserver(queryClient, { ...query, refetchInterval: false })
     const stop = observer.subscribe(() => undefined)
     await vi.waitFor(() => expect(queryClient.getQueryData(query.queryKey)).toBe(3))

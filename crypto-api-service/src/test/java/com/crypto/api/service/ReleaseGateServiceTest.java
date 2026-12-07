@@ -7,11 +7,15 @@ import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.BacktestRunSchemaSupport;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.Instant;
@@ -27,11 +31,53 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class ReleaseGateServiceTest {
+
+    @Test
+    void appendOnlyMarketStorageRequiresItsConvergenceView() {
+        var fixture = healthyReleaseGate(Map.of());
+        when(fixture.repository().queryTableEngine("v_ads_feature_snapshot_current")).thenReturn("");
+
+        var result = fixture.service().evaluate().storageIdempotence();
+
+        assertFalse(result.ready());
+        assertFalse(result.tables().get("ads_feature_snapshot_1m").ready());
+    }
+
+    @Test
+    void checkpointGateKeepsUnknownCountsDistinctFromMeasuredZeroAndUnknownTime() {
+        var fixture = healthyReleaseGate(Map.of());
+        long now = System.currentTimeMillis();
+        Set<String> jobs = Set.of("Kline Aggregation Job", "Trade Ingest Job", "DWD ETL Job", "Feature Snapshot Job");
+        when(fixture.flinkMonitorService().getJobStats()).thenReturn(Map.of(
+                "status", "RUNNING",
+                "requiredJobs", jobs,
+                "runningRequiredJobs", jobs,
+                "requiredJobCheckpointCounts", Map.of(
+                        "Trade Ingest Job", 0L, "DWD ETL Job", 2L, "Feature Snapshot Job", 3L),
+                "requiredJobLastCheckpointTimes", Map.of(
+                        "DWD ETL Job", Long.MAX_VALUE,
+                        "Feature Snapshot Job", now - ReleaseGateService.MAX_CHECKPOINT_AGE_MS - 5_000L)));
+
+        var snapshot = fixture.service().evaluate();
+        var flink = snapshot.flinkCheckpoint();
+
+        assertFalse(snapshot.ready());
+        assertTrue(snapshot.failures().contains("flink.checkpoint"));
+        assertFalse(flink.ready());
+        assertNull(flink.checkpointCount());
+        assertEquals(List.of(
+                "checkpointCount=UNKNOWN",
+                "requiredJobsWithoutCheckpointCountEvidence=Kline Aggregation Job",
+                "requiredJobsWithoutCheckpoint=Trade Ingest Job",
+                "requiredJobsWithoutCheckpointTimeEvidence=DWD ETL Job",
+                "requiredJobsWithStaleCheckpoint=Feature Snapshot Job"), flink.reasons());
+    }
 
     @Test
     void evaluateShouldPassWhenSchemaBacktestAndFlinkAreHealthy() {
@@ -118,10 +164,6 @@ class ReleaseGateServiceTest {
         collectorStatus.put("loadSheddingEnabled", true);
         collectorStatus.put("loadSheddingActive", false);
         collectorStatus.put("ingressPressureMode", false);
-        collectorStatus.put("ingressPressureRatio", 0.0d);
-        collectorStatus.put("throttledEvents", 0L);
-        collectorStatus.put("coalescedEvents", 0L);
-        collectorStatus.put("droppedEvents", 0L);
         collectorStatus.put("leadershipEnabled", true);
         collectorStatus.put("leadershipStatus", "STANDBY");
         collectorStatus.put("collectorRole", "STANDBY");
@@ -137,7 +179,80 @@ class ReleaseGateServiceTest {
         assertTrue(snapshot.collectorIngress().ready());
         assertEquals("PASS_STANDBY", snapshot.collectorIngress().status());
         assertEquals("STANDBY", snapshot.collectorIngress().collectorRole());
+        assertNull(snapshot.collectorIngress().droppedEvents());
         assertFalse(snapshot.failures().contains("collector.ingress"));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"unavailable", "-1", "0.5"})
+    void activeCollectorCannotPassWithUnknownDropCount(String droppedEvents) {
+        Map<String, Object> status = new LinkedHashMap<>(Map.of(
+                "collectorRuntimeActive", true, "collectorRole", "STANDALONE", "totalConnections", 2,
+                "loadSheddingEnabled", true, "loadSheddingActive", false, "ingressPressureMode", false,
+                "ingressPressureRatio", 0.0d, "throttledEvents", 0L, "coalescedEvents", 0L));
+        if (droppedEvents != null) {
+            status.put("droppedEvents", droppedEvents);
+        }
+
+        var result = healthyReleaseGate(status).service().evaluate();
+
+        assertFalse(result.collectorIngress().ready());
+        assertTrue(result.failures().contains("collector.ingress"));
+        assertTrue(result.collectorIngress().reasons().contains("ingress_drop_count_unavailable"));
+        assertNull(result.collectorIngress().droppedEvents());
+    }
+
+    @Test
+    void activeCollectorRequiresPressureModeAndAcceptsOnlyMeasuredGuardEvidenceUnderPressure() {
+        Map<String, Object> status = new LinkedHashMap<>(Map.of(
+                "collectorRuntimeActive", true, "collectorRole", "STANDALONE", "totalConnections", 2,
+                "loadSheddingEnabled", true, "loadSheddingActive", false,
+                "ingressPressureMode", "malformed", "ingressPressureRatio", "NaN",
+                "throttledEvents", 0.5d, "coalescedEvents", 0L, "droppedEvents", 0L));
+        var missingMode = healthyReleaseGate(status).service().evaluate().collectorIngress();
+        assertFalse(missingMode.ready());
+        assertTrue(missingMode.reasons().contains("ingress_pressure_mode_unavailable"));
+        assertNull(missingMode.ingressPressureMode());
+        assertNull(missingMode.ingressPressureRatio());
+        assertNull(missingMode.throttledEvents());
+        assertEquals(0L, missingMode.coalescedEvents());
+        assertEquals(0L, missingMode.droppedEvents());
+
+        status.put("ingressPressureMode", true);
+        status.put("coalescedEvents", 8L);
+        var inactiveGuard = healthyReleaseGate(status).service().evaluate().collectorIngress();
+        assertFalse(inactiveGuard.ready());
+        assertTrue(inactiveGuard.reasons().contains("pressure_without_guard"));
+
+        status.remove("loadSheddingActive");
+        var missingGuard = healthyReleaseGate(status).service().evaluate().collectorIngress();
+        assertFalse(missingGuard.ready());
+        assertTrue(missingGuard.reasons().contains("pressure_guard_unavailable"));
+
+        status.put("loadSheddingActive", true);
+        assertTrue(healthyReleaseGate(status).service().evaluate().collectorIngress().ready());
+    }
+
+    @Test
+    void unavailableCollectorStatusKeepsMeasurementsUnknownAndReturnsAGenericReason() {
+        var fixture = healthyReleaseGate(Map.of());
+        when(fixture.restTemplate().exchange(eq("http://collector/collector/status"), eq(HttpMethod.GET),
+                isNull(), anyCollectorStatusType()))
+                .thenThrow(new ResourceAccessException("synthetic private transport detail"))
+                .thenReturn(ResponseEntity.noContent().build());
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var result = fixture.service().evaluate().collectorIngress();
+            assertFalse(result.ready());
+            assertEquals(List.of("collector_status_unavailable"), result.reasons());
+            assertNull(result.totalConnections());
+            assertNull(result.ingressPressureMode());
+            assertNull(result.ingressPressureRatio());
+            assertNull(result.throttledEvents());
+            assertNull(result.coalescedEvents());
+            assertNull(result.droppedEvents());
+        }
     }
 
     @Test
@@ -289,6 +404,7 @@ class ReleaseGateServiceTest {
         when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(List.of(
                 "std_symbol", "snapshot_time", "rsi", "macd", "vol", "trend"));
         when(repository.queryTableColumns("ads_model_signal_1m")).thenReturn(modelSignalColumns());
+        when(repository.queryTableColumns("ads_model_decision_publication")).thenReturn(modelPublicationColumns());
         when(repository.queryTableColumns("ads_model_active_decision")).thenReturn(activeModelSignalColumns());
         when(repository.queryTableColumns("ads_signal_outcome_eval_1m")).thenReturn(signalOutcomeColumns());
         when(repository.queryTableColumns("ads_decision_trace_event")).thenReturn(decisionTraceEventColumns());
@@ -310,18 +426,11 @@ class ReleaseGateServiceTest {
         long now = System.currentTimeMillis();
         Map<String, Object> flinkStats = new LinkedHashMap<>();
         flinkStats.put("status", "DEGRADED");
-        flinkStats.put("checkpointCount", 1L);
-        flinkStats.put("lastCheckpointTime", now - (ReleaseGateService.MAX_CHECKPOINT_AGE_MS + 5_000L));
         flinkStats.put("requiredJobs", Set.of("Kline Aggregation Job", "Trade Ingest Job", "DWD ETL Job"));
-        flinkStats.put("runningRequiredJobs", Set.of("Kline Aggregation Job"));
-        flinkStats.put("requiredJobCheckpointCounts", Map.of(
-                "Kline Aggregation Job", 1L,
-                "Trade Ingest Job", 0L,
-                "DWD ETL Job", 0L));
+        flinkStats.put("runningRequiredJobs", Set.of("Kline Aggregation Job", "Trade Ingest Job"));
+        flinkStats.put("requiredJobCheckpointCounts", Map.of("Kline Aggregation Job", 1L, "Trade Ingest Job", 0L));
         flinkStats.put("requiredJobLastCheckpointTimes", Map.of(
-                "Kline Aggregation Job", now - (ReleaseGateService.MAX_CHECKPOINT_AGE_MS + 5_000L),
-                "Trade Ingest Job", 0L,
-                "DWD ETL Job", 0L));
+                "Kline Aggregation Job", now - (ReleaseGateService.MAX_CHECKPOINT_AGE_MS + 5_000L)));
         when(flinkMonitorService.getJobStats()).thenReturn(flinkStats);
         when(latencyMonitorService.getLatencySnapshots()).thenReturn(Map.of(
                 "trade_details", new LatencyMonitorService.LatencySnapshot(
@@ -347,7 +456,8 @@ class ReleaseGateServiceTest {
         assertEquals("FAIL", snapshot.status());
         assertFalse(snapshot.ready());
         assertFalse(snapshot.schemaReady());
-        assertEquals(List.of("trades"), snapshot.schemaTables().get("dws_kline_1m").missingColumns());
+        assertEquals(List.of("trades", "version", "source_times", "source_revisions"),
+                snapshot.schemaTables().get("dws_kline_1m").missingColumns());
         assertEquals(List.of("snapshot_time"), snapshot.schemaTables().get("ads_feature_snapshot_1m").legacyColumns());
         assertFalse(snapshot.backtestPersistence().ready());
         assertFalse(snapshot.flinkCheckpoint().ready());
@@ -359,7 +469,7 @@ class ReleaseGateServiceTest {
         assertFalse(snapshot.kafkaTopics().ready());
         assertFalse(snapshot.schedulerCoordinator().ready());
         assertTrue(snapshot.flinkCheckpoint().reasons().stream().anyMatch(reason -> reason.contains("missingRequiredJobs")));
-        assertTrue(snapshot.flinkCheckpoint().reasons().stream().anyMatch(reason -> reason.contains("requiredJobsWithoutCheckpoint")));
+        assertTrue(snapshot.flinkCheckpoint().reasons().contains("requiredJobsWithoutCheckpoint=Trade Ingest Job"));
         assertTrue(snapshot.failures().contains("schema:dws_kline_1m"));
         assertTrue(snapshot.failures().contains("schema:ads_feature_snapshot_1m"));
         assertTrue(snapshot.failures().contains("backtest_runs.result_json"));
@@ -505,6 +615,7 @@ class ReleaseGateServiceTest {
         collectorStatus.put("loadProfileApply", Map.of(
                 "outcome", "rollback_failed",
                 "runtimeConsistent", false,
+                "desiredApplied", false,
                 "originalFailureStage", "target_commit",
                 "rollbackFailureStage", "rollback_switch",
                 "observedAt", System.currentTimeMillis()));
@@ -631,9 +742,13 @@ class ReleaseGateServiceTest {
                 "std_symbol", "fused_price", "source_prices", "source_weights", "confidence", "ts"));
         when(repository.queryTableColumns("dws_kline_1m")).thenReturn(List.of(
                 "std_symbol", "open_time", "close_time", "open", "high",
-                "low", "close", "volume", "quote_volume", "trades"));
+                "low", "close", "volume", "quote_volume", "trades", "version", "source_times", "source_revisions"));
         when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(featureSnapshotColumns());
+        when(repository.queryTableColumns("ads_feature_publication")).thenReturn(List.of("fact_id", "feature_ts", "acknowledged_at"));
+        when(repository.queryTableColumns("market_data_source_binding"))
+                .thenReturn(List.of("pipeline", "topic", "topic_id", "partitions", "contract_version"));
         when(repository.queryTableColumns("ads_model_signal_1m")).thenReturn(modelSignalColumns());
+        when(repository.queryTableColumns("ads_model_decision_publication")).thenReturn(modelPublicationColumns());
         when(repository.queryTableColumns("ads_model_active_decision")).thenReturn(activeModelSignalColumns());
         when(repository.queryTableColumns("ads_signal_outcome_eval_1m")).thenReturn(signalOutcomeColumns());
         when(repository.queryTableColumns("ads_decision_trace_event")).thenReturn(decisionTraceEventColumns());
@@ -652,13 +767,18 @@ class ReleaseGateServiceTest {
         return List.of(
                 "std_symbol", "timeframe", "ts", "rsi", "macd", "vol", "trend",
                 "feature_version", "source_window_start", "source_window_end",
-                "lookback_bars", "feature_set_hash");
+                "lookback_bars", "feature_set_hash", "closed_at", "available_at", "feature_spec_digest", "source_revisions", "fact_id");
     }
 
     private List<String> modelSignalColumns() {
         return List.of(
                 "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
-                "model_version", "feature_version", "feature_ts", "training_window", "decision_id", "decided_at", "evaluation_ts", "snapshot_digest", "input_json");
+                "model_version", "feature_version", "feature_ts", "training_window", "decision_id", "decided_at", "evaluation_ts",
+                "snapshot_digest", "input_json", "publication_required");
+    }
+
+    private List<String> modelPublicationColumns() {
+        return List.of("std_symbol", "decision_id", "decision_ts", "acknowledged_at");
     }
 
     private List<String> activeModelSignalColumns() {
@@ -677,7 +797,7 @@ class ReleaseGateServiceTest {
 
     private List<String> decisionTraceEventColumns() {
         return List.of(
-                "event_time", "event_type", "decision_trace_id", "decision_source",
+                "tenant_id", "event_time", "event_type", "decision_trace_id", "decision_source",
                 "event_role", "alert_id", "symbol", "decision_trigger_ts_ms",
                 "feedback_action", "outcome_mode", "risk_metric_type",
                 "outcome_provenance", "advisory_only",
@@ -692,7 +812,7 @@ class ReleaseGateServiceTest {
 
     private List<String> decisionQualityFactColumns() {
         return List.of(
-                "decision_trace_id", "decision_source", "symbol", "alert_id",
+                "tenant_id", "decision_trace_id", "decision_source", "symbol", "alert_id",
                 "first_event_time", "last_event_time", "decision_trigger_ts_ms",
                 "suggestion_event_count", "feedback_event_count", "evidence_interaction_count",
                 "has_suggestion", "has_feedback", "has_evidence_interaction", "has_outcome",
@@ -709,7 +829,7 @@ class ReleaseGateServiceTest {
 
     private List<String> decisionQualityHorizonFactColumns() {
         return List.of(
-                "decision_trace_id", "decision_source", "symbol", "decision_trigger_ts_ms",
+                "tenant_id", "decision_trace_id", "decision_source", "symbol", "decision_trigger_ts_ms",
                 "account_id", "feed_mode", "signal", "signal_source", "strategy_type", "timeframe",
                 "outcome_horizon_minutes", "outcome_return_bps", "outcome_aligned_return_bps",
                 "outcome_max_adverse_excursion_bps", "outcome_label", "outcome_mode",
@@ -718,7 +838,7 @@ class ReleaseGateServiceTest {
 
     private List<String> paperTradingFixedHorizonOutcomeColumns() {
         return List.of(
-                "decision_trace_id", "symbol", "account_id", "feed_mode",
+                "tenant_id", "decision_trace_id", "symbol", "account_id", "feed_mode",
                 "signal", "signal_source", "strategy_type", "timeframe",
                 "horizon_minutes", "decision_trigger_ts_ms", "entry_time", "exit_time",
                 "entry_price", "exit_price", "return_bps", "aligned_return_bps",
@@ -799,15 +919,37 @@ class ReleaseGateServiceTest {
         when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
                 .thenReturn(new ResponseEntity<>("{\"websocket\":true}", HttpStatus.OK));
         stubCollectorStatus(restTemplate, collectorStatus);
-        return new ReleaseGateFixture(service, repository);
+        return new ReleaseGateFixture(service, repository, restTemplate, flinkMonitorService);
+    }
+
+    @Test
+    void missingIncompleteAndRolledBackApplicationsCannotPassTheLeaderReleaseGate() {
+        Object[] receipts = {null, Map.of(), Map.of("outcome", "rolled_back", "runtimeConsistent", true,
+                "desiredApplied", false, "originalFailureStage", "target_switch", "rollbackFailureStage", "",
+                "observedAt", System.currentTimeMillis())};
+        for (Object receipt : receipts) {
+            Map<String, Object> status = new LinkedHashMap<>(Map.of("totalConnections", 2,
+                    "loadSheddingEnabled", true, "loadSheddingActive", false, "ingressPressureMode", false,
+                    "ingressPressureRatio", 0.0d, "throttledEvents", 0L, "coalescedEvents", 0L, "droppedEvents", 0L));
+            status.put("loadProfileApply", receipt);
+            var result = healthyReleaseGate(status).service().evaluate();
+            assertFalse(result.collectorIngress().ready());
+            assertFalse(result.collectorIngress().loadProfile().desiredApplied());
+            assertTrue(result.collectorIngress().reasons().contains("load_profile_target_not_applied"));
+        }
     }
 
     private void stubCollectorStatus(RestTemplate restTemplate, Map<String, Object> body) {
+        Map<String, Object> status = new LinkedHashMap<>(body);
+        status.putIfAbsent("loadProfileObservationCurrent", true);
+        if (!status.containsKey("loadProfileApply")) status.put("loadProfileApply", Map.of(
+                "outcome", "applied", "runtimeConsistent", true, "desiredApplied", true,
+                "originalFailureStage", "", "rollbackFailureStage", "", "observedAt", System.currentTimeMillis()));
         when(restTemplate.exchange(
                 eq("http://collector/collector/status"),
                 eq(HttpMethod.GET),
                 isNull(),
-                anyCollectorStatusType())).thenReturn(new ResponseEntity<>(body, HttpStatus.OK));
+                anyCollectorStatusType())).thenReturn(new ResponseEntity<>(status, HttpStatus.OK));
     }
 
     private ParameterizedTypeReference<Map<String, Object>> anyCollectorStatusType() {
@@ -816,6 +958,11 @@ class ReleaseGateServiceTest {
 
     private void stubIdempotentEngines(StorageStatsRepository repository) {
         when(repository.queryTableEngine(anyString())).thenReturn("ReplacingMergeTree");
+        for (String table : List.of("ads_feature_snapshot_1m", "dws_kline_5m", "dws_kline_15m", "dws_kline_1h")) {
+            when(repository.queryTableEngine(table)).thenReturn("MergeTree");
+            when(repository.queryTableEngine(com.crypto.common.constants.MarketDataTables.currentView(table).orElseThrow()))
+                    .thenReturn("View");
+        }
     }
 
     private void stubBusinessOutputReady(StorageStatsRepository repository) {
@@ -873,7 +1020,9 @@ class ReleaseGateServiceTest {
         return service;
     }
 
-    private record ReleaseGateFixture(ReleaseGateService service, StorageStatsRepository repository) {}
+    private record ReleaseGateFixture(
+            ReleaseGateService service, StorageStatsRepository repository, RestTemplate restTemplate,
+            FlinkMonitorService flinkMonitorService) {}
 
     private KafkaTopicMonitorService.TopicHealthSnapshot healthyKafkaTopics() {
         long now = System.currentTimeMillis();
@@ -1049,4 +1198,22 @@ class ReleaseGateServiceTest {
                 List.of("primaryEvidence=unavailable,error=clickhouse unavailable"),
                 now);
     }
+
+    @Test
+    void readinessSnapshotsDoNotShareMutableCollectionContainers() {
+        var columns = new java.util.ArrayList<>(List.of("event_id"));
+        var check = new ReleaseGateService.SchemaTableCheck(true, columns, columns, List.of(), List.of());
+        columns.clear();
+        assertEquals(List.of("event_id"), check.expectedColumns());
+        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+                () -> check.actualColumns().clear());
+        var topics = new LinkedHashMap<String, KafkaTopicMonitorService.TopicSnapshot>();
+        var snapshot = new KafkaTopicMonitorService.TopicHealthSnapshot("PASS", true, "trades", Set.of(),
+                topics, List.of(), List.of(), List.of(), List.of());
+        topics.put("late", null);
+        assertTrue(snapshot.topics().isEmpty());
+        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+                () -> snapshot.reasons().add("mutated"));
+    }
+
 }

@@ -3,11 +3,11 @@ package com.crypto.api.service;
 import com.crypto.api.config.NotificationProperties;
 import com.crypto.api.entity.AlertNotificationDelivery;
 import com.crypto.api.entity.AlertNotificationRule;
-import com.crypto.api.entity.User;
 import com.crypto.api.repository.AlertNotificationDeliveryMapper;
 import com.crypto.api.repository.AlertNotificationRuleMapper;
-import com.crypto.api.repository.UserMapper;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
+import com.crypto.common.utils.JsonUtil;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -20,12 +20,13 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -40,13 +41,12 @@ class AlertNotificationDigestServiceTest {
     @Mock
     private AlertNotificationChannelClient channelClient;
     @Mock
-    private UserMapper users;
+    private AlertNotificationDispatcher dispatcher;
 
     @Mock
     private ScheduledJobCoordinator scheduledJobCoordinator;
 
     @Test
-    @SuppressWarnings("unchecked")
     void digestShouldDeduplicateAlertsAndPersistRetryablePayloadBeforeDelivery() {
         NotificationProperties properties = enabledProperties();
         AlertNotificationDelivery first = delivery(1L, "alert-1", "BTC-USDT", "HIGH", 1);
@@ -58,10 +58,11 @@ class AlertNotificationDigestServiceTest {
                 .thenReturn(List.of(first, duplicate, second))
                 .thenReturn(List.of());
         when(ruleMapper.selectList(any())).thenReturn(List.of(emailRule("*", "LOW")));
-        activeRecipientInTenant(1L);
-        when(channelClient.sendPayload(
-                eq(AlertNotificationRoutingService.CHANNEL_EMAIL), any(), anyString()))
-                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("EXTERNAL_DELIVERED"));
+        when(deliveryMapper.insert(any(AlertNotificationDelivery.class))).thenAnswer(call -> {
+            ((AlertNotificationDelivery) call.getArgument(0)).setId(99L);
+            return 1;
+        });
+        when(dispatcher.dispatchDigest(99L)).thenReturn(AlertNotificationRoutingService.STATUS_DELIVERED);
 
         AlertNotificationDigestService service = service(properties);
         AlertNotificationDigestService.DigestRunResult result =
@@ -78,21 +79,18 @@ class AlertNotificationDigestServiceTest {
         assertEquals("alert-digest:2026-07-29", digest.getIdempotencyKey());
         assertEquals(LocalDateTime.of(2026, 7, 29, 0, 0), digest.getWindowStart());
         assertEquals(LocalDateTime.of(2026, 7, 30, 0, 0), digest.getWindowEnd());
-        assertEquals(AlertNotificationRoutingService.STATUS_DELIVERED, digest.getDeliveryStatus());
+        assertEquals(AlertNotificationRoutingService.STATUS_PENDING, digest.getDeliveryStatus());
         assertTrue(digest.getPayloadJson().contains("\"alertCount\":2"));
-
-        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
-        verify(channelClient).sendPayload(
-                eq(AlertNotificationRoutingService.CHANNEL_EMAIL),
-                payloadCaptor.capture(),
-                eq("alert-digest:2026-07-29:t1:u42"));
-        Map<String, Object> payload = payloadCaptor.getValue();
+        Map<String, Object> payload = JsonUtil.fromJsonToMap(digest.getPayloadJson());
         assertEquals(2, payload.get("alertCount"));
         Map<?, ?> severityCounts = (Map<?, ?>) payload.get("severityCounts");
         assertEquals(1L, ((Number) severityCounts.get("HIGH")).longValue());
         assertEquals(1L, ((Number) severityCounts.get("MEDIUM")).longValue());
         assertFalse((Boolean) payload.get("sampleTruncated"));
-        verify(deliveryMapper).updateById(digest);
+
+        verify(dispatcher).dispatchDigest(99L);
+        verify(deliveryMapper, never()).updateById(any(AlertNotificationDelivery.class));
+        verify(channelClient, never()).sendPayload(anyString(), any(), anyString());
     }
 
     @Test
@@ -108,7 +106,7 @@ class AlertNotificationDigestServiceTest {
                 service(properties).deliverPreviousDayDigest();
 
         assertEquals(0, result.groups());
-        verify(deliveryMapper, never()).insert(any());
+        verify(deliveryMapper, never()).insert((AlertNotificationDelivery) any());
         verify(channelClient, never()).sendPayload(anyString(), any(), anyString());
     }
 
@@ -131,107 +129,51 @@ class AlertNotificationDigestServiceTest {
                 .thenReturn(List.of(failedDigest))
                 .thenReturn(List.of());
         when(ruleMapper.selectList(any())).thenReturn(List.of());
-        activeRecipientInTenant(1L);
-        when(channelClient.sendPayload(
-                eq(AlertNotificationRoutingService.CHANNEL_EMAIL), any(), eq("alert-digest:2026-07-28:t1:u42")))
-                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("EXTERNAL_DELIVERED"));
+        when(dispatcher.dispatchDigest(99L)).thenReturn(AlertNotificationRoutingService.STATUS_DELIVERED);
 
         service(properties).deliverPreviousDayDigest();
 
-        assertEquals(AlertNotificationRoutingService.STATUS_DELIVERED, failedDigest.getDeliveryStatus());
-        assertEquals(1, failedDigest.getAttemptCount());
-        verify(deliveryMapper).updateById(failedDigest);
+        verify(dispatcher).dispatchDigest(99L);
+        assertEquals(AlertNotificationRoutingService.STATUS_FAILED, failedDigest.getDeliveryStatus());
+        verify(deliveryMapper, never()).updateById(any(AlertNotificationDelivery.class));
+        verify(channelClient, never()).sendPayload(anyString(), any(), anyString());
     }
 
     @Test
-    void twoRecipientsOnSameDayUseDistinctOutboundIdempotencyKeysAndExhaustedRetriesEnterDeadLetter() {
-        NotificationProperties properties = enabledProperties();
-        properties.setMaxAttempts(2);
-        properties.getDigest().setRetryLimit(1);
-
-        AlertNotificationDelivery exhaustedDigest = AlertNotificationDelivery.builder()
-                .id(88L)
-                .tenantId(1L)
-                .userId(42L)
-                .username("alice")
-                .channel(AlertNotificationRoutingService.CHANNEL_EMAIL)
-                .deliveryStatus(AlertNotificationRoutingService.STATUS_FAILED)
-                .attemptCount(1)
-                .notificationType("ALERT_DIGEST")
-                .idempotencyKey("alert-digest:2026-07-28")
-                .payloadJson("{\"type\":\"ALERT_DIGEST\",\"alertCount\":1}")
-                .build();
-
-        AlertNotificationDelivery aliceAlert = delivery(1L, "alert-1", "BTC-USDT", "HIGH", 1);
-        AlertNotificationDelivery bobAlert = AlertNotificationDelivery.builder()
-                .id(2L)
-                .tenantId(1L)
-                .userId(43L)
-                .username("bob")
-                .alertId("alert-2")
-                .symbol("ETH-USDT")
-                .severity("HIGH")
-                .channel(AlertNotificationRoutingService.CHANNEL_IN_APP_WEBSOCKET)
-                .deliveryStatus(AlertNotificationRoutingService.STATUS_DELIVERED)
-                .notificationType("ALERT")
-                .createdAt(LocalDateTime.of(2026, 7, 29, 10, 2))
-                .build();
-
+    void existingDigestIsDispatchedWithoutReplacingItsPayload() {
+        AlertNotificationDelivery existing = delivery(99L, "old-digest", "MULTI", "HIGH", 1);
+        existing.setNotificationType(AlertNotificationDelivery.TYPE_ALERT_DIGEST);
+        existing.setPayloadJson("{\"alertCount\":7}");
         when(channelClient.isConfigured(AlertNotificationRoutingService.CHANNEL_EMAIL)).thenReturn(true);
         when(deliveryMapper.selectList(any()))
-                .thenReturn(List.of(exhaustedDigest))
-                .thenReturn(List.of(aliceAlert, bobAlert))
                 .thenReturn(List.of())
-                .thenReturn(List.of());
-        AlertNotificationRule bobRule = AlertNotificationRule.builder()
-                .id(2L).tenantId(1L).userId(43L).symbolPattern("*").severityMin("LOW")
-                .channel(AlertNotificationRoutingService.CHANNEL_EMAIL).enabled(true).build();
-        when(ruleMapper.selectList(any())).thenReturn(List.of(emailRule("*", "LOW"), bobRule));
-        when(users.selectById(42L)).thenReturn(User.builder()
-                .id(42L).tenantId(1L).username("alice").status(1).build());
-        when(users.selectById(43L)).thenReturn(User.builder()
-                .id(43L).tenantId(1L).username("bob").status(1).build());
-        when(channelClient.sendPayload(
-                eq(AlertNotificationRoutingService.CHANNEL_EMAIL), any(), eq("alert-digest:2026-07-28:t1:u42")))
-                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.failed("TIMEOUT"));
-        when(channelClient.sendPayload(
-                eq(AlertNotificationRoutingService.CHANNEL_EMAIL), any(), eq("alert-digest:2026-07-29:t1:u42")))
-                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("EXTERNAL_DELIVERED"));
-        when(channelClient.sendPayload(
-                eq(AlertNotificationRoutingService.CHANNEL_EMAIL), any(), eq("alert-digest:2026-07-29:t1:u43")))
-                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("EXTERNAL_DELIVERED"));
-
-        AlertNotificationDigestService.DigestRunResult result = service(properties).deliverPreviousDayDigest();
-
-        assertEquals(AlertNotificationDispatcher.STATUS_DEAD_LETTER, exhaustedDigest.getDeliveryStatus());
-        assertEquals("DIGEST_MAX_ATTEMPTS_EXHAUSTED:TIMEOUT", exhaustedDigest.getRoutingReason());
-        assertEquals(2, exhaustedDigest.getAttemptCount());
-        assertEquals(2, result.groups());
-        assertEquals(2, result.delivered());
-        verify(channelClient).sendPayload(
-                eq(AlertNotificationRoutingService.CHANNEL_EMAIL), any(), eq("alert-digest:2026-07-29:t1:u42"));
-        verify(channelClient).sendPayload(
-                eq(AlertNotificationRoutingService.CHANNEL_EMAIL), any(), eq("alert-digest:2026-07-29:t1:u43"));
-    }
-
-    @Test
-    void digestShouldSkipPersistedAndNewMailAfterTenantChange() {
-        AlertNotificationDelivery oldDigest = delivery(99L, "old-digest", "MULTI", "HIGH", 1);
-        oldDigest.setNotificationType(AlertNotificationDelivery.TYPE_ALERT_DIGEST);
-        oldDigest.setDeliveryStatus(AlertNotificationRoutingService.STATUS_FAILED);
-        when(channelClient.isConfigured(AlertNotificationRoutingService.CHANNEL_EMAIL)).thenReturn(true);
-        when(deliveryMapper.selectList(any()))
-                .thenReturn(List.of(oldDigest))
                 .thenReturn(List.of(delivery(1L, "alert-1", "BTC-USDT", "HIGH", 2)))
-                .thenReturn(List.of());
+                .thenReturn(List.of(existing));
         when(ruleMapper.selectList(any())).thenReturn(List.of(emailRule("*", "LOW")));
-        activeRecipientInTenant(2L);
+        when(dispatcher.dispatchDigest(99L)).thenReturn(AlertNotificationRoutingService.STATUS_SKIPPED);
 
         AlertNotificationDigestService.DigestRunResult result = service(enabledProperties()).deliverPreviousDayDigest();
 
         assertEquals(1, result.skipped());
-        assertEquals(AlertNotificationRoutingService.STATUS_SKIPPED, oldDigest.getDeliveryStatus());
-        assertEquals("DIGEST_RECIPIENT_SCOPE_CHANGED", oldDigest.getRoutingReason());
+        assertEquals("{\"alertCount\":7}", existing.getPayloadJson());
+        verify(deliveryMapper, never()).insert(any(AlertNotificationDelivery.class));
+        verify(dispatcher).dispatchDigest(99L);
+        verify(channelClient, never()).sendPayload(anyString(), any(), anyString());
+    }
+
+    @Test
+    void failedDigestInsertCannotStartDelivery() {
+        when(channelClient.isConfigured(AlertNotificationRoutingService.CHANNEL_EMAIL)).thenReturn(true);
+        when(deliveryMapper.selectList(any()))
+                .thenReturn(List.of())
+                .thenReturn(List.of(delivery(1L, "alert-1", "BTC-USDT", "HIGH", 1)))
+                .thenReturn(List.of());
+        when(ruleMapper.selectList(any())).thenReturn(List.of(emailRule("*", "LOW")));
+        when(deliveryMapper.insert(any(AlertNotificationDelivery.class))).thenReturn(0);
+
+        assertThrows(IllegalStateException.class, () -> service(enabledProperties()).deliverPreviousDayDigest());
+
+        verifyNoInteractions(dispatcher);
         verify(channelClient, never()).sendPayload(anyString(), any(), anyString());
     }
 
@@ -254,13 +196,8 @@ class AlertNotificationDigestServiceTest {
                 deliveryMapper,
                 ruleMapper,
                 channelClient,
-                new AlertNotificationRecipientAccess(users),
+                dispatcher,
                 () -> LocalDateTime.of(2026, 7, 30, 0, 5));
-    }
-
-    private void activeRecipientInTenant(long tenantId) {
-        when(users.selectById(42L)).thenReturn(User.builder()
-                .id(42L).tenantId(tenantId).username("alice").status(1).build());
     }
 
     private NotificationProperties enabledProperties() {

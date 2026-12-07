@@ -1,9 +1,12 @@
 package com.crypto.collector.service;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -21,13 +24,18 @@ import java.util.stream.Collectors;
 public class ClickHouseFusedTickerWriter implements FusedTickerClickHouseWriter {
 
     private final JdbcTemplate jdbcTemplate;
+    private final Counter writeFailures;
     private final long errorLogIntervalMs;
     private final AtomicLong lastErrorLogAt = new AtomicLong(0L);
 
     public ClickHouseFusedTickerWriter(
             @Qualifier("collectorClickHouseJdbcTemplate") JdbcTemplate jdbcTemplate,
+            MeterRegistry meterRegistry,
             @Value("${collector.fusion.clickhouse.error-log-interval-ms:60000}") long errorLogIntervalMs) {
         this.jdbcTemplate = jdbcTemplate;
+        this.writeFailures = Counter.builder("collector.fusion.archive.write.failures")
+                .description("融合报价快照写入 ClickHouse 失败的次数")
+                .register(meterRegistry);
         this.errorLogIntervalMs = Math.max(1_000L, errorLogIntervalMs);
     }
 
@@ -37,14 +45,16 @@ public class ClickHouseFusedTickerWriter implements FusedTickerClickHouseWriter 
                 || snapshot.fusedPrice() == null || snapshot.fusedPrice().compareTo(BigDecimal.ZERO) <= 0) {
             return;
         }
+        String sql = buildInsertSql(snapshot);
         try {
-            jdbcTemplate.update(buildInsertSql(snapshot));
-        } catch (Exception ex) {
+            jdbcTemplate.update(sql);
+        } catch (DataAccessException ex) {
+            writeFailures.increment();
             long now = System.currentTimeMillis();
             long previous = lastErrorLogAt.get();
             if (now - previous >= errorLogIntervalMs && lastErrorLogAt.compareAndSet(previous, now)) {
-                log.warn("Failed to persist fused ticker into ClickHouse: symbol={} reason={}",
-                        snapshot.stdSymbol(), ex.getMessage());
+                log.warn("融合报价快照归档失败，交易对={}，异常类型={}",
+                        snapshot.stdSymbol(), ex.getClass().getSimpleName());
             }
         }
     }

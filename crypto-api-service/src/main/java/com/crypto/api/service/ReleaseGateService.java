@@ -4,15 +4,18 @@ import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.BacktestRunSchemaSupport;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.common.constants.KafkaTopics;
+import com.crypto.common.constants.MarketDataTables;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.MonitoringUtils;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.Duration;
@@ -22,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -33,6 +37,7 @@ import java.util.Set;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class ReleaseGateService {
 
     static final long MAX_CHECKPOINT_AGE_MS = 10 * 60 * 1000L;
@@ -46,14 +51,18 @@ public class ReleaseGateService {
                     "std_symbol", "fused_price", "source_prices", "source_weights", "confidence", "ts")),
             Map.entry("dws_kline_1m", List.of(
                     "std_symbol", "open_time", "close_time", "open", "high",
-                    "low", "close", "volume", "quote_volume", "trades")),
+                    "low", "close", "volume", "quote_volume", "trades", "version", "source_times", "source_revisions")),
             Map.entry("ads_feature_snapshot_1m", List.of(
                     "std_symbol", "timeframe", "ts", "rsi", "macd", "vol", "trend",
                     "feature_version", "source_window_start", "source_window_end",
-                    "lookback_bars", "feature_set_hash")),
+                    "lookback_bars", "feature_set_hash", "closed_at", "available_at", "feature_spec_digest", "source_revisions", "fact_id")),
+            Map.entry(MarketDataTables.FEATURE_PUBLICATIONS, List.of("fact_id", "feature_ts", "acknowledged_at")),
+            Map.entry(MarketDataTables.SOURCE_BINDING, List.of("pipeline", "topic", "topic_id", "partitions", "contract_version")),
             Map.entry("ads_model_signal_1m", List.of(
                     "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
-                    "model_version", "feature_version", "feature_ts", "training_window", "decision_id", "decided_at", "evaluation_ts", "snapshot_digest", "input_json")),
+                    "model_version", "feature_version", "feature_ts", "training_window", "decision_id", "decided_at", "evaluation_ts",
+                    "snapshot_digest", "input_json", "publication_required")),
+            Map.entry("ads_model_decision_publication", List.of("std_symbol", "decision_id", "decision_ts", "acknowledged_at")),
             Map.entry("ads_model_active_decision", List.of(
                     "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
                     "gate_status", "gate_action", "recommendation_status",
@@ -64,7 +73,7 @@ public class ReleaseGateService {
                     "return_bps", "aligned_return_bps", "max_adverse_excursion_bps", "outcome",
                     "model_version", "feature_version", "decision_id", "decided_at", "evaluation_ts")),
             Map.entry("ads_decision_trace_event", List.of(
-                    "event_time", "event_type", "decision_trace_id", "decision_source",
+                    "tenant_id", "event_time", "event_type", "decision_trace_id", "decision_source",
                     "event_role", "alert_id", "symbol", "decision_trigger_ts_ms",
                     "feedback_action", "outcome_mode", "risk_metric_type",
                     "outcome_provenance", "advisory_only",
@@ -76,7 +85,7 @@ public class ReleaseGateService {
                     "outcome_horizon_minutes", "outcome_return_bps", "outcome_aligned_return_bps",
                     "outcome_max_adverse_excursion_bps", "outcome_label", "outcome_evaluated_at_ms")),
             Map.entry("ads_decision_quality_fact", List.of(
-                    "decision_trace_id", "decision_source", "symbol", "alert_id",
+                    "tenant_id", "decision_trace_id", "decision_source", "symbol", "alert_id",
                     "first_event_time", "last_event_time", "decision_trigger_ts_ms",
                     "suggestion_event_count", "feedback_event_count", "evidence_interaction_count",
                     "has_suggestion", "has_feedback", "has_evidence_interaction", "has_outcome",
@@ -90,13 +99,13 @@ public class ReleaseGateService {
                     "outcome_horizon_minutes", "outcome_return_bps", "outcome_aligned_return_bps",
                     "outcome_max_adverse_excursion_bps", "outcome_label", "outcome_evaluated_at_ms")),
             Map.entry("ads_decision_quality_horizon_fact", List.of(
-                    "decision_trace_id", "decision_source", "symbol", "decision_trigger_ts_ms",
+                    "tenant_id", "decision_trace_id", "decision_source", "symbol", "decision_trigger_ts_ms",
                     "account_id", "feed_mode", "signal", "signal_source", "strategy_type", "timeframe",
                     "outcome_horizon_minutes", "outcome_return_bps", "outcome_aligned_return_bps",
                     "outcome_max_adverse_excursion_bps", "outcome_label", "outcome_mode",
                     "risk_metric_type", "outcome_provenance", "outcome_evaluated_at_ms")),
             Map.entry("ads_paper_trading_fixed_horizon_outcome_1m", List.of(
-                    "decision_trace_id", "symbol", "account_id", "feed_mode",
+                    "tenant_id", "decision_trace_id", "symbol", "account_id", "feed_mode",
                     "signal", "signal_source", "strategy_type", "timeframe",
                     "horizon_minutes", "decision_trigger_ts_ms", "entry_time", "exit_time",
                     "entry_price", "exit_price", "return_bps", "aligned_return_bps",
@@ -238,50 +247,65 @@ public class ReleaseGateService {
 
         Map<String, Object> flinkStats = flinkMonitorService.getJobStats();
         String flinkStatus = String.valueOf(flinkStats.getOrDefault("status", "UNKNOWN"));
-        long checkpointCount = MonitoringUtils.toLong(flinkStats.get("checkpointCount"));
-        long lastCheckpointTime = MonitoringUtils.toLong(flinkStats.get("lastCheckpointTime"));
-        long checkpointAgeMs = checkpointCount > 0L && lastCheckpointTime > 0L
-                ? Math.max(System.currentTimeMillis() - lastCheckpointTime, 0L)
-                : -1L;
+        long checkpointEvaluatedAt = System.currentTimeMillis();
+        Long checkpointCount = FlinkMonitorService.checkpointCount(flinkStats.get("checkpointCount"));
+        Long lastCheckpointTime = checkpointCount != null && checkpointCount > 0L
+                ? FlinkMonitorService.checkpointTime(flinkStats.get("lastCheckpointTime"), checkpointEvaluatedAt) : null;
+        Long checkpointAgeMs = lastCheckpointTime == null ? null : checkpointEvaluatedAt - lastCheckpointTime;
         Set<String> requiredJobs = toStringSet(flinkStats.get("requiredJobs"));
         Set<String> runningRequiredJobs = toStringSet(flinkStats.get("runningRequiredJobs"));
-        Map<String, Long> requiredJobCheckpointCounts = toLongMap(flinkStats.get("requiredJobCheckpointCounts"));
-        Map<String, Long> requiredJobLastCheckpointTimes = toLongMap(flinkStats.get("requiredJobLastCheckpointTimes"));
-        List<String> missingRequiredJobs = requiredJobs.stream()
-                .filter(job -> !runningRequiredJobs.contains(job))
-                .sorted()
-                .toList();
-        List<String> checkpointMissingJobs = requiredJobs.stream()
-                .filter(job -> MonitoringUtils.toLong(requiredJobCheckpointCounts.get(job)) <= 0L)
-                .sorted()
-                .toList();
-        List<String> checkpointStaleJobs = requiredJobs.stream()
-                .filter(job -> {
-                    long ts = MonitoringUtils.toLong(requiredJobLastCheckpointTimes.get(job));
-                    if (ts <= 0L) {
-                        return true;
-                    }
-                    long age = Math.max(System.currentTimeMillis() - ts, 0L);
-                    return age > MAX_CHECKPOINT_AGE_MS;
-                })
-                .sorted()
-                .toList();
+        Map<?, ?> requiredJobCheckpointCounts = flinkStats.get("requiredJobCheckpointCounts") instanceof Map<?, ?> counts
+                ? counts : Map.of();
+        Map<?, ?> requiredJobLastCheckpointTimes = flinkStats.get("requiredJobLastCheckpointTimes") instanceof Map<?, ?> times
+                ? times : Map.of();
+        List<String> missingRequiredJobs = new ArrayList<>();
+        List<String> checkpointCountUnknownJobs = new ArrayList<>();
+        List<String> checkpointMissingJobs = new ArrayList<>();
+        List<String> checkpointTimeUnknownJobs = new ArrayList<>();
+        List<String> checkpointStaleJobs = new ArrayList<>();
+        for (String job : requiredJobs.stream().sorted().toList()) {
+            if (!runningRequiredJobs.contains(job)) {
+                missingRequiredJobs.add(job);
+            } else {
+                Long count = FlinkMonitorService.checkpointCount(requiredJobCheckpointCounts.get(job));
+                Long completedAt = FlinkMonitorService.checkpointTime(
+                        requiredJobLastCheckpointTimes.get(job), checkpointEvaluatedAt);
+                if (count == null) {
+                    checkpointCountUnknownJobs.add(job);
+                } else if (count == 0L) {
+                    checkpointMissingJobs.add(job);
+                } else if (completedAt == null) {
+                    checkpointTimeUnknownJobs.add(job);
+                } else if (checkpointEvaluatedAt - completedAt > MAX_CHECKPOINT_AGE_MS) {
+                    checkpointStaleJobs.add(job);
+                }
+            }
+        }
 
         List<String> flinkReasons = new ArrayList<>();
         if (!"RUNNING".equalsIgnoreCase(flinkStatus)) {
             flinkReasons.add("status=" + flinkStatus);
         }
-        if (checkpointCount <= 0L) {
+        if (checkpointCount == null) {
+            flinkReasons.add("checkpointCount=UNKNOWN");
+        } else if (checkpointCount == 0L) {
             flinkReasons.add("checkpointCount=0");
-        }
-        if (checkpointAgeMs < 0L || checkpointAgeMs > MAX_CHECKPOINT_AGE_MS) {
+        } else if (checkpointAgeMs == null) {
+            flinkReasons.add("checkpointTime=UNKNOWN");
+        } else if (checkpointAgeMs > MAX_CHECKPOINT_AGE_MS) {
             flinkReasons.add("checkpointAgeMs=" + checkpointAgeMs);
         }
         if (!missingRequiredJobs.isEmpty()) {
             flinkReasons.add("missingRequiredJobs=" + String.join(",", missingRequiredJobs));
         }
+        if (!checkpointCountUnknownJobs.isEmpty()) {
+            flinkReasons.add("requiredJobsWithoutCheckpointCountEvidence=" + String.join(",", checkpointCountUnknownJobs));
+        }
         if (!checkpointMissingJobs.isEmpty()) {
             flinkReasons.add("requiredJobsWithoutCheckpoint=" + String.join(",", checkpointMissingJobs));
+        }
+        if (!checkpointTimeUnknownJobs.isEmpty()) {
+            flinkReasons.add("requiredJobsWithoutCheckpointTimeEvidence=" + String.join(",", checkpointTimeUnknownJobs));
         }
         if (!checkpointStaleJobs.isEmpty()) {
             flinkReasons.add("requiredJobsWithStaleCheckpoint=" + String.join(",", checkpointStaleJobs));
@@ -420,23 +444,8 @@ public class ReleaseGateService {
                     restTemplate.exchange(collectorStatusUrl, HttpMethod.GET, null, STRING_OBJECT_MAP_TYPE);
             Map<String, Object> body = response.getBody();
             if (!response.getStatusCode().is2xxSuccessful() || body == null) {
-                return new CollectorIngressCheck(
-                        false,
-                        "FAIL",
-                        "UNKNOWN",
-                        "UNKNOWN",
-                        false,
-                        collectorRequireLeader,
-                        false,
-                        false,
-                        false,
-                        0,
-                        0.0d,
-                        0L,
-                        0L,
-                        0L,
-                        CollectorLoadProfileCheck.unknown(),
-                        List.of("httpStatus=" + response.getStatusCode().value()));
+                log.warn("Collector status response unavailable: httpStatus={}", response.getStatusCode().value());
+                return collectorStatusUnavailable();
             }
 
             String leadershipStatus = stringValue(body.get("leadershipStatus"), "UNKNOWN");
@@ -451,16 +460,19 @@ public class ReleaseGateService {
                     "STANDBY".equalsIgnoreCase(collectorRole)
                             || "STANDBY".equalsIgnoreCase(leadershipStatus)
                             || "UP_STANDBY".equalsIgnoreCase(healthStatus));
-            boolean loadSheddingEnabled = toBoolean(body.get("loadSheddingEnabled"));
-            boolean loadSheddingActive = toBoolean(body.get("loadSheddingActive"));
-            boolean ingressPressureMode = toBoolean(body.get("ingressPressureMode"));
-            int totalConnections = body.containsKey("totalConnections")
-                    ? toInt(body.get("totalConnections"))
-                    : toInt(body.get("connections"));
-            double ingressPressureRatio = MonitoringUtils.toDouble(body.get("ingressPressureRatio"));
-            long throttledEvents = MonitoringUtils.toLong(body.get("throttledEvents"));
-            long coalescedEvents = MonitoringUtils.toLong(body.get("coalescedEvents"));
-            long droppedEvents = MonitoringUtils.toLong(body.get("droppedEvents"));
+            Boolean loadSheddingEnabled = observedBoolean(body.get("loadSheddingEnabled")).orElse(null);
+            Boolean loadSheddingActive = observedBoolean(body.get("loadSheddingActive")).orElse(null);
+            Boolean ingressPressureMode = observedBoolean(body.get("ingressPressureMode")).orElse(null);
+            Long connectionCount = nonnegativeCount(body.containsKey("totalConnections")
+                    ? body.get("totalConnections") : body.get("connections"));
+            Integer totalConnections = connectionCount != null && connectionCount <= Integer.MAX_VALUE
+                    ? connectionCount.intValue() : null;
+            Double pressureRatio = MonitoringUtils.toNullableDouble(body.get("ingressPressureRatio"));
+            Double ingressPressureRatio = pressureRatio != null && pressureRatio >= 0.0d && pressureRatio <= 1.0d
+                    ? pressureRatio : null;
+            Long throttledEvents = nonnegativeCount(body.get("throttledEvents"));
+            Long coalescedEvents = nonnegativeCount(body.get("coalescedEvents"));
+            Long droppedEvents = nonnegativeCount(body.get("droppedEvents"));
             CollectorLoadProfileCheck loadProfile = evaluateCollectorLoadProfile(body.get("loadProfileApply"));
 
             List<String> reasons = new ArrayList<>();
@@ -486,22 +498,32 @@ public class ReleaseGateService {
                         loadProfile,
                         reasons);
             }
-            if (totalConnections <= 0) {
+            if (totalConnections == null) {
+                reasons.add("connection_count_unavailable");
+            } else if (totalConnections == 0) {
                 reasons.add("totalConnections=0");
             }
-            if (!loadSheddingEnabled) {
+            if (loadSheddingEnabled == null) {
+                reasons.add("load_shedding_enabled_unavailable");
+            } else if (!loadSheddingEnabled) {
                 reasons.add("loadSheddingEnabled=false");
             }
-            if (ingressPressureMode && !(loadSheddingActive || throttledEvents > 0 || coalescedEvents > 0)) {
-                reasons.add("pressure_without_guard");
+            if (ingressPressureMode == null) {
+                reasons.add("ingress_pressure_mode_unavailable");
+            } else if (ingressPressureMode && !Boolean.TRUE.equals(loadSheddingActive)) {
+                reasons.add(loadSheddingActive == null ? "pressure_guard_unavailable" : "pressure_without_guard");
             }
-            if (droppedEvents > 0L) {
+            if (droppedEvents == null) {
+                reasons.add("ingress_drop_count_unavailable");
+            } else if (droppedEvents > 0L) {
                 // 丢弃的是离散成交事实，不是可接受的压力保护状态；发布门禁必须阻断。
                 reasons.add("ingress_dropped_events=" + droppedEvents);
             }
             if (!loadProfile.runtimeConsistent()) {
                 reasons.add("load_profile_runtime_inconsistent:" + loadProfile.rollbackFailureStage());
             }
+            if (!loadProfile.desiredApplied()) reasons.add("load_profile_target_not_applied");
+            if (!Boolean.TRUE.equals(body.get("loadProfileObservationCurrent"))) reasons.add("load_profile_observation_unconfirmed");
 
             boolean ready = reasons.isEmpty();
             return new CollectorIngressCheck(
@@ -521,40 +543,25 @@ public class ReleaseGateService {
                     droppedEvents,
                     loadProfile,
                     reasons);
-        } catch (Exception ex) {
-            return new CollectorIngressCheck(
-                    false,
-                    "FAIL",
-                    "UNKNOWN",
-                    "UNKNOWN",
-                    false,
-                    collectorRequireLeader,
-                    false,
-                    false,
-                    false,
-                    0,
-                    0.0d,
-                    0L,
-                    0L,
-                    0L,
-                    CollectorLoadProfileCheck.unknown(),
-                    List.of(ex.getMessage()));
+        } catch (RestClientException ex) {
+            log.warn("Collector status request failed: errorType={}", ex.getClass().getSimpleName());
+            return collectorStatusUnavailable();
         }
     }
 
+    private CollectorIngressCheck collectorStatusUnavailable() {
+        return new CollectorIngressCheck(
+                false, "FAIL", "UNKNOWN", "UNKNOWN", false, collectorRequireLeader,
+                null, null, null, null, null, null, null, null,
+                CollectorLoadProfileCheck.unknown(), List.of("collector_status_unavailable"));
+    }
+
     private CollectorLoadProfileCheck evaluateCollectorLoadProfile(Object value) {
-        if (!(value instanceof Map<?, ?> raw)) {
-            return CollectorLoadProfileCheck.unknown();
-        }
-        String outcome = stringValue(raw.get("outcome"), "unknown");
-        boolean runtimeConsistent = !raw.containsKey("runtimeConsistent")
-                || toBoolean(raw.get("runtimeConsistent"));
+        var observation = CollectorLoadProfileObservation.read(value);
         return new CollectorLoadProfileCheck(
-                outcome,
-                runtimeConsistent,
-                stringValue(raw.get("originalFailureStage"), ""),
-                stringValue(raw.get("rollbackFailureStage"), ""),
-                MonitoringUtils.toLong(raw.get("observedAt")));
+                observation.outcome().wireValue(), observation.runtimeConsistent(),
+                observation.originalFailureStage(), observation.rollbackFailureStage(), observation.observedAt(),
+                observation.confirms(System.currentTimeMillis(), 0L));
     }
 
     private FreshnessCheck evaluateFreshness() {
@@ -569,7 +576,7 @@ public class ReleaseGateService {
             if (snapshot == null) {
                 staleTables.add(table);
                 reasons.add("missingSnapshot=" + table);
-                tableChecks.put(table, new FreshnessTableCheck(false, "MISSING", -1L));
+                tableChecks.put(table, new FreshnessTableCheck(false, "MISSING", null));
                 continue;
             }
 
@@ -759,7 +766,10 @@ public class ReleaseGateService {
 
         for (String table : requiredIdempotentTables()) {
             String engine = stringValue(storageStatsRepository.queryTableEngine(table), "");
-            boolean ready = engine.toLowerCase().contains("replacingmergetree");
+            var convergenceView = MarketDataTables.currentView(table);
+            boolean ready = convergenceView.map(view -> ("MergeTree".equals(engine) || "ReplicatedMergeTree".equals(engine))
+                    && "View".equals(storageStatsRepository.queryTableEngine(view)))
+                    .orElseGet(() -> "ReplacingMergeTree".equals(engine) || "ReplicatedReplacingMergeTree".equals(engine));
             if (!ready) {
                 nonIdempotentTables.add(table);
                 reasons.add(table + "=" + (engine.isBlank() ? "UNKNOWN" : engine));
@@ -854,18 +864,20 @@ public class ReleaseGateService {
         return Boolean.parseBoolean(String.valueOf(value));
     }
 
-    private int toInt(Object value) {
-        if (value == null) {
-            return 0;
+    private static Optional<Boolean> observedBoolean(Object value) {
+        if (value instanceof Boolean bool) {
+            return Optional.of(bool);
         }
-        if (value instanceof Number number) {
-            return number.intValue();
+        if (value instanceof String text) {
+            if ("true".equalsIgnoreCase(text)) return Optional.of(Boolean.TRUE);
+            if ("false".equalsIgnoreCase(text)) return Optional.of(Boolean.FALSE);
         }
-        try {
-            return Integer.parseInt(String.valueOf(value));
-        } catch (Exception e) {
-            return 0;
-        }
+        return Optional.empty();
+    }
+
+    private static Long nonnegativeCount(Object value) {
+        Long count = MonitoringUtils.toNullableLong(value);
+        return count != null && count >= 0L ? count : null;
     }
 
     private String stringValue(Object value, String fallback) {
@@ -878,20 +890,6 @@ public class ReleaseGateService {
 
     private boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
-    }
-
-    private Map<String, Long> toLongMap(Object value) {
-        if (!(value instanceof Map<?, ?> rawMap)) {
-            return Map.of();
-        }
-        Map<String, Long> result = new LinkedHashMap<>();
-        for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
-            if (entry.getKey() == null) {
-                continue;
-            }
-            result.put(String.valueOf(entry.getKey()), MonitoringUtils.toLong(entry.getValue()));
-        }
-        return Map.copyOf(result);
     }
 
     public record ReleaseGateSnapshot(
@@ -913,7 +911,12 @@ public class ReleaseGateService {
             ModelVersionRegistry.RegistryReadiness modelRegistry,
             SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot schedulerCoordinator,
             List<String> failures
-    ) {}
+    ) {
+        public ReleaseGateSnapshot {
+            schemaTables = schemaTables == null ? null : Map.copyOf(schemaTables);
+            failures = failures == null ? null : List.copyOf(failures);
+        }
+    }
 
     public record SchemaTableCheck(
             boolean ready,
@@ -921,7 +924,14 @@ public class ReleaseGateService {
             List<String> actualColumns,
             List<String> missingColumns,
             List<String> legacyColumns
-    ) {}
+    ) {
+        public SchemaTableCheck {
+            expectedColumns = expectedColumns == null ? null : List.copyOf(expectedColumns);
+            actualColumns = actualColumns == null ? null : List.copyOf(actualColumns);
+            missingColumns = missingColumns == null ? null : List.copyOf(missingColumns);
+            legacyColumns = legacyColumns == null ? null : List.copyOf(legacyColumns);
+        }
+    }
 
     public record BacktestPersistenceCheck(
             boolean ready,
@@ -933,14 +943,21 @@ public class ReleaseGateService {
             boolean ready,
             String status,
             String flinkStatus,
-            long checkpointCount,
-            long lastCheckpointTime,
-            long checkpointAgeMs,
+            Long checkpointCount,
+            Long lastCheckpointTime,
+            Long checkpointAgeMs,
             List<String> requiredJobs,
             List<String> runningRequiredJobs,
             List<String> missingRequiredJobs,
             List<String> reasons
-    ) {}
+    ) {
+        public FlinkCheckpointCheck {
+            requiredJobs = requiredJobs == null ? null : List.copyOf(requiredJobs);
+            runningRequiredJobs = runningRequiredJobs == null ? null : List.copyOf(runningRequiredJobs);
+            missingRequiredJobs = missingRequiredJobs == null ? null : List.copyOf(missingRequiredJobs);
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record WebSocketTransportCheck(
             boolean ready,
@@ -948,7 +965,11 @@ public class ReleaseGateService {
             int httpStatus,
             boolean sockJsAdvertised,
             List<String> reasons
-    ) {}
+    ) {
+        public WebSocketTransportCheck {
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record CollectorIngressCheck(
             boolean ready,
@@ -957,27 +978,32 @@ public class ReleaseGateService {
             String leadershipStatus,
             boolean collectorRuntimeActive,
             boolean collectorLeaderRequired,
-            boolean loadSheddingEnabled,
-            boolean loadSheddingActive,
-            boolean ingressPressureMode,
-            int totalConnections,
-            double ingressPressureRatio,
-            long throttledEvents,
-            long coalescedEvents,
-            long droppedEvents,
+            Boolean loadSheddingEnabled,
+            Boolean loadSheddingActive,
+            Boolean ingressPressureMode,
+            Integer totalConnections,
+            Double ingressPressureRatio,
+            Long throttledEvents,
+            Long coalescedEvents,
+            Long droppedEvents,
             CollectorLoadProfileCheck loadProfile,
             List<String> reasons
-    ) {}
+    ) {
+        public CollectorIngressCheck {
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record CollectorLoadProfileCheck(
             String outcome,
             boolean runtimeConsistent,
             String originalFailureStage,
             String rollbackFailureStage,
-            long observedAt
+            long observedAt,
+            boolean desiredApplied
     ) {
         private static CollectorLoadProfileCheck unknown() {
-            return new CollectorLoadProfileCheck("unknown", true, "", "", 0L);
+            return new CollectorLoadProfileCheck("unknown", false, "", "", 0L, false);
         }
     }
 
@@ -987,7 +1013,13 @@ public class ReleaseGateService {
             Map<String, FreshnessTableCheck> tables,
             List<String> staleTables,
             List<String> reasons
-    ) {}
+    ) {
+        public FreshnessCheck {
+            tables = tables == null ? null : Map.copyOf(tables);
+            staleTables = staleTables == null ? null : List.copyOf(staleTables);
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record DqQuarantineCheck(
             boolean ready,
@@ -1000,7 +1032,11 @@ public class ReleaseGateService {
             String incidentStatus,
             String incidentReason,
             List<String> reasons
-    ) {}
+    ) {
+        public DqQuarantineCheck {
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record PipelineOutputCheck(
             boolean ready,
@@ -1015,7 +1051,11 @@ public class ReleaseGateService {
             java.time.Instant latestKlineCloseAt,
             long aggregationLagSeconds,
             List<String> reasons
-    ) {}
+    ) {
+        public PipelineOutputCheck {
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record KafkaTopicContractCheck(
             boolean ready,
@@ -1024,7 +1064,14 @@ public class ReleaseGateService {
             List<String> incompleteTopics,
             List<String> reservedTopics,
             List<String> reasons
-    ) {}
+    ) {
+        public KafkaTopicContractCheck {
+            topics = topics == null ? null : List.copyOf(topics);
+            incompleteTopics = incompleteTopics == null ? null : List.copyOf(incompleteTopics);
+            reservedTopics = reservedTopics == null ? null : List.copyOf(reservedTopics);
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record TopicContractItem(
             String topic,
@@ -1036,7 +1083,13 @@ public class ReleaseGateService {
             String lifecycle,
             boolean ready,
             List<String> reasons
-    ) {}
+    ) {
+        public TopicContractItem {
+            producers = producers == null ? null : List.copyOf(producers);
+            consumers = consumers == null ? null : List.copyOf(consumers);
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record StorageIdempotenceCheck(
             boolean ready,
@@ -1044,7 +1097,13 @@ public class ReleaseGateService {
             Map<String, StorageEngineCheck> tables,
             List<String> nonIdempotentTables,
             List<String> reasons
-    ) {}
+    ) {
+        public StorageIdempotenceCheck {
+            tables = tables == null ? null : Map.copyOf(tables);
+            nonIdempotentTables = nonIdempotentTables == null ? null : List.copyOf(nonIdempotentTables);
+            reasons = reasons == null ? null : List.copyOf(reasons);
+        }
+    }
 
     public record StorageEngineCheck(
             String table,
@@ -1055,6 +1114,6 @@ public class ReleaseGateService {
     public record FreshnessTableCheck(
             boolean ready,
             String status,
-            long lagSeconds
+            Long lagSeconds
     ) {}
 }

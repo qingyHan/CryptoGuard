@@ -13,7 +13,7 @@ import {
 import { decisionQualityFrom, minutesOfTimeframe } from '@/domains/analysis/model/quality'
 import { bandZoneOf, kdjZoneOf, reportFrom, rsiZoneOf } from '@/domains/analysis/model/report'
 import { reasonText, riskDecisionFrom } from '@/domains/analysis/model/risk'
-import { analysisCapture } from '@test/fixtures/analysis'
+import { analysisCapture, riskWithKnownPosition, riskWithUnknownPosition } from '@test/fixtures/analysis'
 
 describe('the comprehensive report', () => {
   it('reads the backend’s Chinese direction and sentiment into closed sets, and all five levels', () => {
@@ -57,15 +57,24 @@ describe('the comprehensive report', () => {
     })
   })
 
-  it('reads the backend’s placeholders for too few candles as missing, not as values', () => {
+  it('reads explicitly missing indicators for too few candles as unknown', () => {
     const report = reportFrom({
       indicators: {
-        macd: { dif: 0, dea: 0, macd: 0 },
-        kdj: { k: 50, d: 50, j: 50 },
-        bollinger: { upper: 0, middle: 0, lower: 0 },
+        macd: null,
+        kdj: null,
+        bollinger: null,
       },
     })
     expect(report).toMatchObject({ macd: undefined, kdj: undefined, bollinger: undefined, rsi: undefined })
+  })
+
+  it('preserves fully measured zero MACD and neutral KDJ instead of guessing missing data from their values', () => {
+    const report = reportFrom({
+      indicators: { macd: { dif: 0, dea: 0, macd: 0 }, kdj: { k: 50, d: 50, j: 50 }, rsi: 50 },
+    })
+    expect(report.macd).toEqual({ dif: 0, dea: 0, histogram: 0 })
+    expect(report.kdj).toEqual({ k: 50, d: 50, j: 50 })
+    expect(report.rsi).toBe(50)
   })
 
   it('keeps zero where zero was measured, and leaves out what is missing', () => {
@@ -156,7 +165,35 @@ describe('the confluence and the risk decision', () => {
   it('says reason codes in words, keeping their detail', () => {
     expect(reasonText('CONFLUENCE_NOT_ACTIONABLE=INSUFFICIENT_DATA')).toBe('多周期共振不可执行（INSUFFICIENT_DATA）')
     expect(reasonText('VAR_EXCEEDS_RISK_BUDGET')).toBe('VaR 超过风险预算')
+    expect(reasonText('ORDER_BELOW_PRECISION')).toBe('建议订单低于精度下限')
     expect(reasonText('UNHEARD_OF')).toBe('UNHEARD_OF')
+  })
+
+  it('keeps an explicit unknown gate, null position measurements and a genuine zero distinct', () => {
+    const wire = riskWithUnknownPosition()
+    const unknown = riskDecisionFrom(wire)
+    expect(unknown).toMatchObject({ status: 'WATCH_ONLY', action: 'NO_TRADE', marketDirection: 'up', confidence: 82.6 })
+    expect(unknown.gate).toMatchObject({
+      status: 'UNKNOWN',
+      allowed: false,
+      primaryReason: 'ACCOUNT_POSITION_UNKNOWN',
+      reasons: ['ACCOUNT_POSITION_UNKNOWN'],
+    })
+    expect(unknown.portfolio).toEqual({
+      currentExposurePct: undefined,
+      projectedExposurePct: undefined,
+      warnPct: 50,
+      limitPct: 65,
+      valueAtRisk95: undefined,
+      expectedShortfall95: undefined,
+      correlationMultiplier: 1,
+    })
+    expect(unknown.profile).toMatchObject({ accountEquity: undefined, riskAmount: undefined, maxNotional: undefined })
+    expect(unknown.profile.riskPct).toBe(1)
+    expect(riskDecisionFrom({ portfolioRisk: wire.portfolioRisk }).gate.status).toBe('UNKNOWN')
+    const known = riskDecisionFrom(riskWithKnownPosition())
+    expect(known.gate).toMatchObject({ status: 'PASS', allowed: true })
+    expect(known.portfolio.currentExposurePct).toBe(0)
   })
 })
 

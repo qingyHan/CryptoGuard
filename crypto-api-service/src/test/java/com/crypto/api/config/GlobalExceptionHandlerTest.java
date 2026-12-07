@@ -9,29 +9,39 @@ import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.exception.DataValidationException;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.crypto.cognition.cep.CepCompilationException;
+import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.support.StaticApplicationContext;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
+import org.springframework.security.authentication.InternalAuthenticationServiceException;
+import com.crypto.api.security.RevocationStoreUnavailableException;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
@@ -48,6 +58,42 @@ class GlobalExceptionHandlerTest {
     @BeforeEach
     void setUp() {
         handler = new GlobalExceptionHandler();
+    }
+
+    @Test
+    void unusableAsyncResponseDoesNotAttemptToWriteAnotherBody() throws Exception {
+        try (var application = new StaticApplicationContext()) {
+            application.registerSingleton("globalExceptionHandler", GlobalExceptionHandler.class);
+            application.refresh();
+            var resolver = new ExceptionHandlerExceptionResolver();
+            resolver.setApplicationContext(application);
+            resolver.afterPropertiesSet();
+            var response = new MockHttpServletResponse();
+            response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
+            var body = "event: accepted\ndata: {}\n\n";
+            response.getOutputStream().write(body.getBytes(StandardCharsets.UTF_8));
+            response.flushBuffer();
+
+            var handled = resolver.resolveException(new MockHttpServletRequest(), response, null,
+                    new AsyncRequestNotUsableException("synthetic async output failure"));
+
+            assertNotNull(handled);
+            assertTrue(handled.isEmpty());
+            assertEquals(200, response.getStatus());
+            assertEquals(body, response.getContentAsString());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(CognitionDiagnosisException.Failure.class)
+    void diagnosisFailurePreservesPublicStatusWithoutLeakingUpstreamDetails(CognitionDiagnosisException.Failure failure) {
+        var exception = new CognitionDiagnosisException(failure, new RuntimeException("synthetic-private-upstream"));
+        var response = handler.handleCognitionDiagnosis(exception);
+        boolean inputRejected = failure == CognitionDiagnosisException.Failure.INPUT_REJECTED;
+        assertEquals(inputRejected ? 400 : 503, response.getStatusCode().value());
+        var body = Objects.requireNonNull(response.getBody());
+        assertEquals(inputRejected ? BizCode.INVALID_PARAMETER.getCode() : BizCode.SERVICE_UNAVAILABLE.getCode(), body.getCode());
+        assertFalse(body.getMessage().contains("synthetic-private-upstream"));
     }
 
     @ParameterizedTest
@@ -279,10 +325,10 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @DisplayName("IllegalArgumentException → 400")
-    void handleIllegalArgument_returnsBadRequest() {
+    @DisplayName("已确认的无效参数返回通用 400")
+    void handleInvalidRequestParameterReturnsBadRequest() {
         ResponseEntity<ApiResponse<Void>> response =
-                handler.handleIllegalArgument(new IllegalArgumentException("参数不合法"));
+                handler.handleInvalidRequestParameter(new InvalidRequestParameterException("内部校验原因"));
 
         assertEquals(400, response.getStatusCode().value());
         assertEquals(400, Objects.requireNonNull(response.getBody()).getCode());
@@ -290,14 +336,15 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void handleIllegalArgumentDoesNotExposeSensitiveMessageInLogsOrResponse() {
+    void unknownIllegalArgumentExceptionDoesNotExposeSensitiveMessageInLogsOrResponse() {
         String message = "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'";
         AtomicReference<ResponseEntity<ApiResponse<Void>>> responseRef = new AtomicReference<>();
 
         String logText = captureGlobalExceptionHandlerLogs(() ->
-                responseRef.set(handler.handleIllegalArgument(new IllegalArgumentException(message))));
+                responseRef.set(handler.handleException(new IllegalArgumentException(message))));
 
-        assertEquals("请求参数不合法", Objects.requireNonNull(responseRef.get().getBody()).getMessage());
+        assertEquals(500, responseRef.get().getStatusCode().value());
+        assertEquals("服务器内部错误，请稍后重试", Objects.requireNonNull(responseRef.get().getBody()).getMessage());
         assertNoSensitivePayloadLogged(logText);
         assertTrue(logText.contains("IllegalArgumentException"));
     }
@@ -382,7 +429,7 @@ class GlobalExceptionHandlerTest {
     @Test
     @DisplayName("所有 handler 均返回 ApiResponse 统一格式（含 timestamp）")
     void allHandlers_returnApiResponseWithTimestamp() {
-        var r1 = handler.handleIllegalArgument(new IllegalArgumentException("x"));
+        var r1 = handler.handleInvalidRequestParameter(new InvalidRequestParameterException("x"));
         var r2 = handler.handleNullPointer(new NullPointerException("x"));
         var r3 = handler.handleException(new Exception("x"));
 
@@ -425,4 +472,19 @@ class GlobalExceptionHandlerTest {
         assertFalse(logText.contains("payload"));
         assertFalse(logText.contains("SELECT *"));
     }
+    @Test
+    void authenticationBackendFailuresAreUnavailableAndDoNotLeakPrivateDetails() {
+        for (RuntimeException failure : List.of(
+                new InternalAuthenticationServiceException("synthetic-private-upstream"),
+                new RevocationStoreUnavailableException("synthetic-private-upstream", null))) {
+            var response = new AtomicReference<ResponseEntity<ApiResponse<Void>>>();
+            String logs = captureGlobalExceptionHandlerLogs(() -> response.set(handler.handleAuthBackendUnavailable(failure)));
+            assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.get().getStatusCode());
+            assertEquals(BizCode.AUTH_BACKEND_UNAVAILABLE.getCode(), Objects.requireNonNull(response.get().getBody()).getCode());
+            assertNotNull(response.get().getHeaders().getFirst(org.springframework.http.HttpHeaders.RETRY_AFTER));
+            assertFalse(response.get().getBody().getMessage().contains("synthetic-private-upstream"));
+            assertFalse(logs.contains("synthetic-private-upstream"));
+        }
+    }
+
 }

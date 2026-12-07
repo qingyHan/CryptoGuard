@@ -47,7 +47,7 @@ public class BybitWebSocketClient extends WebSocketClient {
             try {
                 ObjectNode req = MAPPER.createObjectNode();
                 req.put("op", "subscribe");
-                req.putArray("args").add("publicTrade." + toRawSymbol(symbol));
+                req.putArray("args").add("publicTrade." + SymbolUtils.toRawSymbol(symbol));
                 send(MAPPER.writeValueAsString(req));
             } catch (Exception e) {
                 log.error("Failed to build subscribe message for {}: {}", symbol, e.getMessage());
@@ -179,13 +179,6 @@ public class BybitWebSocketClient extends WebSocketClient {
             log.warn("Failed to convert Bybit trade item: {}", ex.getMessage());
             return null;
         }
-    }
-
-    private String toRawSymbol(String symbol) {
-        if (symbol == null) {
-            return "";
-        }
-        return symbol.replace("-", "").toUpperCase();
     }
 
     /**

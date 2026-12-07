@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.repository.FeatureModelRepository.SignalVersion;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -9,6 +10,16 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ModelOutcomeRecommendationServiceTest {
+    @Test
+    void currentVersionsUseTheSameQualifiedCyclesAsFeaturePublication() {
+        ModelProperties properties = properties();
+        properties.setFeatureTimeframes(List.of(" 1m ", "4h", "1m", "15m"));
+        var service = new ModelOutcomeRecommendationService(properties);
+
+        assertEquals(List.of("1m", "15m"), service.currentSignalVersions().stream()
+                .map(SignalVersion::timeframe).distinct().toList());
+    }
+
 
     @Test
     void recommendShouldPromoteCanaryWhenOutcomeThresholdsPass() {

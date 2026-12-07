@@ -2,8 +2,8 @@ package com.crypto.collector.config;
 
 import io.lettuce.core.ClientOptions;
 import io.lettuce.core.resource.Delay;
-import org.springframework.boot.autoconfigure.data.redis.ClientResourcesBuilderCustomizer;
-import org.springframework.boot.autoconfigure.data.redis.LettuceClientConfigurationBuilderCustomizer;
+import org.springframework.boot.data.redis.autoconfigure.ClientResourcesBuilderCustomizer;
+import org.springframework.boot.data.redis.autoconfigure.LettuceClientConfigurationBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -11,7 +11,7 @@ import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 采集端 Redis 客户端的断线行为（N-03）。
+ * 采集端 Redis 客户端的断线行为。
  *
  * <p>Lettuce 默认在断线期间把命令排队，直到命令超时（3 秒）才失败，重连退避最长 30 秒。
  * 选主续约与行情写入因此在 Redis 恢复后仍持续超时约 50 秒。这里改为断线时立即拒绝命令、

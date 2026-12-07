@@ -24,8 +24,8 @@ public class FeedbackLogger {
 
     private static final String INSERT_SQL =
             "INSERT INTO cog_feedback_log " +
-            "(alert_id, symbol, alert_time, read_time, decision_time, decision_action, decision_latency_ms, user_feedback) " +
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+            "(alert_id, symbol, alert_time, read_time, decision_time, decision_action, decision_latency_ms, user_feedback, tenant_id) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final Executor asyncExecutor;
@@ -62,7 +62,8 @@ public class FeedbackLogger {
                             event.decisionTime(),
                             event.decisionAction().name(),
                             latencyMs,
-                            event.userFeedback());
+                            event.userFeedback(),
+                            event.tenantId());
 
                     log.info("认知反馈已写入: alertId={}, symbol={}, action={}, latencyMs={}",
                             event.alertId(), event.symbol(), event.decisionAction(), latencyMs);

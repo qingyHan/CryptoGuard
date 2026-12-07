@@ -22,6 +22,7 @@ from crypto_cognition_sidecar.llm.clients import LlmClient, primary_client, seco
 from crypto_cognition_sidecar.llm.configuration import llm_configured, llm_forced_off
 from crypto_cognition_sidecar.llm.errors import LlmUnavailableError
 from crypto_cognition_sidecar.llm.schemas import FallbackStrategy, LlmRequest, LlmResponse
+from crypto_cognition_sidecar.request_budget import RequestBudgetExpiredError, remaining_budget
 
 logger = logging.getLogger("crypto_cognition_sidecar.llm.gateway")
 
@@ -70,6 +71,7 @@ class LlmGateway:
             template_fallback: 可选；返回模板文本的 callable。若 LLM 全失败且提供了此函数，
                                则用其作最终降级（不消费 LLM token）。
         """
+        remaining_budget()
         settings = get_settings()
         if llm_forced_off() or (
             not llm_configured(settings) and self._primary is None and self._secondary is None
@@ -93,9 +95,12 @@ class LlmGateway:
         # 第三步：调用主模型。
         if req.fallback_strategy != FallbackStrategy.SECONDARY_ONLY:
             primary: LlmClient | None = None
+            remaining_budget()
             try:
                 primary = self._ensure_primary()
                 resp = await primary.complete(req)
+            except RequestBudgetExpiredError:
+                raise
             except Exception as primary_err:
                 await self._logger.record_failure(
                     purpose=req.purpose,
@@ -122,6 +127,7 @@ class LlmGateway:
             FallbackStrategy.PRIMARY_THEN_SECONDARY,
             FallbackStrategy.SECONDARY_ONLY,
         ):
+            remaining_budget()
             try:
                 secondary = self._ensure_secondary()
             except Exception as secondary_init_error:
@@ -139,8 +145,11 @@ class LlmGateway:
                 )
                 secondary = None
             if secondary is not None:
+                remaining_budget()
                 try:
                     resp = await secondary.complete(req)
+                except RequestBudgetExpiredError:
+                    raise
                 except Exception as secondary_err:
                     await self._logger.record_failure(
                         purpose=req.purpose,
@@ -163,6 +172,7 @@ class LlmGateway:
                     await self._logger.record(resp)
                     return resp
 
+        remaining_budget()
         # 所有模型不可用时释放预留并使用本地模板。
         await self._budget.settle(reservation, 0, req.purpose)
         return self._template(req, template_fallback, "all_llm_failed")

@@ -1,6 +1,7 @@
 package com.crypto.common.analytics;
 
 import com.crypto.common.entity.KlineData;
+
 import lombok.extern.slf4j.Slf4j;
 
 import java.math.BigDecimal;
@@ -398,19 +399,6 @@ public class TechnicalIndicators {
     }
 
     /**
-     * 计算 EMA（指数移动平均）— 基于 KlineData 收盘价
-     */
-    public static BigDecimal calculateEMAValue(List<KlineData> klines, int period) {
-        if (klines == null || klines.isEmpty()) return BigDecimal.ZERO;
-
-        List<BigDecimal> closePrices = new ArrayList<>();
-        for (KlineData kline : klines) {
-            closePrices.add(kline.getClose());
-        }
-        return calculateEMA(closePrices, period);
-    }
-
-    /**
      * 计算 EMA — 基于 BigDecimal 值序列（用于 MACD DIF 序列等）
      */
     public static BigDecimal calculateEMA(List<BigDecimal> prices, int period) {
@@ -424,22 +412,5 @@ public class TechnicalIndicators {
                     .add(ema.multiply(BigDecimal.ONE.subtract(multiplier)));
         }
         return ema.setScale(SCALE, ROUNDING);
-    }
-
-    // ========== MACD 趋势 ==========
-
-    /**
-     * 计算 MACD 柱状图变化趋势
-     *
-     * @return INCREASING / DECREASING / FLAT
-     */
-    public static String calculateMACDTrend(List<KlineData> klines) {
-        if (klines == null || klines.size() < 35) return "FLAT";
-
-        MACDResult current = calculateMACD(klines);
-        MACDResult previous = calculateMACD(klines.subList(0, klines.size() - 1));
-
-        int cmp = current.macd().compareTo(previous.macd());
-        return cmp > 0 ? "INCREASING" : cmp < 0 ? "DECREASING" : "FLAT";
     }
 }

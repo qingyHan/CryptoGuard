@@ -42,4 +42,4 @@
 
 ## 后端与其他模块
 
-`crypto-collector`（多交易所采集）→ Kafka → `crypto-flink-jobs`（11 个 Flink 作业：`crypto-flink-jobs/src/main/java/com/crypto/flink/job/` 下带 `main` 的类，含 10 个 `*Job` 与 `CrossSourceValidator`）→ ClickHouse / MySQL / Redis / PostgreSQL → `crypto-api-service`（Spring Boot，REST + STOMP）↔ `crypto-cognition-py`（FastAPI 认知侧车）。前端不修改后端接口；需要后端配合的事项记入 `docs/backend-audit/03-前端驱动的后端需求清单.md`。
+`crypto-collector`（多交易所采集）→ Kafka → `crypto-flink-jobs`（10 个 Flink 作业：`crypto-flink-jobs/src/main/java/com/crypto/flink/job/` 下带 `main` 的类，含 9 个 `*Job` 与 `CrossSourceValidator`）→ ClickHouse / MySQL / Redis / PostgreSQL → `crypto-api-service`（Spring Boot，REST + STOMP）↔ `crypto-cognition-py`（FastAPI 认知侧车）。前端不修改后端接口；需要后端配合的事项记入 `docs/backend-audit/03-前端驱动的后端需求清单.md`。

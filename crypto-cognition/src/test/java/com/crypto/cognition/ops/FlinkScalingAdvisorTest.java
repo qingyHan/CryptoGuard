@@ -1,5 +1,6 @@
 package com.crypto.cognition.ops;
 
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -139,18 +140,18 @@ public class FlinkScalingAdvisorTest {
                 .cpuUsage(20.0)
                 .build();
 
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(InvalidRequestParameterException.class,
                 () -> advisor.suggestScaling(null, List.of(), 2, 1));
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(InvalidRequestParameterException.class,
                 () -> advisor.suggestScaling(metrics, List.of(), 2, 0));
 
         metrics.setCpuUsage(101.0);
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(InvalidRequestParameterException.class,
                 () -> advisor.suggestScaling(metrics, List.of(), 2, 1));
 
         metrics.setCpuUsage(20.0);
         metrics.setIngestionRate(Double.NaN);
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(InvalidRequestParameterException.class,
                 () -> advisor.suggestScaling(metrics, List.of(), 2, 1));
 
         FlinkScalingAdvisor.MacroCalendarEvent invalidEvent = FlinkScalingAdvisor.MacroCalendarEvent.builder()
@@ -158,13 +159,13 @@ public class FlinkScalingAdvisorTest {
                 .volatilityImpact(Double.POSITIVE_INFINITY)
                 .build();
         metrics.setIngestionRate(100.0);
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(InvalidRequestParameterException.class,
                 () -> advisor.suggestScaling(metrics, List.of(invalidEvent), 2, 1));
 
         FlinkScalingAdvisor.MacroCalendarEvent invalidEventWithoutTime = FlinkScalingAdvisor.MacroCalendarEvent.builder()
                 .volatilityImpact(Double.NaN)
                 .build();
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(InvalidRequestParameterException.class,
                 () -> advisor.suggestScaling(metrics, List.of(invalidEventWithoutTime), 2, 1));
     }
 

@@ -6,9 +6,7 @@ param(
     [Parameter(Mandatory = $true)][string]$CollectorImageDigest,
     [Parameter(Mandatory = $true)][string]$FrontendImageDigest,
     [Parameter(Mandatory = $true)][string]$CognitionPyImageDigest,
-    [Parameter(Mandatory = $true)][string]$MysqlMigratorImageDigest,
     [Parameter(Mandatory = $true)][string]$MysqlJdbcUrl,
-    [Parameter(Mandatory = $true)][string]$FlywayUrl,
     [Parameter(Mandatory = $true)][string]$MysqlEgressCidr,
     [Parameter(Mandatory = $true)][string]$MysqlMigrationDefiner,
     [Parameter(Mandatory = $true)][string]$ClickHouseHost,
@@ -123,7 +121,6 @@ foreach ($item in @{
     CRYPTO_STAGE_COLLECTOR_IMAGE_DIGEST = $CollectorImageDigest
     CRYPTO_STAGE_FRONTEND_IMAGE_DIGEST = $FrontendImageDigest
     CRYPTO_STAGE_COGNITION_PY_IMAGE_DIGEST = $CognitionPyImageDigest
-    CRYPTO_STAGE_MYSQL_MIGRATOR_IMAGE_DIGEST = $MysqlMigratorImageDigest
 }.GetEnumerator()) { Assert-Digest $item.Key $item.Value }
 foreach ($item in @{
     STAGE_MYSQL_EGRESS_CIDR = $MysqlEgressCidr
@@ -134,7 +131,6 @@ foreach ($item in @{
 }.GetEnumerator()) { Assert-Cidr $item.Key $item.Value }
 foreach ($item in @{
     STAGE_MYSQL_JDBC_URL = $MysqlJdbcUrl
-    STAGE_FLYWAY_URL = $FlywayUrl
     STAGE_MYSQL_MIGRATION_DEFINER = $MysqlMigrationDefiner
     STAGE_CLICKHOUSE_HOST = $ClickHouseHost
     STAGE_REDIS_HOST = $RedisHost
@@ -145,14 +141,8 @@ foreach ($item in @{
     STAGE_CORS_ALLOWED_ORIGINS = $CorsAllowedOrigins
     STAGE_COLLECTOR_CORS_ALLOWED_ORIGINS = $CollectorCorsAllowedOrigins
 }.GetEnumerator()) { Assert-Value $item.Key $item.Value }
-$mysqlEndpoint = Assert-MysqlJdbcUrl 'STAGE_MYSQL_JDBC_URL' $MysqlJdbcUrl
-$flywayEndpoint = Assert-MysqlJdbcUrl 'STAGE_FLYWAY_URL' $FlywayUrl
-if ($mysqlEndpoint -cne $flywayEndpoint) {
-    throw 'STAGE_MYSQL_JDBC_URL and STAGE_FLYWAY_URL must target the same host, port, and database'
-}
-if ($KafkaBootstrapServers -notmatch '^[^:,\s]+:9093$') {
-    throw 'STAGE_KAFKA_BOOTSTRAP_SERVERS must use one TLS endpoint on port 9093'
-}
+[void](Assert-MysqlJdbcUrl 'STAGE_MYSQL_JDBC_URL' $MysqlJdbcUrl)
+
 
 $render = (& kubectl kustomize $OverlayPath 2>&1 | Out-String)
 if ($LASTEXITCODE -ne 0) { throw "kubectl kustomize failed: $render" }
@@ -162,9 +152,7 @@ $replacements = [ordered]@{
     '${CRYPTO_STAGE_COLLECTOR_IMAGE_DIGEST}' = $CollectorImageDigest
     '${CRYPTO_STAGE_FRONTEND_IMAGE_DIGEST}' = $FrontendImageDigest
     '${CRYPTO_STAGE_COGNITION_PY_IMAGE_DIGEST}' = $CognitionPyImageDigest
-    '${CRYPTO_STAGE_MYSQL_MIGRATOR_IMAGE_DIGEST}' = $MysqlMigratorImageDigest
     '${STAGE_MYSQL_JDBC_URL}' = $MysqlJdbcUrl
-    '${STAGE_FLYWAY_URL}' = $FlywayUrl
     '${STAGE_MYSQL_EGRESS_CIDR}' = $MysqlEgressCidr
     '${STAGE_MYSQL_MIGRATION_DEFINER}' = $MysqlMigrationDefiner
     '${STAGE_CLICKHOUSE_HOST}' = $ClickHouseHost

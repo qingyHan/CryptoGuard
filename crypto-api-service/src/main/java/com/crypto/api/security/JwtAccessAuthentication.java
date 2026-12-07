@@ -4,6 +4,7 @@ import com.crypto.api.entity.Role;
 import com.crypto.api.entity.User;
 import com.crypto.api.repository.RoleMapper;
 import com.crypto.api.repository.UserMapper;
+
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -12,7 +13,6 @@ import org.springframework.stereotype.Component;
 
 import java.util.Date;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 
 @Component
@@ -76,8 +76,7 @@ public class JwtAccessAuthentication {
         }
         List<String> authorities = roles.selectRolesByUserId(userId).stream()
                 .map(Role::getRoleCode).filter(Objects::nonNull).map(String::trim).filter(role -> !role.isEmpty())
-                .map(role -> role.toUpperCase(Locale.ROOT))
-                .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role)
+                .map(RoleCodes::normalize)
                 .distinct().sorted().toList();
         return AuthContext.builder().userId(userId).tenantId(user.getTenantId())
                 .username(user.getUsername()).roles(authorities.isEmpty() ? List.of("ROLE_USER") : authorities).build();

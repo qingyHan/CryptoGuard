@@ -1,8 +1,10 @@
 package com.crypto.api.cognition.impl;
 
+import com.crypto.api.support.JdbcTimes;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.TradeSource;
 import com.crypto.common.entity.TradeEvent;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -12,8 +14,6 @@ import org.springframework.stereotype.Service;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.Collections;
 import java.util.List;
 
@@ -28,9 +28,6 @@ import java.util.List;
 @Slf4j
 @Service
 public class TradeSourceImpl implements TradeSource {
-
-    private static final DateTimeFormatter CLICKHOUSE_DATETIME_FORMATTER =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final JdbcTemplate clickHouseJdbcTemplate;
 
@@ -64,18 +61,18 @@ public class TradeSourceImpl implements TradeSource {
         LocalDateTime startTime = triggerTime.minusMinutes(1);
         LocalDateTime endTime = triggerTime.plusMinutes(1);
 
-        String startStr = toClickHouseDateTime(startTime);
-        String endStr = toClickHouseDateTime(endTime);
+        String startStr = JdbcTimes.clickHouseDateTime64(startTime);
+        String endStr = JdbcTimes.clickHouseDateTime64(endTime);
 
         log.debug("开始抓取成交脉冲：交易对={}, 数量阈值={}, 窗口=[{} 至 {}]", symbol, thresholdVolume, startStr, endStr);
 
-        String sql = "SELECT exchange, source_symbol, std_symbol, event_time, trade_id, side, price, qty, quote_qty, latency_ms, dq_score " +
-                "FROM dwd_trade_norm " +
+        String sql = "SELECT exchange, source_symbol, std_symbol, event_time, event_id, trade_id, side, price, qty, quote_qty, latency_ms, dq_score " +
+                "FROM dwd_trade_norm FINAL " +
                 "WHERE std_symbol = ? " +
-                "  AND event_time >= toDateTime(?) " +
-                "  AND event_time <= toDateTime(?) " +
+                "  AND event_time >= toDateTime64(?, 9, 'UTC') " +
+                "  AND event_time <= toDateTime64(?, 9, 'UTC') " +
                 "  AND qty >= ? " +
-                "ORDER BY event_time DESC LIMIT 1000";
+                "ORDER BY event_time DESC LIMIT 1000 SETTINGS optimize_move_to_prewhere_if_final = 0";
 
         List<TradeEvent> trades = clickHouseJdbcTemplate.query(
                 sql,
@@ -89,10 +86,6 @@ public class TradeSourceImpl implements TradeSource {
         return trades;
     }
 
-    private String toClickHouseDateTime(LocalDateTime value) {
-        return value.truncatedTo(ChronoUnit.SECONDS).format(CLICKHOUSE_DATETIME_FORMATTER);
-    }
-
     /**
      * ClickHouse 成交数据映射为标准 TradeEvent 实体。
      */
@@ -100,19 +93,22 @@ public class TradeSourceImpl implements TradeSource {
 
         @Override
         public TradeEvent mapRow(ResultSet rs, int rowNum) throws SQLException {
-            Long eventTimeMillis = com.crypto.api.support.JdbcTimes.utcEpochMillis(rs, "event_time");
+            Long eventTimeMillis = JdbcTimes.utcEpochMillis(rs, "event_time");
 
             // 侧边主动买卖解析: side='sell' 代表买方是 Maker (被动成交，主动卖单砸盘)
             String side = rs.getString("side");
             Boolean isBuyerMaker = "sell".equalsIgnoreCase(side);
+            String sourceTradeId = rs.getString("trade_id");
 
             return TradeEvent.builder()
                     .eventType("TRADE")
+                    .eventId(rs.getString("event_id"))
                     .eventTime(eventTimeMillis)
                     .symbol(rs.getString("std_symbol"))
                     .sourceExchange(rs.getString("exchange"))
                     .sourceSymbol(rs.getString("source_symbol"))
-                    .tradeId(safeParseLong(rs.getString("trade_id")))
+                    .sourceTradeId(sourceTradeId == null || sourceTradeId.isBlank() ? null : sourceTradeId)
+                    .tradeId(parseNumericId(sourceTradeId))
                     .price(rs.getBigDecimal("price"))
                     .quantity(rs.getBigDecimal("qty"))
                     .tradeTime(eventTimeMillis)
@@ -122,15 +118,14 @@ public class TradeSourceImpl implements TradeSource {
                     .build();
         }
 
-        private Long safeParseLong(String val) {
+        private Long parseNumericId(String val) {
             if (val == null || val.isBlank()) {
-                return 0L;
+                return null;
             }
             try {
-                return Long.parseLong(val);
+                return Long.valueOf(val);
             } catch (NumberFormatException e) {
-                // 哈希容错兜底，保证交易 ID 绝对数值转换不崩溃
-                return (long) val.hashCode();
+                return null;
             }
         }
     }

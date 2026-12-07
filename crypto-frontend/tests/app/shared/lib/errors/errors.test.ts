@@ -22,19 +22,22 @@ describe('failureText', () => {
     expect(failureText(new Error('boom'))).toBe('读取失败')
   })
 
-  it('says the authentication backend is down, not that the sign-in ended, for its 503 (FR-50)', () => {
-    const down = new ApiError({
-      kind: 'server',
-      endpoint: 'GET /monitor/overview',
-      message: 'Authentication backend unavailable',
-      status: 503,
-      code: 20_003,
-    })
-    expect(failureText(down)).toBe('认证服务暂不可用，登录仍保留，稍后会自动重试')
-    expect(failureText(new ApiError({ kind: 'server', endpoint: 'GET /x', message: 'x', status: 503 }))).toBe(
-      '服务内部错误',
-    )
-  })
+  it.each(['GET /monitor/overview', 'POST /auth/login', 'POST /strategies'])(
+    'describes authentication unavailability without promising session or retry state for %s',
+    (endpoint) => {
+      const down = new ApiError({
+        kind: 'server',
+        endpoint,
+        message: 'Authentication backend unavailable',
+        status: 503,
+        code: 20_003,
+      })
+      expect(failureText(down)).toBe('认证服务暂不可用，请稍后重试')
+      expect(failureText(new ApiError({ kind: 'server', endpoint: 'GET /x', message: 'x', status: 503 }))).toBe(
+        '服务内部错误',
+      )
+    },
+  )
 })
 
 describe('viewOf', () => {

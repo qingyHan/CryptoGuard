@@ -1,8 +1,9 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 
-import { analysisCapture, envelopeOf } from '../support/fixtures/analysis.ts'
+import { analysisCapture, envelopeOf, riskWithUnknownPosition } from '../support/fixtures/analysis.ts'
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveWorkspaceShell } from './samples'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -12,7 +13,7 @@ const json = (data: unknown): { contentType: string; body: string } => ({
   body: JSON.stringify(envelopeOf(data)),
 })
 
-/** Serves the workspace and the captured analysis of BTC-USDT; collects uncaught page errors. */
+/** Serves the workspace and analysis of BTC-USDT; collects uncaught page errors. */
 async function serveAnalysis(page: Page, empty = false): Promise<{ errors: Error[] }> {
   const errors: Error[] = []
   page.on('pageerror', (error) => {
@@ -27,7 +28,7 @@ async function serveAnalysis(page: Page, empty = false): Promise<{ errors: Error
   const data: Readonly<Record<string, unknown>> = {
     'report/': analysisCapture('report'),
     'timeframe/confluence': analysisCapture('confluence'),
-    'risk/decision': analysisCapture('risk'),
+    'risk/decision': riskWithUnknownPosition(),
     'model/signals': { timeframe: '1m', items: [{ ts: '2026-10-20T09:44:00', signal: 'HOLD', score: 0.49 }] },
     'model/governance': analysisCapture('governance'),
     'model/drift': { items: [] },
@@ -48,8 +49,13 @@ test.describe('deep analysis', () => {
     const { errors } = await serveAnalysis(page)
     await page.goto('/analysis')
 
-    await expect(page.getByRole('list', { name: '结论' }).getByRole('link', { name: /^风控：阻断/ })).toBeVisible()
-    await expect(page.getByRole('region', { name: '预交易门禁' })).toContainText('预交易门禁 警告')
+    await expect(
+      page.getByRole('list', { name: '结论' }).getByRole('link', { name: '风控：仅观察，门禁 未知' }),
+    ).toBeVisible()
+    const risk = page.getByRole('region', { name: '实时风控决策' })
+    await expect(risk.getByRole('region', { name: '预交易门禁' })).toContainText('预交易门禁 未知（不允许下单）')
+    await expect(risk).toContainText('意图 不交易 · 行情方向 上涨 · 置信度 82.6 / 100')
+    await expect(risk).toContainText('VaR 95未提供')
     await page.getByRole('radio', { name: '15m' }).check({ force: true })
     await expect(page).toHaveURL(/tf=15m/)
     await page.getByRole('combobox', { name: '交易对' }).selectOption('ETH-USDT')
@@ -61,9 +67,8 @@ test.describe('deep analysis', () => {
     test(`meets WCAG 2.1 AA with every section open in the ${theme} theme [D-A7-31→M60]`, async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 900 })
       const { errors } = await serveAnalysis(page)
-      await page.goto('/analysis?run=run-1')
+      await gotoWithTheme(page, '/analysis?run=run-1', theme)
       await expect(page.getByRole('region', { name: '预交易门禁' })).toBeVisible()
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
       await page.getByText('市场上下文').click()
       await expect(page.getByRole('region', { name: '链上交易所流向' })).toBeVisible()
       await expect(page.getByRole('region', { name: '信号后验' })).toContainText('多个窗口')

@@ -92,4 +92,26 @@ test.describe('workspace shell', () => {
       page.getByRole('region', { name: '脉搏条' }).getByRole('button', { name: /^系统状态：/ }),
     ).toBeInViewport()
   })
+
+  test('fits desktop navigation and settings on ordinary laptops', async ({ page }) => {
+    await page.setViewportSize({ width: 1552, height: 835 })
+    await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ops'))
+    await page.route('**/api/admin/system/consoles', (route) => fulfillWith(route, 'admin/consoles.ok'))
+    await serveWorkspaceShell(page)
+    await page.goto('/settings')
+    const sidebar = page.getByRole('complementary', { name: '侧栏' })
+    const navigation = sidebar.getByRole('navigation', { name: '主导航' })
+    await expect(navigation.getByRole('link', { name: '存储治理' })).toBeVisible()
+    const expectFits = async () => {
+      await expect(sidebar.getByRole('link', { name: '设置' })).toBeInViewport()
+      await expect.poll(() => navigation.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0)
+    }
+    await expectFits()
+    await page.setViewportSize({ width: 1366, height: 768 })
+    await expectFits()
+    await page.screenshot({ path: test.info().outputPath('navigation-notebook.png') })
+    await page.setViewportSize({ width: 1366, height: 540 })
+    await navigation.getByRole('link', { name: '数据血缘' }).focus()
+    await expect(navigation.getByRole('link', { name: '数据血缘' })).toBeInViewport()
+  })
 })

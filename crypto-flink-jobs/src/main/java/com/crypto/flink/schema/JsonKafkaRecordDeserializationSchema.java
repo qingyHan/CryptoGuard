@@ -1,6 +1,10 @@
 package com.crypto.flink.schema;
 
 import com.crypto.common.entity.KafkaDecodeFailure;
+import com.crypto.common.entity.KlineData;
+import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.lineage.CanonicalKlineContract;
+import com.crypto.common.lineage.SourcePosition;
 import com.crypto.common.utils.JsonUtil;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.connector.kafka.source.reader.deserializer.KafkaRecordDeserializationSchema;
@@ -23,10 +27,21 @@ public final class JsonKafkaRecordDeserializationSchema<T>
 
     private final Class<T> payloadType;
     private final String payloadSchema;
+    private final boolean canonicalKlines;
 
     public JsonKafkaRecordDeserializationSchema(Class<T> payloadType, String payloadSchema) {
+        this(payloadType, payloadSchema, false);
+    }
+
+    private JsonKafkaRecordDeserializationSchema(Class<T> payloadType, String payloadSchema,
+            boolean canonicalKlines) {
         this.payloadType = payloadType;
         this.payloadSchema = payloadSchema;
+        this.canonicalKlines = canonicalKlines;
+    }
+
+    public static JsonKafkaRecordDeserializationSchema<KlineData> canonicalKlines() {
+        return new JsonKafkaRecordDeserializationSchema<>(KlineData.class, KlineData.SCHEMA_ID, true);
     }
 
     @Override
@@ -45,6 +60,13 @@ public final class JsonKafkaRecordDeserializationSchema<T>
             event = JsonUtil.fromJsonOrThrow(json, payloadType);
             if (event == null) {
                 throw new IllegalArgumentException("decoder returned null");
+            }
+            if (event instanceof TradeEvent trade) {
+                trade.setSourcePosition(new SourcePosition(record.topic(), record.partition(), record.offset(),
+                        record.key() == null ? null : Base64.getEncoder().encodeToString(record.key())));
+            }
+            if (canonicalKlines) {
+                CanonicalKlineContract.require((KlineData) event);
             }
         } catch (Exception failure) {
             String message = failure.getMessage() == null ? "" : failure.getMessage();

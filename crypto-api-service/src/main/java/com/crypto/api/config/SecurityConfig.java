@@ -1,6 +1,7 @@
 package com.crypto.api.config;
 
 import com.crypto.api.security.JwtAuthenticationFilter;
+
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -9,6 +10,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -16,17 +18,17 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 
 /**
  * Spring Security 安全配置类
  */
 @Configuration
 @EnableWebSecurity
-// C-04：启用方法级鉴权，@PreAuthorize 与 URL 规则同时生效（此前注解未被处理）
-@org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity
+// 启用方法级鉴权，@PreAuthorize 与 URL 规则同时生效（此前注解未被处理）
+@EnableMethodSecurity
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
@@ -51,6 +53,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(authz -> {
                         // Public endpoints
                         authz.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        // Actuator 在独立管理端口运行时，kubelet 仍从应用监听器检查健康组。
+                        .requestMatchers(HttpMethod.GET, "/livez", "/readyz").permitAll()
                         .requestMatchers(
                                 "/api/auth/login",
                                 "/api/auth/register",
@@ -60,8 +64,7 @@ public class SecurityConfig {
                                 "/actuator/health",
                                 "/actuator/health/**",
                                 "/actuator/info",
-        // Prometheus 抓取端点必须放行，否则 scrape 401 → 应用指标全空。
-                                // 生产环境同 /api/internal：以 management 独立端口 + nginx/NetworkPolicy 限制网络可达。
+                                // Kubernetes 抓取走独立管理端口，由平台 NetworkPolicy 限定来源。
                                 "/actuator/prometheus")
                         .permitAll()
                         // 内部 API 用 X-Internal-Token（非 JWT）鉴权，由
@@ -81,7 +84,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/market/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/backtests/strategies").permitAll()
 
-                        // N-11：组件内部监控、DQ 处置与确认记录（含操作人、工单、备注）、手动刷新行情只给 ADMIN / OPS；
+                        // 组件内部监控、DQ 处置与确认记录（含操作人、工单、备注）、手动刷新行情只给 ADMIN / OPS；
                         // 运行总览、DQ 事件态与处置计划仍对登录用户开放（前端普通用户在用）
                         .requestMatchers(HttpMethod.GET,
                                 "/api/monitor/kafka/**", "/api/monitor/flink/**", "/api/monitor/clickhouse/**",
@@ -101,7 +104,10 @@ public class SecurityConfig {
                         .requestMatchers("/api/admin/symbols/**").hasRole("ADMIN")
                         .requestMatchers("/api/admin/system/consoles").hasAnyRole("ADMIN", "OPS")
                         .requestMatchers("/api/admin/settings/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/monitor/**").hasAnyRole("ADMIN", "OPS")
+                        .requestMatchers(HttpMethod.POST, "/api/monitor/dq/remediation/manual",
+                                "/api/monitor/dq/remediation/manual/release", "/api/monitor/dq/incident/ack")
+                        .hasAnyRole("ADMIN", "OPS")
+                        .requestMatchers(HttpMethod.POST, "/api/monitor/**").denyAll()
                         .requestMatchers(HttpMethod.POST, "/api/analysis/model/registry/**",
                                 "/api/analysis/model/training/**").hasAnyRole("ADMIN", "OPS")
                         .requestMatchers(HttpMethod.GET, "/api/analysis/model/training/**").hasAnyRole("ADMIN", "OPS")

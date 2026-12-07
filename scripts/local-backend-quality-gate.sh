@@ -10,6 +10,7 @@ if [[ -d /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home ]]; then
 fi
 
 echo "== Java backend tests =="
+python3 tools/quality/bootstrap_mybatis_backport.py
 mvn -pl crypto-api-service -am test
 mvn -pl crypto-collector -am test
 mvn -pl crypto-flink-jobs -am test
@@ -30,22 +31,13 @@ for domain in market analysis backtests paper-trading cognition monitor; do
 done
 
 echo "== Prometheus config gate =="
-if command -v podman >/dev/null 2>&1; then
-  tmp_prom_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_prom_dir"' EXIT
-  cp -R "$ROOT_DIR/docker/prometheus/." "$tmp_prom_dir/"
-  chmod -R a+rX "$tmp_prom_dir"
-  podman run --rm --entrypoint promtool \
-    -v "$tmp_prom_dir:/etc/prometheus:ro" \
-    prom/prometheus:v2.51.0 \
-    check config /etc/prometheus/prometheus.yml
-elif command -v docker >/dev/null 2>&1; then
+if command -v docker >/dev/null 2>&1; then
   docker run --rm --entrypoint promtool \
     -v "$ROOT_DIR/docker/prometheus:/etc/prometheus:ro" \
     prom/prometheus:v2.51.0 \
     check config /etc/prometheus/prometheus.yml
 else
-  echo "podman/docker not found; skip Prometheus config gate"
+  echo "docker not found; skip Prometheus config gate"
 fi
 
 echo "Backend quality gate passed."

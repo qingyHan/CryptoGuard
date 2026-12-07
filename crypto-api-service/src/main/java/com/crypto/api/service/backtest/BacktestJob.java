@@ -3,7 +3,7 @@ package com.crypto.api.service.backtest;
 import java.time.LocalDateTime;
 
 /**
- * 回测任务的一行（FR-13）。时间均为 UTC；没有发生的时间为 null。
+ * 回测任务的一行。时间均为 UTC；没有发生的时间为 null。
  *
  * @param run          成功时的运行与其数据来源；未成功时为 null
  * @param errorCode    失败时的业务码；内部错误为 {@code 500}

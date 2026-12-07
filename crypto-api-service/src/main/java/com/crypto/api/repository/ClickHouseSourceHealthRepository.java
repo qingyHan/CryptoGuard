@@ -1,5 +1,6 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -18,12 +19,12 @@ class ClickHouseSourceHealthRepository {
     List<Map<String, Object>> querySourceHealthMetrics(int limit) {
         String sql = "SELECT ts, global_coverage, healthy_symbols, degraded_symbols, active_symbols, " +
                 "tracked_symbols, source_okx_active, source_binance_active, source_bybit_active, status " +
-                "FROM ads_source_health_1m ORDER BY ts DESC LIMIT ?";
+                "FROM ads_source_health_1m FINAL ORDER BY ts DESC LIMIT ?";
         try {
             return clickHouseJdbcTemplate.queryForList(sql, limit);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.warn("查询源健康指标失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("querySourceHealthMetrics", e);
         }
     }
 

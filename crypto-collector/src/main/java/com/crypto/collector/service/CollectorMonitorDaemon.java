@@ -3,14 +3,13 @@ package com.crypto.collector.service;
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
-import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.constants.RedisKeys;
-import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -22,26 +21,17 @@ import java.util.concurrent.atomic.AtomicLong;
  * <ol>
  * <li>检查所有交易所 WebSocket 客户端存活状态，按需重连；</li>
  * <li>刷新 Source-Coverage 基线；</li>
- * <li>将 Kafka 吞吐量统计写入 Redis。</li>
  * </ol>
  * 本类是 <em>非 Spring 管理</em> 的 POJO，由 {@link DataCollectorService}
  * 在 {@code @PostConstruct} 阶段通过 {@link #start()} 启动。
  * 重连回调通过 {@link ReconnectDelegate} 接口注入，避免循环依赖。
  * </p>
  *
-     * <h3>提取背景</h3>
- * 原 {@code startMonitoringThread()}、{@code isSourceStale()}、
- * {@code updateKafkaMonitoringStats()} 三段逻辑按 SRP 从
- * {@code DataCollectorService} 中提取。
- *
  */
 @Slf4j
 public class CollectorMonitorDaemon {
 
     private static final long RECONNECT_CHECK_INTERVAL_MS = 30_000L;
-    private static final long STATS_UPDATE_INTERVAL_MS    = 5_000L;
-    private static final long STATS_LOG_INTERVAL          = 100L;
-    private static final long STATS_LOG_MILESTONE         = 1_000L;
 
     /**
      * 重连操作委托接口，由 {@link DataCollectorService} 实现。
@@ -49,7 +39,7 @@ public class CollectorMonitorDaemon {
     public interface ReconnectDelegate {
         void reconnectOkx(String symbol) throws Exception;
         void reconnectBinance(String symbol) throws Exception;
-        void reconnectBybit(List<String> symbols) throws Exception;
+        void reconnectBybit() throws Exception;
         List<String> getActiveOkxSymbols();
         List<String> getActiveBinanceSymbols();
         List<String> getActiveBybitSymbols();
@@ -78,8 +68,6 @@ public class CollectorMonitorDaemon {
 
     // ── Mutable stats state ───────────────────────────────────────────────────
 
-    private final AtomicLong lastStatsUpdateTime   = new AtomicLong(System.currentTimeMillis());
-    private final AtomicLong lastStatsMessageCount = new AtomicLong(0);
     private final AtomicBoolean running = new AtomicBoolean(false);
     private volatile Thread monitorThread;
 
@@ -179,7 +167,7 @@ public class CollectorMonitorDaemon {
                     } else {
                         log.info("OKX client for {} is missing or connecting", key);
                     }
-                } else if (isSourceStale("okx", key, sourceReconnectStaleMs)) {
+                } else if (sourceFreshness("okx", key) == Freshness.STALE) {
                     needsReconnect = true;
                     log.warn("OKX source stale detected for {}, reconnecting", key);
                 }
@@ -209,13 +197,15 @@ public class CollectorMonitorDaemon {
                 }
                 boolean needsReconnect = !reconnectDelegate.isBinanceClientOpen(key)
                         || reconnectDelegate.isBinanceClientClosed(key);
-                if (!needsReconnect && reconnectDelegate.isBinanceClientOpen(key)
-                        && isSourceStale("binance", key, sourceReconnectStaleMs)) {
-                    binanceEndpointManager.markSymbolStale(key, stdSymbol);
-                    needsReconnect = true;
-                    log.warn("Binance source stale detected for {}, reconnecting", key);
-                } else if (!needsReconnect && reconnectDelegate.isBinanceClientOpen(key)) {
-                    binanceEndpointManager.resetStaleCycle(key);
+                if (!needsReconnect) {
+                    Freshness freshness = sourceFreshness("binance", key);
+                    if (freshness == Freshness.STALE) {
+                        binanceEndpointManager.markSymbolStale(key, stdSymbol);
+                        needsReconnect = true;
+                        log.warn("Binance source stale detected for {}, reconnecting", key);
+                    } else if (freshness == Freshness.FRESH) {
+                        binanceEndpointManager.resetStaleCycle(key);
+                    }
                 }
                 if (needsReconnect) {
                     if (binanceEndpointManager.isReconnectBackoffActive(key)) {
@@ -237,103 +227,63 @@ public class CollectorMonitorDaemon {
         if (bybitProperties.isEnabled()) {
             boolean needsReconnect = reconnectDelegate.isBybitClosed() || !reconnectDelegate.isBybitOpen();
             if (!needsReconnect && reconnectDelegate.isBybitOpen() && bybitSymbols != null && !bybitSymbols.isEmpty()) {
-                boolean allStale = bybitSymbols.stream().allMatch(s -> isSourceStale("bybit", s, sourceReconnectStaleMs));
+                boolean allStale = bybitSymbols.stream().allMatch(s -> sourceFreshness("bybit", s) == Freshness.STALE);
                 if (allStale) {
                     needsReconnect = true;
                     log.warn("Bybit source stale detected for all symbols, reconnecting");
                 }
             }
             if (needsReconnect) {
-                try { reconnectDelegate.reconnectBybit(bybitSymbols == null ? List.of() : bybitSymbols); }
+                try { reconnectDelegate.reconnectBybit(); }
                 catch (Exception e) { log.error("Bybit reconnect failed: {}", e.getMessage()); }
             }
         }
     }
 
-    // ── Kafka stats ───────────────────────────────────────────────────────────
-
-    /**
-     * 在 Kafka 发送回调中调用，决定是否更新统计（按条数或时间间隔触发）。
-     */
-    public void onMessageSent(long count, long now) {
-        if (count % STATS_LOG_INTERVAL == 0 || (now - lastStatsUpdateTime.get()) > STATS_UPDATE_INTERVAL_MS) {
-            try {
-                updateKafkaMonitoringStats(count, now);
-            } catch (Exception e) {
-                log.warn("Failed to update Kafka monitoring stats: {}", e.getMessage());
-            }
-        }
-        if (count % STATS_LOG_MILESTONE == 0) {
-            log.info("Sent {} messages to Kafka", count);
-        }
-    }
-
-    void updateKafkaMonitoringStats(long totalCount, long currentTime) {
-        try {
-            long previousTime  = lastStatsUpdateTime.getAndSet(currentTime);
-            long previousCount = lastStatsMessageCount.getAndSet(totalCount);
-            double mps = DataCollectorService.computeMessagesPerSecond(
-                    previousCount, totalCount, previousTime, currentTime);
-
-            String total = String.valueOf(totalCount);
-            String rate = String.format("%.2f", mps);
-            String timestamp = String.valueOf(currentTime);
-            redisTemplate.opsForValue().set(RedisKeys.KAFKA_MESSAGES_RECEIVED, total);
-            redisTemplate.opsForValue().set(RedisKeys.KAFKA_MESSAGES_PER_SECOND, rate);
-            redisTemplate.opsForValue().set(RedisKeys.KAFKA_LAST_MESSAGE_TIME, timestamp);
-            redisTemplate.opsForValue().set(RedisKeys.KAFKA_STATUS, "RUNNING");
-            redisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "messages_received"), total);
-            redisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "messages_per_second"), rate);
-            redisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "last_message_time"), timestamp);
-            redisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "last_update_time"), timestamp);
-            redisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "status"), "RUNNING");
-            redisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "producer"), "CollectorService");
-
-            log.debug("Updated Kafka monitoring stats: total={}, rate={}/s",
-                    totalCount, String.format("%.2f", mps));
-        } catch (Exception e) {
-            log.warn("Failed to update Kafka monitoring stats: {}", e.getMessage());
-        }
-    }
-
     // ── Source staleness ─────────────────────────────────────────────────────
 
-    boolean isSourceStale(String source, String sourceSymbol, long staleMs) {
+    private Freshness sourceFreshness(String source, String sourceSymbol) {
         try {
-            long now = System.currentTimeMillis();
-            long symbolLastSeen = 0L;
+            long lastSeen = 0L;
             String normalized = sourceSymbol == null ? "" : sourceSymbol.trim();
             if (!normalized.isBlank()) {
                 String std = symbolMappingClient.mapStdSymbol(source, normalized);
-                if (std != null && !std.isBlank()) {
-                    symbolLastSeen = Math.max(symbolLastSeen, MonitoringUtils.toLong(
-                            redisTemplate.opsForValue().get(
-                                    RedisKeys.buildSourceLastSeenKey(source, std))));
+                if (std != null && !std.isBlank() && !std.equals(normalized)) {
+                    lastSeen = readLastSeen(RedisKeys.buildSourceLastSeenKey(source, std));
                 }
-                symbolLastSeen = Math.max(symbolLastSeen, MonitoringUtils.toLong(
-                        redisTemplate.opsForValue().get(
-                                RedisKeys.buildSourceLastSeenKey(source, normalized))));
+                lastSeen = Math.max(lastSeen, readLastSeen(RedisKeys.buildSourceLastSeenKey(source, normalized)));
             }
-            if (symbolLastSeen > 0L) {
-                return (now - symbolLastSeen) > staleMs;
+            if (lastSeen == 0L) {
+                lastSeen = readLastSeen(RedisKeys.buildSourceLastSeenKey(source));
             }
-            long globalLastSeen = MonitoringUtils.toLong(
-                    redisTemplate.opsForValue().get(
-                            RedisKeys.buildSourceLastSeenKey(source)));
-            return globalLastSeen > 0L && (now - globalLastSeen) > staleMs;
-        } catch (Exception e) {
-            return false;
+            long now = System.currentTimeMillis();
+            if (lastSeen == 0L || lastSeen > now) {
+                return Freshness.UNKNOWN;
+            }
+            return now - lastSeen > sourceReconnectStaleMs ? Freshness.STALE : Freshness.FRESH;
+        } catch (RuntimeException failure) {
+            log.debug("Source heartbeat unavailable: source={}, symbol={}, type={}",
+                    source, sourceSymbol, failure.getClass().getSimpleName());
+            return Freshness.UNKNOWN;
         }
     }
 
+    private long readLastSeen(String key) {
+        String value = redisTemplate.opsForValue().get(key);
+        if (value == null) {
+            return 0L;
+        }
+        long timestamp = Long.parseLong(value);
+        if (timestamp <= 0L) {
+            throw new IllegalArgumentException("Last-seen timestamp must be positive");
+        }
+        return timestamp;
+    }
+
+    private enum Freshness { FRESH, STALE, UNKNOWN }
+
     static String buildReconnectGroupKey(String source, List<String> reconnectGroup, String fallbackSymbol) {
-        String effectiveSource = source == null ? "unknown" : source.trim().toLowerCase();
+        String effectiveSource = source == null ? "unknown" : source.trim().toLowerCase(Locale.ROOT);
         if (reconnectGroup == null || reconnectGroup.isEmpty()) {
             return effectiveSource + ":" + (fallbackSymbol == null ? "" : fallbackSymbol.trim());
         }

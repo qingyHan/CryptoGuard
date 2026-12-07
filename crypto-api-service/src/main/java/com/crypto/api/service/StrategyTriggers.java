@@ -6,7 +6,7 @@ import java.time.Duration;
 import java.util.List;
 
 /**
- * 策略触发的判定函数，监控引擎（{@link StrategyMonitorService}）与策略预览（{@link StrategyPreviewService}，FR-42）共用：
+ * 策略触发的判定函数，监控引擎（{@link StrategyMonitorService}）与策略预览（{@link StrategyPreviewService}，该约束）共用：
  * 预览回放用的就是引擎实际的判定与冷却，不是另一套近似。
  */
 public final class StrategyTriggers {

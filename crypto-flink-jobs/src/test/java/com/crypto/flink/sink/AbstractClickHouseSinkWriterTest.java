@@ -95,7 +95,7 @@ class AbstractClickHouseSinkWriterTest {
         }
 
         @Override
-        protected void writeSecondaryProjection(java.util.List<String> committedRows) {
+        protected void writeSecondaryProjection(java.sql.Connection connection, java.util.List<String> committedRows) {
             throw new IllegalStateException("simulated projection failure");
         }
     }

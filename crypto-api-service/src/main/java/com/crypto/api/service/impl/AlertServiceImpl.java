@@ -1,27 +1,33 @@
 package com.crypto.api.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.AlertQueryDTO;
 import com.crypto.api.dto.PageResult;
 import com.crypto.api.entity.AlertRecordPO;
+import com.crypto.api.exception.BusinessException;
+import com.crypto.common.exception.InvalidRequestParameterException;
+import com.crypto.api.repository.AlertIngestionReceiptMapper;
 import com.crypto.api.repository.AlertRecordMapper;
+import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.AlertBriefService;
 import com.crypto.api.service.AlertCaseIndexService;
 import com.crypto.api.service.AlertIngestionResult;
+import com.crypto.api.service.AlertNotificationRoutingService;
 import com.crypto.api.service.AlertService;
-import com.crypto.api.security.CurrentUserContext;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertLifecycleStatus;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -36,6 +42,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -57,8 +64,8 @@ public class AlertServiceImpl implements AlertService {
     private final AlertRecordMapper alertRecordMapper;
     private final AlertBriefService alertBriefService;
     private final AlertCaseIndexService alertCaseIndexService;
-    private final com.crypto.api.repository.AlertIngestionReceiptMapper receiptMapper;
-    private final com.crypto.api.service.AlertNotificationRoutingService notificationRoutingService;
+    private final AlertIngestionReceiptMapper receiptMapper;
+    private final AlertNotificationRoutingService notificationRoutingService;
 
     @Value("${crypto.alert.dedup-suppression-minutes:5}")
     private int dedupSuppressionMinutes = 5;
@@ -75,8 +82,8 @@ public class AlertServiceImpl implements AlertService {
 
     public AlertServiceImpl(AlertRecordMapper alertRecordMapper, AlertBriefService alertBriefService,
             AlertCaseIndexService alertCaseIndexService,
-            com.crypto.api.repository.AlertIngestionReceiptMapper receiptMapper,
-            com.crypto.api.service.AlertNotificationRoutingService notificationRoutingService) {
+            AlertIngestionReceiptMapper receiptMapper,
+            AlertNotificationRoutingService notificationRoutingService) {
         this.alertRecordMapper = alertRecordMapper;
         this.alertBriefService = alertBriefService;
         this.alertCaseIndexService = alertCaseIndexService;
@@ -92,16 +99,16 @@ public class AlertServiceImpl implements AlertService {
      *
      * @param queryDTO 查询条件对象，包含所有查询参数 and 分页信息
      * @return 分页结果，包含预警列表 and 分页信息
-     * @throws IllegalArgumentException 如果时间范围无效
+     * @throws InvalidRequestParameterException 如果时间范围无效
      */
     @Override
     public PageResult<AlertRecord> queryAlerts(AlertQueryDTO queryDTO) {
         // 初始化默认值（分页参数、排序参数等）
         queryDTO.initDefaults();
 
-        // 验证时间范围：开始时间必须早于结束时间
+        // 时间范围允许同一时点。
         if (!queryDTO.isValidTimeRange()) {
-            throw new IllegalArgumentException("Invalid time range: startTime must be before endTime");
+            throw new InvalidRequestParameterException("开始时间不能晚于结束时间");
         }
 
         // 构建MyBatis Plus查询条件
@@ -476,7 +483,7 @@ public class AlertServiceImpl implements AlertService {
      * @return 操作是否成功
      */
     @Override
-    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean saveAlert(AlertRecord alertRecord) {
         AlertIngestionResult result = ingestAlert(alertRecord);
         return result.status() == AlertIngestionResult.Status.CREATED
@@ -484,7 +491,7 @@ public class AlertServiceImpl implements AlertService {
     }
 
     @Override
-    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AlertIngestionResult ingestAlert(AlertRecord alertRecord) {
         if (alertRecord == null) {
             return AlertIngestionResult.invalid();
@@ -811,7 +818,7 @@ public class AlertServiceImpl implements AlertService {
     }
 
     private String buildFingerprint(AlertRecord alertRecord) {
-        String symbol = stringValue(alertRecord.getSymbol()).toUpperCase();
+        String symbol = stringValue(alertRecord.getSymbol()).toUpperCase(Locale.ROOT);
         String route = "";
         Map<String, Object> metadata = alertRecord.getMetadata();
         if (metadata != null) {
@@ -821,7 +828,7 @@ public class AlertServiceImpl implements AlertService {
         String raw = String.join("|",
                 stringValue(alertRecord.getTenantId()),
                 stringValue(alertRecord.getUserId()),
-                stringValue(alertRecord.getSourceExchange()).toLowerCase(),
+                stringValue(alertRecord.getSourceExchange()).toLowerCase(Locale.ROOT),
                 stringValue(alertRecord.getStrategyId()),
                 alertRecord.getAlertType() == null ? "UNKNOWN" : alertRecord.getAlertType().name(),
                 symbol,
@@ -856,7 +863,7 @@ public class AlertServiceImpl implements AlertService {
     @Transactional
     public int deleteExpiredAlerts(int days) {
         if (!CurrentUserContext.isAdmin() && !CurrentUserContext.isOps()) {
-            throw com.crypto.api.exception.BusinessException.forbidden("清理过期预警");
+            throw BusinessException.forbidden("清理过期预警");
         }
         int keepDays = days <= 0 ? 30 : days;
         int count = alertRecordMapper.deleteExpiredAlerts(keepDays, CurrentUserContext.requireTenantId());
@@ -906,8 +913,7 @@ public class AlertServiceImpl implements AlertService {
         BigDecimal lowPrice = toBigDecimal(metadata.get("minPrice"));
         BigDecimal highPrice = toBigDecimal(metadata.get("maxPrice"));
 
-        // 净价差成本分解：ArbitrageAnalysisFunction 输出 netSpreadPct/grossSpreadPct/
-        // net/gross 已是百分数，成本字段为小数比例；仅缺失净值时使用旧行 changePercent。
+        // 净价差成本分解：net/gross 已是百分数，成本字段为小数比例；仅缺失净值时使用旧行 changePercent。
         Double netSpreadPct = toDouble(metadata.get("netSpreadPct"));
         if (netSpreadPct == null) {
             netSpreadPct = toDouble(alertRecord.getChangePercent());

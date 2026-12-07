@@ -19,6 +19,7 @@ import {
   type DqRead,
 } from '../model/workbench'
 import { dqEndpoints } from './endpoints'
+import { nextObservation } from './observation-order'
 
 export async function fetchWorkbench(
   http: HttpClient,
@@ -27,16 +28,19 @@ export async function fetchWorkbench(
   now: () => number,
 ): Promise<DqRead> {
   const askedAt = now()
+  const readSequence = nextObservation()
   const workbench = await http.send(dqEndpoints.quarantine, {
     signal,
     query: requestParams(query),
     parse: workbenchFrom,
   })
-  return { askedAt, workbench }
+  return { askedAt, readSequence, workbench }
 }
 
-export function fetchAutonomy(http: HttpClient, signal: AbortSignal): Promise<DqAutonomy> {
-  return http.send(dqEndpoints.autonomy, { signal, parse: autonomyFrom })
+export async function fetchAutonomy(http: HttpClient, signal: AbortSignal): Promise<DqAutonomy> {
+  const readSequence = nextObservation()
+  const result = await http.send(dqEndpoints.autonomy, { signal, parse: autonomyFrom })
+  return { ...result, readSequence }
 }
 
 export function fetchSuspects(http: HttpClient, query: SuspectQuery, signal: AbortSignal): Promise<SuspectSnapshot> {

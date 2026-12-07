@@ -1,10 +1,10 @@
-import 'vitest-canvas-mock'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { SampleName } from '@test/fixtures/samples'
+import { measureSnapshot } from '@test/fixtures/dq-control'
 import { isBacklogRound, isTotalRead } from '@test/fixtures/alert-totals'
 import { answerTotal } from '@test/msw/alert-totals'
 import { server } from '@test/msw/server'
@@ -173,15 +173,18 @@ describe('dashboard · the answer first', () => {
 
     // Two critical alerts put it first.
     expect(await screen.findByRole('heading', { name: '有问题需要立即处理', level: 2 })).toBeInTheDocument()
+    // Each criterion comes from an independent read; alerts settling does not settle quality.
+    await waitFor(() => {
+      const criteria = within(screen.getByRole('list', { name: '判据' })).getAllByRole('link')
+      expect(criteria.map((link) => link.getAttribute('aria-label'))).toEqual([
+        '数据链路：链路通畅，229 条/秒',
+        '数据质量：观察中，质量分 97.5%',
+        '行情源：9 个交易对覆盖不足，3 / 3 个交易所在线',
+        '待处理预警：9 条待处理，严重 2，高 3',
+      ])
+      expect(criteria[0]).toHaveAttribute('href', '#dashboard-pipeline')
+    })
     expect(screen.getByText('数据质量观察中，9 个交易对覆盖不足，9 条预警待处理')).toBeInTheDocument()
-    const criteria = within(screen.getByRole('list', { name: '判据' })).getAllByRole('link')
-    expect(criteria.map((link) => link.getAttribute('aria-label'))).toEqual([
-      '数据链路：链路通畅，229 条/秒',
-      '数据质量：观察中，质量分 97.5%',
-      '行情源：9 个交易对覆盖不足，3 / 3 个交易所在线',
-      '待处理预警：9 条待处理，严重 2，高 3',
-    ])
-    expect(criteria[0]).toHaveAttribute('href', '#dashboard-pipeline')
   })
 })
 
@@ -195,7 +198,7 @@ describe('dashboard · each source on its own', () => {
     expect(notice).toBeInTheDocument()
     expect(screen.queryByText(/服务内部错误/)).not.toBeInTheDocument()
     expect(within(region('数据管道')).getAllByText('暂不可用')).toHaveLength(3)
-    expect(within(region('数据质量')).getByText('观察中')).toBeInTheDocument()
+    expect(await within(region('数据质量')).findByText('观察中')).toBeInTheDocument()
 
     await act(async () => {
       vi.advanceTimersByTime(10_000)
@@ -213,7 +216,7 @@ describe('dashboard · each source on its own', () => {
     expect(await screen.findByText(/数据管道、数据质量（无权访问）。/)).toBeInTheDocument()
     expect(within(region('数据管道')).getByText('3 / 3 个交易所在线')).toBeInTheDocument()
     const quality = region('数据质量')
-    expect(within(quality).getByText('观察中')).toBeInTheDocument()
+    expect(await within(quality).findByText('观察中')).toBeInTheDocument()
     expect(within(quality).getByText('质量分').nextElementSibling).toHaveTextContent('—')
   })
 
@@ -226,7 +229,7 @@ describe('dashboard · each source on its own', () => {
     await renderDashboard()
     const quality = region('数据质量')
     expect(await within(quality).findByRole('figure', { name: '质量分趋势' })).toBeInTheDocument()
-    expect(within(quality).getByText('最近一小时没有数据')).toBeInTheDocument()
+    expect(await within(quality).findByText('最近一小时没有数据')).toBeInTheDocument()
 
     await act(async () => {
       vi.advanceTimersByTime(30_000)
@@ -240,22 +243,28 @@ describe('dashboard · each source on its own', () => {
   it('shows the end-to-end latency, an unmeasured figure as such and the alert figure’s scope', async () => {
     serveDashboard()
     await renderDashboard()
-    const line = (await screen.findByText('端到端延迟（95 分位）')).parentElement
-    await waitFor(() => {
-      expect(line).toHaveTextContent('交易所 → 融合价 4.1 s')
-    })
-    expect(line).toHaveTextContent('交易所 → 预警 17.0 s（只含应答的 API 实例最近 6 条预警）')
+    const fused = (await screen.findByText('4.1 s')).parentElement
+    const alert = (await screen.findByText('17.0 s')).parentElement
+    expect(fused).toHaveTextContent('交易所 → 融合价 4.1 s P95')
+    expect(fused?.closest('li')).toHaveTextContent('采集')
+    expect(alert).toHaveTextContent('交易所 → 预警 17.0 s P95')
+    expect(alert?.closest('li')).toHaveTextContent('条待处理')
+    const scope = screen.getByLabelText('样本：预警延迟采样范围')
+    expect(scope.closest('li')).toBe(alert?.closest('li'))
+    expect(scope.closest('details')).toHaveTextContent('只含应答的 API 实例最近 6 条预警')
   })
 
   it('says a latency the backend has not measured is not collected, not instant', async () => {
     serveDashboard({ latency: 'monitor/latency.unmeasured' })
     await renderDashboard()
-    const line = (await screen.findByText('端到端延迟（95 分位）')).parentElement
+    const pipeline = within(region('数据管道'))
+    const fused = await pipeline.findByText('交易所 → 融合价')
+    const alert = await pipeline.findByText('交易所 → 预警')
     await waitFor(() => {
-      expect(line).toHaveTextContent('交易所 → 融合价 未采集')
+      expect(fused).toHaveTextContent('交易所 → 融合价 未采集')
     })
-    expect(line).toHaveTextContent('交易所 → 预警 未采集')
-    expect(line).not.toHaveTextContent('最近')
+    expect(alert).toHaveTextContent('交易所 → 预警 未采集')
+    expect(alert).not.toHaveTextContent('最近')
   })
 
   it('says the whole page is unavailable only when every source failed, and reads again on retry [B-D7-11]', async () => {
@@ -426,6 +435,7 @@ describe('dashboard · reading and refreshing', () => {
     const pipeline = region('数据管道')
     const flink = await within(pipeline).findByTitle(/项未运行$/)
     expect(flink).toHaveAccessibleName(/^\d+ 项未运行$/)
+    expect(within(pipeline).getByText('1m K 线输出 4.2 条/秒')).toBeVisible()
     // Folded: the names are there for the asking, not on the station's line.
     const more = flink.closest('details')
     expect(more).not.toHaveAttribute('open')
@@ -436,10 +446,30 @@ describe('dashboard · reading and refreshing', () => {
     expect(within(pipeline).getByText(/^最近消息 /)).toBeVisible()
     expect(within(pipeline).getByText(/^检查点 /)).toBeVisible()
     expect(within(pipeline).getByText(/^最近写入 /)).toBeVisible()
+    const scope = within(pipeline).getByTitle('ClickHouse 写入观测范围')
+    expect(scope).toHaveAccessibleName('ClickHouse 写入观测范围')
+    const scopeDetails = scope.closest('details')
+    expect(scopeDetails).not.toHaveAttribute('open')
+    await userEvent.click(scope)
+    expect(scopeDetails).toHaveAttribute('open')
+    expect(within(scopeDetails ?? pipeline).getByText('ads_dq_event_quarantine')).toBeVisible()
+    expect(within(scopeDetails ?? pipeline).getByText(/不是全库写入吞吐/)).toBeVisible()
     // The collector names its exchanges and how many pairs have enough of them.
     const exchanges = within(within(pipeline).getByRole('list', { name: '交易所' })).getAllByRole('listitem')
     expect(exchanges.map((item) => item.textContent)).toEqual(['Binance：在线', 'Bybit：在线', 'OKX：在线'])
     expect(within(pipeline).getByText(/个交易对来源充足$/)).toBeVisible()
+  })
+
+  it.each([
+    [undefined, 5, '1m K 线输出速率未知'],
+    ['FLINK_KLINE_1M_OUTPUT_OBSERVATIONS', 0, '1m K 线输出 0.0 条/秒'],
+  ])('shows the Flink output rate for scope %s and value %s', async (observationScope, recordsPerSecond, text) => {
+    serveDashboard({
+      overview: () => HttpResponse.json({ flink: { status: 'RUNNING', observationScope, recordsPerSecond } }),
+    })
+    await renderDashboard()
+
+    expect(await within(region('数据管道')).findByText(text)).toBeVisible()
   })
 
   it('says a pipeline stage it cannot read is unknown, not failed [B-D7-13→M39]', async () => {
@@ -503,14 +533,106 @@ describe('dashboard · reading and refreshing', () => {
 
     expect(await within(quality).findByText('行情源降级，覆盖率 30.8%，9 个交易对降级')).toBeInTheDocument()
     expect(within(quality).getByText('需要人工确认')).toBeInTheDocument()
-    expect(within(quality).getByText('未触发')).toBeInTheDocument()
+    expect(await within(quality).findByText('未触发')).toBeInTheDocument()
     expect(quality.textContent).not.toMatch(/sourceHealth|degradedSymbols|releaseGate/)
   })
+
+  it.each([
+    ['monitor/incident.mitigating', '处置中', true],
+    ['monitor/incident.recovering', '恢复中', false],
+  ] as const)(
+    'shows the incident lifecycle from %s and keeps operator action separate',
+    async (incident, lifecycle, needsAction) => {
+      serveDashboard({ incident })
+      await renderDashboard()
+      const quality = within(region('数据质量'))
+
+      expect(await quality.findByText(lifecycle)).toBeInTheDocument()
+      expect(quality.queryByText('生命周期未知')).not.toBeInTheDocument()
+      expect(quality.queryAllByText('需要人工确认')).toHaveLength(needsAction ? 1 : 0)
+    },
+  )
 
   it('does not call quality fine when the incident cannot be read [B-D7-10] [B-D7-16]', async () => {
     serveDashboard({ incident: () => HttpResponse.json({ code: 200, message: 'Success', data: { status: 'NEW' } }) })
     await renderDashboard()
 
     expect(await within(region('数据质量')).findByText('状态待确认')).toBeInTheDocument()
+  })
+
+  it('shows each measure scope and deadline, keeping diagnostic symbols separate from the suppression targets', async () => {
+    const issuedAt = Date.now() - 60_000
+    const firstExpiry = issuedAt + 180_000
+    const secondExpiry = issuedAt + 300_000
+    serveDashboard({
+      remediation: () =>
+        HttpResponse.json({
+          code: 200,
+          data: measureSnapshot(
+            [
+              {
+                kind: 'SUPPRESS_SYMBOLS',
+                exchange: 'BINANCE',
+                suppressedSymbols: ['BTC-USDT'],
+                issuedAt,
+                expireAt: firstExpiry,
+              },
+              {
+                kind: 'REDUCE_LOAD',
+                exchange: '',
+                suppressedSymbols: [],
+                issuedAt: issuedAt + 30_000,
+                expireAt: secondExpiry,
+              },
+            ],
+            {
+              impactedSymbols: [{ std_symbol: 'ETH-USDT', rejected_count: 7 }],
+              evidence: { pressure: 'ACTIVE', targets: 'UNAVAILABLE', exchange: 'BINANCE' },
+            },
+          ),
+        }),
+    })
+    await renderDashboard()
+    const quality = region('数据质量')
+    const measures = await within(quality).findByRole('list', { name: '逐项处置期限' })
+    expect(measures).toHaveTextContent('Binance · 抑制交易对 BTC-USDT')
+    expect(measures).toHaveTextContent('各交易所 · 全局降载')
+    expect(measures).not.toHaveTextContent('ETH-USDT')
+    for (const expiry of [firstExpiry, secondExpiry])
+      expect(measures.querySelector(`time[datetime="${new Date(expiry).toISOString()}"]`)).toBeInTheDocument()
+    expect(within(quality).getByText(/观测到 ETH-USDT/)).toBeInTheDocument()
+    expect(within(quality).getByText('处置证据待核对；已有措施按各自原定期限到期。')).toBeInTheDocument()
+  })
+
+  it('keeps an expired cached plan explicitly pending execution verification after refresh fails', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const expireAt = Date.now() - 1000
+    serveDashboard({
+      remediation: [
+        () =>
+          HttpResponse.json({
+            code: 200,
+            data: measureSnapshot([
+              {
+                kind: 'SUPPRESS_SYMBOLS',
+                exchange: 'BINANCE',
+                suppressedSymbols: ['BTC-USDT'],
+                issuedAt: expireAt - 60_000,
+                expireAt,
+              },
+            ]),
+          }),
+        failing,
+      ],
+    })
+    await renderDashboard()
+    const quality = region('数据质量')
+    expect(await within(quality).findByText(/期限已过，等待执行核对/)).toBeInTheDocument()
+    await act(async () => {
+      vi.advanceTimersByTime(10_000)
+    })
+    expect(await screen.findByText(/自动处置。其余数据照常显示/)).toBeInTheDocument()
+    expect(within(quality).getByText(/期限已过，等待执行核对/)).toBeInTheDocument()
+    expect(quality).not.toHaveTextContent('0秒后到期')
   })
 })

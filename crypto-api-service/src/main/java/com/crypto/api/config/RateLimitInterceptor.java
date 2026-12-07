@@ -1,7 +1,10 @@
 package com.crypto.api.config;
 
 import com.crypto.api.security.CurrentUserContext;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -12,13 +15,16 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.lang.NonNull;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
+import org.springframework.util.AntPathMatcher;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 /**
  * API 速率限制拦截器（Redis 分布式版）
@@ -46,14 +52,18 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     private final int heavyLimit;
     private final int generalLimit;
     private final boolean failClosedOnRedisError;
+    @Nullable
+    private final Counter localFallbackRequests;
+    @Nullable
+    private final Counter backendUnavailableRequests;
     private final ConcurrentHashMap<String, LocalWindowCounter> localFallbackCounters = new ConcurrentHashMap<>();
 
     /**
-     * N-10：共享计数器失败后，这段时间内不再访问 Redis，直接按不可用处理（GENERAL 用本地计数，
+     * 共享计数器失败后，这段时间内不再访问 Redis，直接按不可用处理（GENERAL 用本地计数，
      * AUTH/HEAVY 照旧拒绝）；此前每个请求都要先等满 Redis 命令超时。
      */
     static final long REDIS_BACKOFF_MS = 15_000L;
-    private java.util.function.LongSupplier clock = System::currentTimeMillis;
+    private LongSupplier clock = System::currentTimeMillis;
     private volatile long redisUnavailableUntil;
 
     /**
@@ -71,14 +81,15 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         RATE_LIMIT_SCRIPT.setResultType(Long.class);
     }
 
-    RateLimitInterceptor(ObjectMapper objectMapper, StringRedisTemplate redisTemplate) {
-        this(objectMapper, redisTemplate, ClientIpResolver.withDefaultTrustedProxies(), 10, 20, 120, true);
+    RateLimitInterceptor(ObjectMapper objectMapper, StringRedisTemplate redisTemplate, MeterRegistry meterRegistry) {
+        this(objectMapper, redisTemplate, ClientIpResolver.withDefaultTrustedProxies(), meterRegistry, 10, 20, 120, true);
     }
 
     @Autowired
     public RateLimitInterceptor(ObjectMapper objectMapper,
             StringRedisTemplate redisTemplate,
             ClientIpResolver clientIpResolver,
+            @Nullable MeterRegistry meterRegistry,
             @Value("${crypto.rate-limit.auth-limit:20}") int authLimit,
             @Value("${crypto.rate-limit.heavy-limit:60}") int heavyLimit,
             @Value("${crypto.rate-limit.general-limit:600}") int generalLimit,
@@ -90,6 +101,19 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         this.heavyLimit = Math.max(1, heavyLimit);
         this.generalLimit = Math.max(1, generalLimit);
         this.failClosedOnRedisError = failClosedOnRedisError;
+        this.localFallbackRequests = degradedRequestCounter(meterRegistry, "local_fallback");
+        this.backendUnavailableRequests = degradedRequestCounter(meterRegistry, "backend_unavailable");
+    }
+
+    @Nullable
+    private static Counter degradedRequestCounter(@Nullable MeterRegistry meterRegistry, String outcome) {
+        if (meterRegistry == null) {
+            return null;
+        }
+        return Counter.builder("api.rate.limit.degraded.requests")
+                .tag("outcome", outcome)
+                .description("共享限流计数器不可用时改用本地计数或因后端不可用而拒绝的请求数")
+                .register(meterRegistry);
     }
 
     @Override
@@ -127,14 +151,20 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             // AUTH 与 HEAVY 端点保护凭据和高成本请求。进程内降级无法跨 Pod
             // 强制执行统一限额，因此共享计数器异常时拒绝请求。
             if (tier != Tier.GENERAL && failClosedOnRedisError) {
+                if (backendUnavailableRequests != null) {
+                    backendUnavailableRequests.increment();
+                }
                 log.error("Redis rate-limit unavailable for protected tier: tier={}, reason={}",
                         tier, e.getClass().getSimpleName());
                 writeRateLimitBackendUnavailable(response, tier);
                 return false;
             }
             count = incrementLocalFallback(redisKey);
-            log.warn("Redis rate-limit unavailable, using local fallback for GENERAL tier: key={}, count={}, reason={}",
-                    redisKey, count, e.getClass().getSimpleName());
+            if (localFallbackRequests != null) {
+                localFallbackRequests.increment();
+            }
+            log.warn("Redis rate-limit unavailable, using local fallback: tier={}, count={}, reason={}",
+                    tier, count, e.getClass().getSimpleName());
         }
 
         if (count > limit) {
@@ -166,18 +196,18 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
     /** 用 AntPathMatcher 显式匹配路径，避免 contains("/backtest") 误中
      * /api/backtests/strategies 等只读端点；将来新增 @RateTier 注解可在此扩展。 */
-    private static final org.springframework.util.AntPathMatcher PATH_MATCHER =
-            new org.springframework.util.AntPathMatcher();
+    private static final AntPathMatcher PATH_MATCHER =
+            new AntPathMatcher();
     private static final java.util.List<String> AUTH_PATTERNS = java.util.List.of(
             "/api/auth/login", "/api/auth/register", "/api/auth/refresh");
     private static final java.util.List<String> HEAVY_PATTERNS = java.util.List.of(
             "/api/backtests/runs", "/api/backtests/runs/**",
-            // FR-13：只有提交任务属 HEAVY；GET/DELETE /jobs/{id} 是轮询与取消
+            // 只有提交任务属 HEAVY；GET/DELETE /jobs/{id} 是轮询与取消
             "/api/backtests/jobs",
             "/api/replay/**", "/api/cognition/chat/stream",
-            // N-11：调用大模型或跑重查询的认知端点
+            // 调用大模型或跑重查询的认知端点
             "/api/cognition/cep/**", "/api/cognition/ops/diagnose", "/api/cognition/scaling/suggestions",
-            // FR-42：策略预览按区间回放 K 线
+            // 策略预览按区间回放 K 线
             "/api/strategies/preview");
 
     private Tier classifyTier(String uri) {

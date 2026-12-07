@@ -5,6 +5,7 @@ import com.crypto.api.config.SecurityConfig;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
+import com.crypto.api.service.StrategyEvaluationObservations;
 import com.crypto.api.service.StrategyParameterRules;
 import com.crypto.api.service.StrategyService;
 import com.crypto.common.exception.DataValidationException;
@@ -14,7 +15,7 @@ import jakarta.servlet.ServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
@@ -22,12 +23,16 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -46,6 +51,9 @@ class StrategyControllerIntegrationTest {
     private StrategyService strategyService;
 
     @MockitoBean
+    private StrategyEvaluationObservations evaluations;
+
+    @MockitoBean
     private com.crypto.api.service.StrategyPreviewService strategyPreviewService;
 
     @MockitoBean
@@ -62,6 +70,7 @@ class StrategyControllerIntegrationTest {
 
     @BeforeEach
     void passThroughJwtFilter() throws Exception {
+        when(evaluations.snapshot()).thenReturn(mock(StrategyEvaluationObservations.Snapshot.class));
         doAnswer(invocation -> {
             ServletRequest request = invocation.getArgument(0);
             ServletResponse response = invocation.getArgument(1);
@@ -92,7 +101,52 @@ class StrategyControllerIntegrationTest {
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.lastTriggerTime").value("2026-04-23T01:02:03Z"))
                 .andExpect(jsonPath("$.data.createdAt").value("2026-04-23T01:04:05Z"))
-                .andExpect(jsonPath("$.data.updatedAt").value("2026-04-23T01:06:07Z"));
+                .andExpect(jsonPath("$.data.updatedAt").value("2026-04-23T01:06:07Z"))
+                .andExpect(jsonPath("$.data.evaluation").doesNotHaveJsonPath());
+    }
+
+    @Test
+    @WithMockUser
+    void strategyDetailShowsTheMostRecentPartialEvaluation() throws Exception {
+        StrategyConfig strategy = StrategyConfig.builder().id(7L).tenantId(42L).version(2)
+                .strategyType("PRICE_SPIKE").symbols("BTC-USDT,ETH-USDT").enabled(true)
+                .parameters(Map.of("threshold", 3, "timeWindow", 5)).build();
+        Instant observedAt = Instant.parse("2026-06-19T01:02:03Z");
+        when(strategyService.getStrategyById(7L)).thenReturn(strategy);
+        when(evaluations.latestFor(strategy)).thenReturn(new StrategyEvaluationObservations.Observation(
+                StrategyEvaluationObservations.Status.PARTIALLY_EVALUATED, observedAt, observedAt.plusSeconds(30),
+                2, 1, Map.of(StrategyEvaluationObservations.Reason.QUOTE_STORE_UNAVAILABLE, 1)));
+
+        mockMvc.perform(get("/api/strategies/7"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.enabled").value(true))
+                .andExpect(jsonPath("$.data.evaluation.status").value("PARTIALLY_EVALUATED"))
+                .andExpect(jsonPath("$.data.evaluation.observedAt").value("2026-06-19T01:02:03Z"))
+                .andExpect(jsonPath("$.data.evaluation.validUntil").value("2026-06-19T01:02:33Z"))
+                .andExpect(jsonPath("$.data.evaluation.targetCount").value(2))
+                .andExpect(jsonPath("$.data.evaluation.evaluatedTargetCount").value(1))
+                .andExpect(jsonPath("$.data.evaluation.reasons.QUOTE_STORE_UNAVAILABLE").value(1));
+    }
+
+    @Test
+    @WithMockUser
+    void strategyListUsesOneObservationSnapshotForTheAuthorizedResults() throws Exception {
+        StrategyConfig visible = StrategyConfig.builder().id(7L).tenantId(42L).enabled(true).build();
+        StrategyConfig disabled = StrategyConfig.builder().id(8L).tenantId(42L).enabled(false).build();
+        var published = mock(StrategyEvaluationObservations.Snapshot.class);
+        Instant observedAt = Instant.parse("2026-06-19T01:02:03Z");
+        when(evaluations.snapshot()).thenReturn(published);
+        when(strategyService.listAllStrategies()).thenReturn(List.of(visible, disabled));
+        when(published.latestFor(visible)).thenReturn(new StrategyEvaluationObservations.Observation(
+                StrategyEvaluationObservations.Status.NOT_EVALUATED, observedAt, observedAt.plusSeconds(30),
+                1, 0, Map.of(StrategyEvaluationObservations.Reason.MISSING_QUOTE, 1)));
+
+        mockMvc.perform(get("/api/strategies"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].evaluation.status").value("NOT_EVALUATED"))
+                .andExpect(jsonPath("$.data[1].evaluation").doesNotHaveJsonPath());
+        verify(evaluations).snapshot();
     }
 
     @Test

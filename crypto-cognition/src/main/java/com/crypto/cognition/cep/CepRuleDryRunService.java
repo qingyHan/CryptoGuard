@@ -4,6 +4,7 @@ import com.crypto.cognition.port.outbound.CepHistoryReader;
 import com.crypto.common.cep.CepMetricObservation;
 import com.crypto.common.cep.CepMetricSeries;
 import com.crypto.common.cep.CepRuleDefinition;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.Builder;
 import lombok.Data;
@@ -62,7 +63,12 @@ public class CepRuleDryRunService {
     }
 
     public CepDryRunResult dryRun(String compiledRuleJson) {
-        CepRuleDefinition rule = CepRuleDefinition.parse(compiledRuleJson);
+        CepRuleDefinition rule;
+        try {
+            rule = CepRuleDefinition.parse(compiledRuleJson);
+        } catch (IllegalArgumentException invalidRule) {
+            throw new InvalidRequestParameterException("规则定义无效");
+        }
         long cadenceMs = rule.intervalMinutes() * 60_000L;
         long closedEnd = Math.floorDiv(clock.millis(), cadenceMs) * cadenceMs;
         LocalDateTime until = utc(closedEnd);

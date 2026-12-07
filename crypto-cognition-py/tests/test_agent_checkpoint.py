@@ -39,9 +39,3 @@ async def test_lease_verifier_uses_the_checkpoint_connection():
 def test_checkpoint_manager_does_not_claim_readiness_before_pool_is_open():
     manager = checkpoint.AgentCheckpointManager()
     assert manager.available is False
-
-
-def test_checkpoint_manager_exposes_migration_setup_entrypoint():
-    """迁移命令必须调用管理器方法，而不是误落入验证器的局部函数。"""
-    manager = checkpoint.AgentCheckpointManager()
-    assert callable(manager.setup)

@@ -2,6 +2,10 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../base
+  - certificate.yaml
+components:
+  - ../../components/postgres-trust
+  - ../../components/api-management
 replicas:
   # API 使用进程内 STOMP broker；接入共享 broker relay 后再扩容。
   - name: crypto-api
@@ -26,9 +30,6 @@ images:
   - name: crypto-cognition-py
     newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-cognition-py
     digest: ${CRYPTO_COGNITION_PY_IMAGE_DIGEST}
-  - name: crypto-mysql-migrator
-    newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-mysql-migrator
-    digest: ${CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST}
 patches:
   - path: configmap-patch.yaml
   - path: secret-delete-patch.yaml
@@ -36,18 +37,16 @@ patches:
   - path: collector-hpa-patch.yaml
   - path: frontend-hpa-patch.yaml
   - path: model-artifacts-pvc-patch.yaml
-  - path: ingress-patch.yaml
+  - path: gateway-patch.yaml
     target:
-      kind: Ingress
-      name: crypto-ingress
+      group: gateway.networking.k8s.io
+      version: v1
+      kind: Gateway
+      name: crypto-gateway
   - path: external-mysql-egress-patch.yaml
     target:
       kind: NetworkPolicy
       name: allow-api-service
-  - path: external-mysql-egress-patch.yaml
-    target:
-      kind: NetworkPolicy
-      name: allow-mysql-migrator
   - path: external-clickhouse-egress-patch.yaml
     target:
       kind: NetworkPolicy

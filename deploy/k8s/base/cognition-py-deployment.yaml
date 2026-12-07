@@ -119,11 +119,32 @@ spec:
           readinessProbe:
             exec:
               command:
-                - /bin/sh
+                - python
                 - -c
-                - >-
-                  curl -fsS -H "X-Internal-Token: ${COGNITION_PY_INTERNAL_TOKEN}"
-                  http://127.0.0.1:8090/ready | grep -q '"ready":true'
+                - |
+                  import http.client
+                  import json
+                  import os
+                  from contextlib import closing
+
+                  token = os.environ.get("COGNITION_PY_INTERNAL_TOKEN")
+                  if not token:
+                      raise SystemExit(1)
+                  try:
+                      with closing(
+                          http.client.HTTPConnection("127.0.0.1", 8090, timeout=4)
+                      ) as connection:
+                          connection.request(
+                              "GET", "/ready", headers={"X-Internal-Token": token}
+                          )
+                          response = connection.getresponse()
+                          if response.status != 200:
+                              raise SystemExit(1)
+                          payload = json.load(response)
+                  except (OSError, http.client.HTTPException, ValueError):
+                      raise SystemExit(1)
+                  ready = isinstance(payload, dict) and payload.get("ready") is True
+                  raise SystemExit(0 if ready else 1)
             initialDelaySeconds: 10
             periodSeconds: 10
             timeoutSeconds: 5

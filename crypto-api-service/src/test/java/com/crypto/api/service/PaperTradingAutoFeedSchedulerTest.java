@@ -143,7 +143,7 @@ class PaperTradingAutoFeedSchedulerTest {
         ArgumentCaptor<Map<String, Object>> extraCaptor = ArgumentCaptor.forClass(Map.class);
         verify(kpiEventService).recordEvent(
                 eq("paper_trading_signal"), isNull(), eq("BTC-USDT"), anyLong(), anyLong(),
-                extraCaptor.capture());
+                extraCaptor.capture(), eq(7L));
         Map<String, Object> extra = extraCaptor.getValue();
 
         assertThat(extra)
@@ -226,6 +226,7 @@ class PaperTradingAutoFeedSchedulerTest {
     private PaperTradingSnapshot feedResult(String accountId, long at, PaperTradingFeedProgress.Status status,
             int processed, int recovered) {
         PaperTradingSnapshot snapshot = engineWithLastBar(accountId, at).snapshot();
+        snapshot.setTenantId(7L);
         snapshot.setAccepted(processed > 0);
         snapshot.setFeedProgress(new PaperTradingFeedProgress(status, null, 5_000L, 4_000L, 4_000L,
                 processed, recovered, recovered, recovered == 0 ? null : 5_000L,

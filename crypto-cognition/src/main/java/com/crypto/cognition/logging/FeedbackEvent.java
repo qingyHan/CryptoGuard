@@ -10,8 +10,15 @@ public record FeedbackEvent(
         LocalDateTime readTime,
         LocalDateTime decisionTime,
         DecisionAction decisionAction,
-        String userFeedback
+        String userFeedback,
+        long tenantId
 ) {
+    public FeedbackEvent {
+        if (tenantId <= 0) {
+            throw new IllegalArgumentException("Feedback requires a tenant");
+        }
+    }
+
     public enum DecisionAction {
         ACCEPT, REJECT, UNSURE, HOLD
     }

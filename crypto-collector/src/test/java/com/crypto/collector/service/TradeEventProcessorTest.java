@@ -1,15 +1,23 @@
 package com.crypto.collector.service;
 
+import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.monitoring.KafkaTopicObservation;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.common.entity.TradeDlqEnvelope;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -17,13 +25,16 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -35,6 +46,8 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -158,6 +171,8 @@ class TradeEventProcessorTest {
 
     @Mock
     private KafkaTemplate<String, String> kafkaTemplate;
+    @Mock
+    private StringRedisTemplate redisTemplate;
     @Mock
     private SourceMarketStateWriter sourceMarketStateWriter;
     @Mock
@@ -301,6 +316,74 @@ class TradeEventProcessorTest {
     }
 
     @Test
+    void publishesOnlyBrokerAcknowledgementsAndKeepsReadinessWithinItsLeadershipGeneration() {
+        processor = newProcessor();
+        AtomicLong generation = new AtomicLong(1L);
+        processor.setLeadershipGate(() -> true, () -> "run-" + generation.get(), generation::get);
+        var oldAck = new CompletableFuture<SendResult<String, String>>();
+        var currentAck = new CompletableFuture<SendResult<String, String>>();
+        var brokerResult = new SendResult<>(new ProducerRecord<>(KafkaTopics.CRYPTO_TRADES, "BTC-USDT", "{}"),
+                new RecordMetadata(new TopicPartition(KafkaTopics.CRYPTO_TRADES, 0), 0L, 0, 0L, 8, 2));
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+                .thenReturn(oldAck).thenReturn(currentAck);
+        processor.publishKafkaObservations();
+        processor.process(event(91L));
+        processor.publishKafkaObservations();
+        verifyNoInteractions(redisTemplate);
+
+        generation.incrementAndGet();
+        oldAck.complete(brokerResult);
+        long oldAckAt = processor.getLastKafkaAckAtMs(1L);
+        assertTrue(oldAckAt > 0L);
+        assertEquals(0L, processor.getLastKafkaAckAtMs(2L));
+        processor.process(event(92L));
+        currentAck.complete(brokerResult);
+        long currentAckAt = processor.getLastKafkaAckAtMs(2L);
+        assertTrue(currentAckAt > 0L);
+        assertEquals(2L, processor.getMessageCount().get());
+        verifyNoInteractions(redisTemplate);
+
+        processor.publishKafkaObservations();
+        processor.publishKafkaObservations();
+        verify(redisTemplate).execute(
+                org.mockito.ArgumentMatchers.<RedisScript<Long>>any(),
+                eq(List.of(KafkaTopicObservation.key(KafkaTopics.CRYPTO_TRADES))),
+                eq("2"), eq(Long.toString(Math.max(oldAckAt, currentAckAt))), eq("CollectorService"), anyString());
+        verifyNoMoreInteractions(redisTemplate);
+    }
+
+    @Test
+    void failedSendsAndAmbiguousRedisWritesAreNotCountedInLaterBatches() {
+        processor = newProcessor();
+        var failedSend = new CompletableFuture<SendResult<String, String>>();
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+                .thenReturn(failedSend)
+                .thenReturn(CompletableFuture.completedFuture(null));
+        processor.process(event(93L));
+        failedSend.completeExceptionally(new IllegalStateException("broker unavailable"));
+        assertEquals(0L, processor.getLastKafkaAckAtMs(0L));
+        processor.publishKafkaObservations();
+        verifyNoInteractions(redisTemplate);
+
+        var keys = List.of(KafkaTopicObservation.key(KafkaTopics.CRYPTO_TRADES));
+        when(redisTemplate.execute(org.mockito.ArgumentMatchers.<RedisScript<Long>>any(),
+                eq(keys), eq("1"), anyString(), eq("CollectorService"), anyString()))
+                .thenThrow(new IllegalStateException("Redis response unavailable"))
+                .thenReturn(1L);
+        processor.process(event(94L));
+        processor.publishKafkaObservations();
+        processor.publishKafkaObservations();
+        processor.process(event(95L));
+        processor.publishKafkaObservations();
+        var series = ArgumentCaptor.forClass(String.class);
+        verify(redisTemplate, org.mockito.Mockito.times(2)).execute(
+                org.mockito.ArgumentMatchers.<RedisScript<Long>>any(),
+                eq(keys), eq("1"), anyString(), eq("CollectorService"), series.capture());
+        assertNotEquals(UUID.fromString(series.getAllValues().get(0)), UUID.fromString(series.getAllValues().get(1)));
+        verifyNoMoreInteractions(redisTemplate);
+    }
+
+    @Test
     void kafkaSendFailureShouldWriteReplayableDlqEnvelope() throws Exception {
         processor = newProcessor();
         ReflectionTestUtils.setField(processor, "kafkaDlqTopic", "crypto-trades-dlq");
@@ -356,7 +439,8 @@ class TradeEventProcessorTest {
                 sourceMarketStateWriter,
                 lakehouseArchiveService,
                 lakehouseParquetArchiveService,
-                tradeEventEnricher);
+                tradeEventEnricher,
+                new KafkaAckObservationPublisher(redisTemplate));
 
         ReflectionTestUtils.setField(tradeEventProcessor, "redisErrorLogIntervalMs", 30_000L);
         ReflectionTestUtils.setField(tradeEventProcessor, "ingressPressureThresholdRatio", 0.95d);

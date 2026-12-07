@@ -2,25 +2,26 @@ package com.crypto.api.controller;
 
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.PageResult;
-import com.crypto.api.dto.StrategyDTO;
 import com.crypto.api.dto.StrategyConfigView;
+import com.crypto.api.dto.StrategyDTO;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.api.service.StrategyEvaluationObservations;
 import com.crypto.api.service.StrategyParameterRules;
+import com.crypto.api.service.StrategyPreviewService;
 import com.crypto.api.service.StrategyService;
+import com.crypto.common.utils.DateTimeUtil;
+
+import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
-import jakarta.validation.Valid;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 策略管理控制器
- * <p>
- * 负责策略配置的 CRUD 操作及状态管理。策略配置将同步至 Flink 引擎生效。
- * </p>
+ * 策略配置与 API 监控引擎的最近判定。
  */
 @Slf4j
 @RestController
@@ -28,12 +29,14 @@ import java.util.Map;
 public class StrategyController {
 
     private final StrategyService strategyService;
-    private final com.crypto.api.service.StrategyPreviewService strategyPreviewService;
+    private final StrategyPreviewService strategyPreviewService;
+    private final StrategyEvaluationObservations evaluations;
 
     public StrategyController(StrategyService strategyService,
-            com.crypto.api.service.StrategyPreviewService strategyPreviewService) {
+            StrategyPreviewService strategyPreviewService, StrategyEvaluationObservations evaluations) {
         this.strategyService = strategyService;
         this.strategyPreviewService = strategyPreviewService;
+        this.evaluations = evaluations;
     }
 
     /** 预览请求：类型、一个交易对、参数与回放窗口（小时，默认 24，最多 24）。 */
@@ -46,23 +49,23 @@ public class StrategyController {
     }
 
     /**
-     * 策略预览（FR-42）：在最近的 1m K 线上按引擎同样的判定与冷却回放，返回会触发几次与何时触发；只读。
+     * 策略预览：在最近的 1m K 线上按引擎同样的判定与冷却回放，返回会触发几次与何时触发；只读。
      * 时间以 UTC Instant 返回。参数或窗口不合格为 400。
      */
     @PostMapping("/preview")
     public ApiResponse<Map<String, Object>> previewStrategy(@RequestBody PreviewRequest request) {
-        com.crypto.api.service.StrategyPreviewService.Preview preview = strategyPreviewService.preview(
+        StrategyPreviewService.Preview preview = strategyPreviewService.preview(
                 request.getStrategyType(), request.getSymbol(), request.getParameters(),
-                request.getHours() == null ? com.crypto.api.service.StrategyPreviewService.MAX_HOURS : request.getHours());
+                request.getHours() == null ? StrategyPreviewService.MAX_HOURS : request.getHours());
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("symbol", preview.symbol());
         data.put("strategyType", preview.strategyType());
         data.put("hours", preview.hours());
-        data.put("from", com.crypto.common.utils.DateTimeUtil.utcDateTimeToInstant(preview.from()));
-        data.put("to", com.crypto.common.utils.DateTimeUtil.utcDateTimeToInstant(preview.to()));
+        data.put("from", DateTimeUtil.utcDateTimeToInstant(preview.from()));
+        data.put("to", DateTimeUtil.utcDateTimeToInstant(preview.to()));
         data.put("bars", preview.bars());
         data.put("hits", preview.hits());
-        data.put("hitTimes", preview.hitTimes().stream().map(com.crypto.common.utils.DateTimeUtil::utcDateTimeToInstant).toList());
+        data.put("hitTimes", preview.hitTimes().stream().map(DateTimeUtil::utcDateTimeToInstant).toList());
         data.put("complete", preview.complete());
         data.put("basis", preview.basis());
         return ApiResponse.success(data);
@@ -74,7 +77,7 @@ public class StrategyController {
      * 支持分页查询和全量查询两种模式：
      * <ul>
      * <li>提供分页参数：返回分页结果，用于列表页面</li>
-     * <li>不提供分页参数：返回所有策略，用于下拉列表等场景；超过上限时 400，提示分页（FR-47）</li>
+     * <li>不提供分页参数：返回所有策略，用于下拉列表等场景；超过上限时 400，提示分页</li>
      * </ul>
      * <p>
      * 示例请求：
@@ -128,7 +131,7 @@ public class StrategyController {
             throw BusinessException.notFound("策略配置");
         }
 
-        return ApiResponse.success(StrategyConfigView.from(strategy));
+        return ApiResponse.success(toStrategyConfigView(strategy));
     }
 
     /**
@@ -322,7 +325,7 @@ public class StrategyController {
      * 验证策略配置
      * <p>
      * 验证策略配置的有效性，包括参数格式、数值范围、必填字段等。
-     * 不合格同样是 200：{@code {valid:false, errors:[{field, code, message}]}}（FR-09），保存接口才以 400 拒绝。
+     * 不合格同样是 200：{@code {valid:false, errors:[{field, code, message}]}}，保存接口才以 400 拒绝。
      * <p>
      * 示例请求：{@code POST /api/strategies/validate}
      * <p>
@@ -357,8 +360,13 @@ public class StrategyController {
         if (strategies == null || strategies.isEmpty()) {
             return List.of();
         }
+        StrategyEvaluationObservations.Snapshot snapshot = evaluations.snapshot();
         return strategies.stream()
-                .map(StrategyConfigView::from)
+                .map(strategy -> strategy == null ? null : StrategyConfigView.from(strategy, snapshot.latestFor(strategy)))
                 .toList();
+    }
+
+    private StrategyConfigView toStrategyConfigView(StrategyConfig strategy) {
+        return strategy == null ? null : StrategyConfigView.from(strategy, evaluations.latestFor(strategy));
     }
 }

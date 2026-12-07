@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -128,7 +128,7 @@ def _retry_after_seconds(response: httpx.Response) -> float:
         try:
             retry_at = parsedate_to_datetime(value)
             if retry_at.tzinfo is None:
-                retry_at = retry_at.replace(tzinfo=UTC)
-            return min(30.0, max(0.0, (retry_at - datetime.now(UTC)).total_seconds()))
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            return min(30.0, max(0.0, (retry_at - datetime.now(timezone.utc)).total_seconds()))
         except (TypeError, ValueError, OverflowError):
             return _retry_delay(0)

@@ -5,6 +5,7 @@ import com.crypto.common.entity.KlineData;
 import com.crypto.common.exception.DataValidationException;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -22,7 +23,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
- * 策略预览（FR-42）：在最近 {@code hours} 小时的 1m K 线上按收盘价回放策略，用引擎同一组判定函数与 5 分钟冷却，
+ * 策略预览：在最近 {@code hours} 小时的 1m K 线上按收盘价回放策略，用引擎同一组判定函数与 5 分钟冷却，
  * 数出会触发几次。只读；窗口 1–24 小时。回放的是 K 线收盘，引擎在线时按实时价约每分钟判定一次，两者可能略有出入。
  */
 @Service

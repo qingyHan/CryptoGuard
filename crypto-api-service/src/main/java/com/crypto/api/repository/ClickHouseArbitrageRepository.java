@@ -1,15 +1,19 @@
 package com.crypto.api.repository;
 
 import com.crypto.api.exception.ClickHouseQueryException;
+import com.crypto.api.support.JdbcTimes;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -23,6 +27,35 @@ class ClickHouseArbitrageRepository {
 
     ClickHouseArbitrageRepository(JdbcTemplate clickHouseJdbcTemplate) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+    }
+
+    /** 内部证据保留存储的小数比例；公开市场列表另以百分点表达。 */
+    List<Map<String, Object>> queryArbitrageEvidence(String symbol, LocalDateTime start, LocalDateTime end) {
+        StringBuilder sql = new StringBuilder("SELECT symbol, low_exchange AS exchange_a, high_exchange AS exchange_b, "
+                + "spread_pct, detected_at AS alert_time, "
+                + "multiIf(spread_pct >= 0.005, 'HIGH', spread_pct >= 0.003, 'MEDIUM', 'LOW') AS severity "
+                + "FROM ads_arbitrage_alerts FINAL WHERE symbol = ?");
+        List<Object> params = new ArrayList<>();
+        params.add(symbol);
+        if (start != null) {
+            sql.append(" AND detected_at >= toDateTime64(?, 9, 'UTC')");
+            params.add(JdbcTimes.clickHouseDateTime64(start));
+        }
+        if (end != null) {
+            sql.append(" AND detected_at <= toDateTime64(?, 9, 'UTC')");
+            params.add(JdbcTimes.clickHouseDateTime64(end));
+        }
+        sql.append(" ORDER BY detected_at DESC LIMIT 200");
+        return clickHouseJdbcTemplate.query(sql.toString(), (rs, rowNum) -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            for (String field : List.of("symbol", "exchange_a", "exchange_b", "severity")) {
+                row.put(field, rs.getString(field));
+            }
+            row.put("spread_pct", rs.getBigDecimal("spread_pct"));
+            LocalDateTime alertTime = JdbcTimes.utcDateTime(rs, "alert_time");
+            row.put("alert_time", alertTime == null ? null : alertTime.toInstant(ZoneOffset.UTC).toString());
+            return row;
+        }, params.toArray());
     }
 
     Map<String, Object> queryArbitrageSummary(int recentHours) {
@@ -117,7 +150,7 @@ class ClickHouseArbitrageRepository {
             params.add(normalizedSymbol);
         }
         if (exchange != null && !exchange.isBlank()) {
-            // FR-40：采集端写小写交易所，筛选大小写不敏感
+            // 采集端写小写交易所，筛选大小写不敏感
             sql.append("AND (lower(high_exchange) = lower(?) OR lower(low_exchange) = lower(?)) ");
             params.add(exchange.trim());
             params.add(exchange.trim());

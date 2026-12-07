@@ -3,6 +3,7 @@ package com.crypto.collector;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
@@ -27,7 +28,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  */
 @Slf4j
 @EnableScheduling
-@SpringBootApplication
+// 采集器的 ClickHouse 数据源由 CollectorClickHouseConfig 按开关创建。
+@SpringBootApplication(exclude = DataSourceAutoConfiguration.class)
 public class CollectorApplication {
 
     public static void main(String[] args) {

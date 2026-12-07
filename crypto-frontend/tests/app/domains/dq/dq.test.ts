@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   acknowledgeErrors,
   autonomyTone,
+  autonomyForControl,
   exchangeName,
   incidentTone,
   lifecycleTone,
@@ -10,6 +11,8 @@ import {
   overrideTone,
   reasonMeaning,
   remediationTone,
+  remediationFrom,
+  measureText,
   sigmaTone,
   dqAddressOf,
   dqSearchOf,
@@ -31,6 +34,7 @@ import {
   withPushedRow,
   type DqAutonomy,
   type DqControl,
+  type DqRemediation,
   type OverrideDraft,
   type QuarantineRow,
 } from '@/domains/dq'
@@ -45,6 +49,7 @@ import {
   workbenchFrom,
 } from '@/domains/dq/model/workbench'
 import { sample, type SampleName } from '@test/fixtures/samples'
+import { measureSnapshot } from '@test/fixtures/dq-control'
 
 /** The `data` of a sample. */
 function dataOf(name: SampleName): Record<string, unknown> {
@@ -78,12 +83,397 @@ function broken(change: (data: Record<string, unknown>) => void): () => unknown 
 
 /** A moment `n` seconds into 2026-10-27 (UTC). */
 const at = (n: number): number => Date.parse('2026-10-27T00:00:00Z') + n * 1000
+const controlAt = (n: number): number => Date.parse('2026-10-27T09:00:00Z') + n * 1000
 
 const control = (): DqControl => workbenchFrom(dataOf('dq/quarantine.captured')).control
 
 const autonomy = (fields: Partial<DqAutonomy> = {}): DqAutonomy => ({
   ...autonomyFrom(dataOf('dq/autonomy.captured')),
   ...fields,
+})
+
+const checkPlan = (
+  plan: DqRemediation | undefined,
+  check: DqAutonomy | undefined,
+  now: number,
+): DqAutonomy | undefined =>
+  autonomyForControl(plan === undefined ? undefined : { ...control(), remediation: plan }, check, now)
+
+describe('dq · independent measure contract', () => {
+  const suppression = {
+    kind: 'SUPPRESS_SYMBOLS',
+    exchange: 'BINANCE',
+    suppressedSymbols: ['BTC-USDT'],
+    issuedAt: controlAt(0),
+    expireAt: controlAt(300),
+  } as const
+  const reduction = {
+    kind: 'REDUCE_LOAD',
+    exchange: '',
+    suppressedSymbols: [],
+    issuedAt: controlAt(120),
+    expireAt: controlAt(420),
+  } as const
+
+  it('keeps the original target deadline while known global reduction gets its own lease', () => {
+    const plan = remediationFrom(
+      measureSnapshot([suppression, reduction], {
+        evidence: { pressure: 'ACTIVE', targets: 'UNAVAILABLE', exchange: 'BINANCE' },
+        active: false,
+        exchange: 'OKX',
+        suppressedSymbols: [],
+        expireAt: controlAt(420),
+      }),
+    )
+    expect(plan).toMatchObject({
+      active: true,
+      scope: 'MULTIPLE',
+      exchange: undefined,
+      suppressedSymbols: ['BTC-USDT'],
+    })
+    expect(plan.measures).toEqual([suppression, reduction])
+    expect(plan.measures?.map(measureText)).toEqual(['Binance · 抑制交易对 BTC-USDT', '各交易所 · 全局降载'])
+    const current = withPatch(control(), {
+      incident: { status: 'ALERT', operatorActionRequired: false },
+      remediation: plan,
+    })
+    expect(verdictOf(current, autonomy(), controlAt(121))).toEqual({ kind: 'evidence-pending' })
+    expect(verdictOf(current, autonomy(), controlAt(301))).toEqual({ kind: 'expiry-pending' })
+  })
+
+  it.each([
+    { protocolVersion: 1 },
+    { origin: 'UNSUPPORTED' },
+    { measures: {} },
+    { measures: [null] },
+    { measures: [{ ...suppression, kind: 'UNRECOGNIZED' }] },
+    { measures: [{ ...suppression, expireAt: String(controlAt(300)) }] },
+    { measures: [{ ...suppression, expireAt: 1.5 }] },
+    { measures: [{ ...suppression, issuedAt: -1 }] },
+    { measures: [{ ...suppression, expireAt: Number.MAX_SAFE_INTEGER }] },
+    { measures: [{ ...suppression, exchange: null }] },
+    { measures: [{ ...suppression, exchange: 'binance' }] },
+    { measures: [{ ...suppression, suppressedSymbols: null }] },
+    { measures: [{ ...suppression, suppressedSymbols: ['BTC-USDT', 'BTC-USDT'] }] },
+    { measures: [{ ...suppression, suppressedSymbols: [''] }] },
+    { measures: [{ ...suppression, suppressedSymbols: [1] }] },
+    { measures: [{ ...suppression, issuedAt: controlAt(301) }] },
+    { measures: [{ ...suppression, suppressedSymbols: [] }] },
+    { measures: [suppression, suppression] },
+    { measures: [{ ...reduction, exchange: 'BINANCE' }] },
+    { measures: [{ ...reduction, suppressedSymbols: ['BTC-USDT'] }] },
+    { measures: [{ ...suppression, kind: 'PAUSE_EXCHANGE', exchange: '', suppressedSymbols: [] }] },
+    { evaluatedAt: controlAt(301) },
+    { expireAt: controlAt(400) },
+    { updatedAt: controlAt(1), evaluatedAt: controlAt(0) },
+    { evidence: { pressure: 'UNKNOWN', targets: 'UNAVAILABLE' } },
+    { evidence: null },
+    { evidence: { pressure: 'NEW', targets: 'NOT_REQUIRED', exchange: '' } },
+    { evidence: { pressure: 'ACTIVE', targets: 'NEW', exchange: '' } },
+    { evidence: { pressure: 'ACTIVE', targets: 'OBSERVED', exchange: '' } },
+  ])('rejects malformed control without dropping its broken measures: %j', (patch) => {
+    const wire = { ...measureSnapshot([suppression]), ...patch }
+    expect(() => remediationFrom(wire)).toThrow(TypeError)
+    expect(incidentPushFrom({ status: 'ALERT', remediation: wire })).toBeUndefined()
+  })
+
+  it('replaces the whole measure set, clears with an empty set, and preserves it for metadata-only pushes', () => {
+    const base = withPatch(control(), { remediation: remediationFrom(measureSnapshot([suppression, reduction])) })
+    const metadata = incidentPushFrom({ status: 'ALERT', remediation: { reason: 'waiting' } })
+    const replace = incidentPushFrom({ status: 'ALERT', remediation: measureSnapshot([reduction]) })
+    const clear = incidentPushFrom({
+      status: 'PASS',
+      remediation: measureSnapshot([], { updatedAt: controlAt(121), evaluatedAt: controlAt(121) }),
+    })
+    expect(withPatch(base, metadata ?? {}).remediation.measures).toEqual([suppression, reduction])
+    expect(withPatch(base, replace ?? {}).remediation.measures).toEqual([reduction])
+    expect(withPatch(base, clear ?? {}).remediation).toMatchObject({ active: false, measures: [] })
+    expect(incidentPushFrom({ status: 'PASS', remediation: { active: false } })).toBeUndefined()
+    const single = withPatch(control(), { remediation: remediationFrom(measureSnapshot([suppression])) })
+    const mixed = incidentPushFrom({ status: 'ALERT', remediation: measureSnapshot([suppression, reduction]) })
+    expect(single.remediation.exchange).toBe('BINANCE')
+    expect(withPatch(single, mixed ?? {}).remediation.exchange).toBeUndefined()
+    expect(withPatch(single, clear ?? {}).remediation.exchange).toBeUndefined()
+    const original = { remediation: single.remediation }
+    for (const next of [mixed, clear]) {
+      expect(next).toBeDefined()
+      const result = [original, next ?? {}, metadata ?? {}].reduce<DqControl>(withPatch, single).remediation
+      expect(result.exchange).toBeUndefined()
+      expect(result.measures).toEqual(next?.remediation?.measures)
+      expect(result.reason).toBe('waiting')
+    }
+    expect(incidentPushFrom({ status: 'PASS', remediation: {} })?.remediation).toEqual({})
+    const evidenceOnly = incidentPushFrom({
+      status: 'ALERT',
+      remediation: {
+        evidence: { pressure: 'UNKNOWN', targets: 'UNAVAILABLE', exchange: 'BINANCE' },
+      },
+    })
+    expect(withPatch(single, evidenceOnly ?? {}).remediation.evidence?.pressure).toBe('UNKNOWN')
+    expect(() => remediationFrom({ reason: 'metadata-only' })).toThrow(TypeError)
+    expect(() => remediationFrom({})).toThrow(TypeError)
+  })
+
+  it.each([
+    { measures: [], action: 'NONE', scope: 'NONE', exchange: undefined },
+    { measures: [reduction], action: 'REDUCE_LOAD', scope: 'GLOBAL', exchange: undefined },
+    { measures: [{ ...suppression, exchange: '' }], action: 'SUPPRESS_SYMBOLS', scope: 'SYMBOL', exchange: '' },
+    {
+      measures: [suppression, { ...suppression, exchange: 'OKX' }],
+      action: 'SUPPRESS_SYMBOLS',
+      scope: 'MULTIPLE',
+      exchange: undefined,
+    },
+    {
+      measures: [{ ...suppression, kind: 'PAUSE_EXCHANGE', suppressedSymbols: [] }],
+      action: 'PAUSE_EXCHANGE',
+      scope: 'EXCHANGE',
+      exchange: 'BINANCE',
+    },
+    {
+      measures: [{ ...suppression, kind: 'PAUSE_EXCHANGE', suppressedSymbols: [] }, reduction],
+      action: 'PAUSE_EXCHANGE_AND_REDUCE_LOAD',
+      scope: 'MULTIPLE',
+      exchange: undefined,
+    },
+  ])(
+    'derives display summaries from authoritative scopes: $action / $scope',
+    ({ measures, action, scope, exchange }) => {
+      expect(remediationFrom(measureSnapshot(measures))).toMatchObject({ action, scope, exchange })
+    },
+  )
+
+  it('does not use a former PASS to confirm a changed scope, target, issue time or expiry', () => {
+    const plan = remediationFrom(measureSnapshot([suppression]))
+    const check = autonomy({
+      status: 'PASS',
+      collectorCompliant: true,
+      observedMeasures: [suppression],
+      evaluatedAt: controlAt(1),
+    })
+    expect(checkPlan(plan, check, controlAt(2))).toBe(check)
+    expect(checkPlan(plan, check, controlAt(301))).toMatchObject({
+      status: 'PENDING',
+      collectorCompliant: undefined,
+    })
+    for (const changed of [
+      { ...suppression, exchange: 'OKX' },
+      { ...suppression, suppressedSymbols: ['ETH-USDT'] },
+      { ...suppression, issuedAt: controlAt(1) },
+      { ...suppression, expireAt: controlAt(301) },
+    ]) {
+      expect(checkPlan(remediationFrom(measureSnapshot([changed])), check, controlAt(2))).toMatchObject({
+        status: 'PENDING',
+        collectorCompliant: undefined,
+      })
+    }
+    expect(checkPlan(plan, autonomy({ status: 'FAIL' }), controlAt(2))?.status).toBe('FAIL')
+    expect(checkPlan(plan, undefined, controlAt(2))).toBeUndefined()
+    expect(checkPlan(undefined, check, controlAt(2))?.status).toBe('PENDING')
+    expect(checkPlan(plan, { ...check, observedMeasures: undefined }, controlAt(2))?.status).toBe('PENDING')
+    expect(checkPlan(plan, { ...check, observedMeasures: [] }, controlAt(2))?.status).toBe('PENDING')
+    expect(checkPlan(plan, { ...check, evaluatedAt: undefined }, controlAt(2))?.status).toBe('PENDING')
+    expect(checkPlan(plan, { ...check, ready: false }, controlAt(2))?.status).toBe('PENDING')
+    expect(checkPlan(plan, { ...check, collectorCompliant: undefined }, controlAt(2))?.status).toBe('PENDING')
+    const expired = withPatch(control(), { remediation: plan })
+    expect(verdictOf(expired, autonomy({ status: 'FAIL' }), controlAt(301))).toEqual({ kind: 'collector' })
+  })
+
+  it('rejects a late older snapshot after REST or another push, comparing evaluation time rather than issue time', () => {
+    const earlier = remediationFrom(measureSnapshot([suppression], { evaluatedAt: controlAt(1) }))
+    const latest = remediationFrom(measureSnapshot([suppression, reduction], { evaluatedAt: controlAt(121) }))
+    const read = withPatch(control(), { incident: { status: 'ALERT' }, remediation: latest })
+    const obsolete = {
+      incident: { status: 'WATCH' },
+      remediation: earlier,
+      manualOverride: { active: true },
+      acknowledgement: { active: false },
+    }
+    expect(withPatch(read, obsolete)).toEqual(read)
+    const fromPushes = [{ incident: read.incident, remediation: latest }, obsolete].reduce<DqControl>(
+      withPatch,
+      control(),
+    )
+    expect(fromPushes.remediation).toEqual(latest)
+    expect(fromPushes.incident.status).toBe('ALERT')
+    const olderWithSameIssued = { ...latest, evaluatedAt: controlAt(120) }
+    expect(withPatch(read, { remediation: olderWithSameIssued }).remediation).toEqual(latest)
+
+    const longLived = { ...suppression, expireAt: controlAt(400) }
+    const shortLived = { ...reduction, expireAt: controlAt(250) }
+    const beforeExpiry = remediationFrom(measureSnapshot([longLived, shortLived], { evaluatedAt: controlAt(220) }))
+    const afterExpiry = remediationFrom(measureSnapshot([longLived], { evaluatedAt: controlAt(260) }))
+    expect(afterExpiry.updatedAt).toBeLessThan(beforeExpiry.updatedAt ?? 0)
+    expect(
+      withPatch(withPatch(control(), { remediation: beforeExpiry }), { remediation: afterExpiry }).remediation,
+    ).toEqual(afterExpiry)
+  })
+
+  it('retains independently issued and expired measures in the audit, rather than stamping the parent deadline on both', () => {
+    const entry = timelineOf({
+      lifecycle: [],
+      manual: [],
+      acknowledgement: [],
+      remediation: [
+        {
+          previousMeasures: [suppression],
+          measures: [suppression, reduction],
+          updatedAt: controlAt(120),
+        },
+      ],
+    })[0]
+    expect(entry?.lines).toContain(
+      `本次措施：Binance · 抑制交易对 BTC-USDT；发出 ${new Date(controlAt(0)).toISOString()}；计划到期 ${new Date(controlAt(300)).toISOString()}`,
+    )
+    expect(entry?.lines).toContain(
+      `本次措施：各交易所 · 全局降载；发出 ${new Date(controlAt(120)).toISOString()}；计划到期 ${new Date(controlAt(420)).toISOString()}`,
+    )
+  })
+
+  it('distinguishes an empty audit measure set from damaged evidence, keeping mixed scopes explicit', () => {
+    const [entry] = timelineOf({
+      lifecycle: [],
+      manual: [],
+      acknowledgement: [],
+      remediation: [
+        {
+          previousMeasures: [],
+          measures: [null],
+          previousScope: 'MULTIPLE',
+          scope: 'MULTIPLE',
+          previousAction: 'REDUCE_LOAD_AND_SUPPRESS_SYMBOLS',
+          action: 'REDUCE_LOAD',
+        },
+      ],
+    })
+    expect(entry?.lines).toContain('前态措施：无')
+    expect(entry?.lines).toContain('本次措施：记录无效，无法确认范围与期限')
+    expect(entry?.lines).toContain('全局降载 · 分项范围 / 多项措施')
+    expect(entry?.lines).toContain('前态：降载并抑制 / 分项范围 → 全局降载 / 分项范围')
+  })
+
+  it('does not certify an unknown manual state or infer all-source suppression from a missing exchange', () => {
+    const baseline = dataOf('dq/quarantine.captured')
+    const check = autonomy({ observedMeasures: [], evaluatedAt: controlAt(1) })
+    const unknown = workbenchFrom({ ...baseline, manualOverride: {} }).control
+    expect(autonomyForControl(unknown, check, controlAt(2))?.status).toBe('PENDING')
+    expect(verdictOf(unknown, undefined, controlAt(2))).toEqual({ kind: 'unknown' })
+    const globalMeasure = { ...suppression, exchange: '' }
+    const plan = measureSnapshot([globalMeasure], { origin: 'MANUAL' })
+    const manual = {
+      active: true,
+      action: 'SUPPRESS_SYMBOLS',
+      scope: 'SYMBOL',
+      suppressedSymbols: ['BTC-USDT'],
+      forceLoadShedding: false,
+      pauseExchange: false,
+      updatedAt: controlAt(0),
+      expireAt: controlAt(300),
+    }
+    const matching = autonomy({ observedMeasures: [globalMeasure], evaluatedAt: controlAt(1) })
+    const omitted = workbenchFrom({ ...baseline, remediation: plan, manualOverride: manual }).control
+    expect(autonomyForControl(omitted, matching, controlAt(2))?.status).toBe('PENDING')
+    const explicit = workbenchFrom({
+      ...baseline,
+      remediation: plan,
+      manualOverride: { ...manual, exchange: '' },
+    }).control
+    expect(explicit.manualOverride.exchange).toBe('')
+    expect(autonomyForControl(explicit, matching, controlAt(2))).toBe(matching)
+  })
+
+  it.each(['updatedAt', 'expireAt', 'suppressedSymbols', 'forceLoadShedding', 'pauseExchange'])(
+    'requires the complete manual intent before inheriting a PASS: missing %s',
+    (field) => {
+      const lifetime = { issuedAt: controlAt(0), expireAt: controlAt(300) }
+      const measure = {
+        ...lifetime,
+        kind: 'SUPPRESS_SYMBOLS',
+        exchange: 'BINANCE',
+        suppressedSymbols: ['BTC-USDT'],
+      } as const
+      const manual: Record<string, unknown> = {
+        active: true,
+        exchange: 'BINANCE',
+        suppressedSymbols: ['BTC-USDT'],
+        forceLoadShedding: false,
+        pauseExchange: false,
+        updatedAt: lifetime.issuedAt,
+        expireAt: lifetime.expireAt,
+      }
+      delete manual[field]
+      const parsed = workbenchFrom({
+        ...dataOf('dq/quarantine.captured'),
+        manualOverride: manual,
+        remediation: measureSnapshot([measure], { origin: 'MANUAL' }),
+      }).control
+      expect(
+        autonomyForControl(parsed, autonomy({ observedMeasures: [measure], evaluatedAt: controlAt(1) }), controlAt(2))
+          ?.status,
+      ).toBe('PENDING')
+    },
+  )
+
+  it.each([
+    { exchange: 'BINANCE', symbols: ['BTC-USDT'], reduce: false, pause: false },
+    { exchange: '', symbols: ['BTC-USDT'], reduce: false, pause: false },
+    { exchange: undefined, symbols: [], reduce: true, pause: false },
+    { exchange: 'OKX', symbols: [], reduce: true, pause: true },
+  ])(
+    'confirms the actual manual scope and lifetime, not just a former automatic PASS: %j',
+    ({ exchange, symbols, reduce, pause }) => {
+      const issuedAt = controlAt(0)
+      const expireAt = controlAt(300)
+      const measures = [
+        ...(symbols.length === 0
+          ? []
+          : [{ kind: 'SUPPRESS_SYMBOLS', exchange: exchange ?? '', suppressedSymbols: symbols, issuedAt, expireAt }]),
+        ...(reduce ? [{ kind: 'REDUCE_LOAD', exchange: '', suppressedSymbols: [], issuedAt, expireAt }] : []),
+        ...(pause
+          ? [{ kind: 'PAUSE_EXCHANGE', exchange: exchange ?? '', suppressedSymbols: [], issuedAt, expireAt }]
+          : []),
+      ]
+      const plan = remediationFrom(measureSnapshot(measures, { origin: 'MANUAL' }))
+      const current = {
+        ...control(),
+        remediation: plan,
+        manualOverride: {
+          ...control().manualOverride,
+          active: true,
+          exchange,
+          suppressedSymbols: symbols,
+          forceLoadShedding: reduce,
+          pauseExchange: pause,
+          updatedAt: issuedAt,
+          expireAt,
+        },
+      }
+      const check = autonomy({ observedMeasures: plan.measures, evaluatedAt: issuedAt + 1 })
+      expect(autonomyForControl(current, check, issuedAt + 2)).toBe(check)
+      expect(autonomyForControl(current, check, issuedAt + 2, false)?.status).toBe('PENDING')
+      expect(
+        autonomyForControl(
+          { ...current, manualOverride: { ...current.manualOverride, active: false } },
+          check,
+          issuedAt + 2,
+        )?.status,
+      ).toBe('PENDING')
+      expect(
+        autonomyForControl(
+          { ...current, manualOverride: { ...current.manualOverride, expireAt: expireAt + 1 } },
+          check,
+          issuedAt + 2,
+        )?.status,
+      ).toBe('PENDING')
+      expect(
+        autonomyForControl(
+          { ...current, manualOverride: { ...current.manualOverride, forceLoadShedding: undefined } },
+          check,
+          issuedAt + 2,
+        )?.status,
+      ).toBe('PENDING')
+    },
+  )
 })
 
 describe('dq · reading the workbench', () => {
@@ -186,7 +576,7 @@ describe('dq · pushes', () => {
       triggerType: 'SCHEDULED_REFRESH',
       status: 'ALERT',
       lifecycleStatus: 'RECOVERING',
-      remediation: { active: true, reason: 'latest' },
+      remediation: { reason: 'latest' },
     })
     if (patch === undefined) throw new TypeError('The push was dropped.')
     const next = withPatch(read, patch)
@@ -195,7 +585,13 @@ describe('dq · pushes', () => {
       lifecycleStatus: 'RECOVERING',
       operatorActionRequired: true,
     })
-    expect(next.remediation).toMatchObject({ active: true, reason: 'latest', action: 'NONE', scope: 'NONE' })
+    expect(next.remediation).toMatchObject({
+      active: false,
+      reason: 'latest',
+      action: 'NONE',
+      scope: 'NONE',
+      measures: [],
+    })
     expect(next.incident).not.toHaveProperty('type')
   })
 
@@ -334,6 +730,18 @@ describe('dq · words', () => {
 describe('dq · whether someone has to act', () => {
   const now = Date.parse('2026-10-27T08:20:00Z')
 
+  it.each(['UNKNOWN', 'STARTING'])('keeps %s evidence pending even after acknowledgement', (status) => {
+    const pending = withPatch(control(), {
+      incident: { status, operatorActionRequired: false },
+      acknowledgement: { active: true },
+      remediation: { active: true, expireAt: now + 60_000 },
+    })
+    expect(verdictOf(pending, autonomy(), now)).toEqual({ kind: 'evidence-pending' })
+    expect(verdictOf(withPatch(pending, { remediation: { active: false } }), autonomy(), now)).toEqual({
+      kind: 'unknown',
+    })
+  })
+
   it('asks for an acknowledgement while the incident waits for one, and stops asking once acknowledged', () => {
     expect(verdictOf(control(), autonomy(), now)).toEqual({ kind: 'acknowledge' })
     const acknowledged = withPatch(control(), { acknowledgement: { active: true } })
@@ -352,7 +760,7 @@ describe('dq · whether someone has to act', () => {
   })
 
   it('lays a write’s answer over a read', () => {
-    const read = { askedAt: now, workbench: workbenchFrom(dataOf('dq/quarantine.captured')) }
+    const read = { askedAt: now, readSequence: 0, workbench: workbenchFrom(dataOf('dq/quarantine.captured')) }
     const next = withAnswer(read, acknowledgementAnswerFrom(dataOf('dq/acknowledge.ok')))
     expect(next.workbench.control.acknowledgement).toMatchObject({ active: true, operator: 'ops-wang' })
     expect(next.askedAt).toBe(now)
@@ -380,6 +788,8 @@ describe('dq · commands', () => {
       ticketId: '请填写工单号',
     })
     expect(overrideErrors(draft({ action: 'suppress' }))).toEqual({ symbols: '请至少列出一个要抑制的交易对' })
+    expect(overrideErrors(draft({ action: 'shed' }))).toEqual({})
+    expect(overrideConsequence(draft({ action: 'shed' }))).toBe('降低各交易所的采集负载。')
     expect(overrideErrors(draft({ holdMinutes: Number.NaN })).holdMinutes).toBe('保持时长须为 1–360 分钟的整数')
   })
 
@@ -426,9 +836,9 @@ describe('dq · commands', () => {
   })
 
   it('says what a takeover will do to the collection', () => {
-    expect(overrideConsequence(draft())).toBe('采集器将停止采集 OKX 的全部交易对。')
+    expect(overrideConsequence(draft())).toBe('采集器将停止采集 OKX 的全部交易对，并降低各交易所的采集负载。')
     expect(overrideConsequence(draft({ action: 'shed', exchange: undefined, symbols: ['BTC-USDT', 'ETH-USDT'] }))).toBe(
-      '采集器将停止采集 各交易所 的 BTC-USDT、ETH-USDT，并降低 各交易所 的采集负载。',
+      '采集器将停止采集 各交易所 的 BTC-USDT、ETH-USDT；降低各交易所的采集负载。',
     )
   })
 })

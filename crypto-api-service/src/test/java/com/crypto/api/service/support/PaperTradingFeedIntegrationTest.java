@@ -249,6 +249,8 @@ class PaperTradingFeedIntegrationTest {
 
         long recoveryStarted = System.currentTimeMillis();
         var first = feed.feed(account, null);
+        assertThat(first.getTenantId()).isEqualTo(42L);
+        assertThat(new ObjectMapper().findAndRegisterModules().valueToTree(first).has("tenantId")).isFalse();
         assertThat(first.getFeedProgress().status()).isEqualTo(PaperTradingFeedProgress.Status.RECOVERING);
         assertThat(first.getFeedProgress().nextBarTimestamp()).isEqualTo(at(3));
         assertThat(first.getFeedProgress().totalRecoveredBars()).isEqualTo(2);

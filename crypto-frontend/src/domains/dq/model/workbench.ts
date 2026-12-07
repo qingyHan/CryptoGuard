@@ -30,6 +30,7 @@ import {
   type DqManualOverride,
   type DqRemediation,
 } from './control'
+import { remediationFrom, remediationPatchFrom } from './remediation'
 import { rowFromRead, type QuarantineRow } from './quarantine'
 import type { AuditTrails } from './timeline'
 
@@ -112,27 +113,12 @@ function incidentOf(fields: Fields): DqIncident {
 const namesOf = (fields: Fields, name: string): string[] | undefined =>
   Array.isArray(fields[name]) ? textsIn(fields, name) : undefined
 
-function remediationOf(fields: Fields): DqRemediation {
-  return {
-    active: booleanIn(fields, 'active'),
-    action: textIn(fields, 'action'),
-    scope: textIn(fields, 'scope'),
-    exchange: textIn(fields, 'exchange'),
-    suppressedSymbols: namesOf(fields, 'suppressedSymbols'),
-    forceLoadShedding: booleanIn(fields, 'forceLoadShedding'),
-    pauseExchange: booleanIn(fields, 'pauseExchange'),
-    updatedAt: momentIn(fields, 'updatedAt'),
-    expireAt: momentIn(fields, 'expireAt'),
-    reason: textIn(fields, 'reason'),
-  }
-}
-
 function manualOverrideOf(fields: Fields): DqManualOverride {
   return {
     active: booleanIn(fields, 'active'),
     action: textIn(fields, 'action'),
     scope: textIn(fields, 'scope'),
-    exchange: textIn(fields, 'exchange'),
+    exchange: typeof fields['exchange'] === 'string' ? fields['exchange'].trim().toUpperCase() : undefined,
     suppressedSymbols: namesOf(fields, 'suppressedSymbols'),
     forceLoadShedding: booleanIn(fields, 'forceLoadShedding'),
     pauseExchange: booleanIn(fields, 'pauseExchange'),
@@ -183,6 +169,7 @@ export interface DqWorkbench {
 
 /** A read of the workbench, with when it was asked for: pushes that arrived after that are newer than it. */
 export interface DqRead {
+  readSequence: number
   askedAt: number
   workbench: DqWorkbench
 }
@@ -225,7 +212,7 @@ export function workbenchFrom(data: unknown): DqWorkbench {
     rows: recordsIn(fields, 'items').flatMap((row) => rowFromRead(row) ?? []),
     control: {
       incident: incidentOf(recordAt(fields, 'incident')),
-      remediation: remediationOf(recordAt(fields, 'remediation')),
+      remediation: remediationFrom(recordAt(fields, 'remediation')),
       manualOverride: manualOverrideOf(recordAt(fields, 'manualOverride')),
       acknowledgement: acknowledgementOf(recordAt(fields, 'acknowledgement')),
     },
@@ -241,6 +228,9 @@ export function workbenchFrom(data: unknown): DqWorkbench {
 /** `GET /monitor/dq/autonomy`. */
 export function autonomyFrom(data: unknown): DqAutonomy {
   const fields = checked(data, 'DQ autonomy')
+  const observed = recordAt(fields, 'observedDqRemediation')
+  const observedPlan = 'measures' in observed ? remediationFrom(observed) : undefined
+  const evaluatedAt = fields['evaluatedAt']
   return {
     ready: booleanIn(fields, 'ready'),
     status: textIn(fields, 'status'),
@@ -254,6 +244,9 @@ export function autonomyFrom(data: unknown): DqAutonomy {
     expectedSuppressedSymbols: textsIn(fields, 'expectedSuppressedSymbols'),
     observedActiveSymbols: textsIn(fields, 'observedActiveSymbols'),
     reasons: textsIn(fields, 'reasons'),
+    observedMeasures: observedPlan?.measures,
+    evaluatedAt:
+      typeof evaluatedAt === 'number' && Number.isSafeInteger(evaluatedAt) && evaluatedAt > 0 ? evaluatedAt : undefined,
   }
 }
 
@@ -279,9 +272,16 @@ export function incidentPushFrom(message: unknown): DqControlPatch | undefined {
   const remediation = part('remediation')
   const manualOverride = part('manualOverride')
   const acknowledgement = part('acknowledgement')
+  let remediationPatch: Partial<DqRemediation> | undefined
+  try {
+    remediationPatch = remediation === undefined ? undefined : remediationPatchFrom(remediation)
+  } catch (error) {
+    if (error instanceof TypeError) return undefined
+    throw error
+  }
   return {
     incident: incidentOf(message),
-    ...(remediation === undefined ? {} : { remediation: remediationOf(remediation) }),
+    ...(remediationPatch === undefined ? {} : { remediation: remediationPatch }),
     ...(manualOverride === undefined ? {} : { manualOverride: manualOverrideOf(manualOverride) }),
     ...(acknowledgement === undefined ? {} : { acknowledgement: acknowledgementOf(acknowledgement) }),
   }

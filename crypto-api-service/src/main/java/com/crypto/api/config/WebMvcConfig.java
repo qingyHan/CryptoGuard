@@ -1,5 +1,7 @@
 package com.crypto.api.config;
 
+import com.crypto.api.cognition.outbound.CognitionStreamResponse;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.converter.ByteArrayHttpMessageConverter;
@@ -82,6 +84,9 @@ public class WebMvcConfig implements WebMvcConfigurer {
         registry.addInterceptor(apiAuditLogInterceptor)
                 .addPathPatterns("/api/**")
                 .order(2);
+        registry.addInterceptor(new CognitionStreamResponse.CleanupInterceptor())
+                .addPathPatterns("/api/cognition/chat/stream")
+                .order(3);
     }
 }
 

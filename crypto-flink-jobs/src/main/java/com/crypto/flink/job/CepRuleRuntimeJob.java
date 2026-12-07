@@ -13,6 +13,7 @@ import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.common.utils.SymbolUtils;
+import com.crypto.common.lineage.CanonicalKlineContract;
 import com.crypto.flink.cep.CepKlineEvent;
 import com.crypto.flink.cep.CepRuleCondition;
 import com.crypto.flink.config.FlinkCheckpointUtils;
@@ -59,6 +60,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.nio.charset.StandardCharsets;
+import java.util.stream.Collectors;
 
 /**
  * 真实 Flink CEP 事件时间运行作业。
@@ -96,7 +99,8 @@ public final class CepRuleRuntimeJob {
                 .setGroupId(groupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(
                         params.get("kafka.starting.offsets", "latest")))
-                .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(KlineData.class, "v1.kline-data"))
+                .setProperty("isolation.level", "read_committed")
+                .setDeserializer(JsonKafkaRecordDeserializationSchema.canonicalKlines())
                 .build();
 
         SingleOutputStreamOperator<KlineData> klines = KafkaDecodedSource.read(env,
@@ -118,7 +122,7 @@ public final class CepRuleRuntimeJob {
                 .process(new ObservationEnricher(rule))
                 .returns(TypeInformation.of(CepKlineEvent.class))
                 .name("CEP Closed Window Observations")
-                .uid("cep-observations-v2-" + rule.ruleId() + "-" + rule.definitionHash());
+                .uid("cep-observations-v3-" + rule.ruleId() + "-" + rule.definitionHash());
 
         Pattern<CepKlineEvent, ?> flinkPattern = buildPattern(rule);
         OutputTag<CepKlineEvent> lateTag = new OutputTag<>(
@@ -133,7 +137,7 @@ public final class CepRuleRuntimeJob {
                 .select(new CepAlertSelector(rule), TypeInformation.of(AlertRecord.class))
                 .name("Flink CEP NFA Matcher")
                 // 状态必须绑定语义定义；不同定义不能复用旧观察或部分序列。
-                .uid("cep-nfa-v2-" + rule.ruleId() + "-" + rule.definitionHash());
+                .uid("cep-nfa-v3-" + rule.ruleId() + "-" + rule.definitionHash());
 
         alerts.map(JsonUtil::toJson)
                 .returns(Types.STRING)
@@ -179,11 +183,11 @@ public final class CepRuleRuntimeJob {
             }
             inline = Files.readString(path);
         }
-        if (inline.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_RULE_BYTES) {
+        if (inline.getBytes(StandardCharsets.UTF_8).length > MAX_RULE_BYTES) {
             throw new IllegalArgumentException("CEP rule JSON exceeds 64 KiB");
         }
         String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                .digest(inline.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                .digest(inline.getBytes(StandardCharsets.UTF_8)));
         String expectedHash = params.get("cep.rule.sha256", hash);
         if (!hash.equals(expectedHash)) {
             throw new IllegalArgumentException("CEP rule content changed after submission was prepared");
@@ -246,6 +250,7 @@ public final class CepRuleRuntimeJob {
 
     static final class ObservationEnricher
             extends KeyedProcessFunction<String, KlineData, CepKlineEvent> {
+        private static final long serialVersionUID = 1L;
 
         private final CepRuleDefinition rule;
         private final List<CepRuleDefinition.Condition> conditions;
@@ -262,9 +267,9 @@ public final class CepRuleRuntimeJob {
         @Override
         public void open(org.apache.flink.api.common.functions.OpenContext openContext) {
             pendingByEventTime = getRuntimeContext().getMapState(
-                    new MapStateDescriptor<>("pending-kline-v2", Long.class, CepKlineEvent.class));
+                    new MapStateDescriptor<>("pending-kline-v3", Long.class, CepKlineEvent.class));
             historyByEventTime = getRuntimeContext().getMapState(
-                    new MapStateDescriptor<>("closed-kline-history-v2", Long.class, CepKlineEvent.class));
+                    new MapStateDescriptor<>("closed-kline-history-v3", Long.class, CepKlineEvent.class));
             unknownCounters = new EnumMap<>(CepMetricObservation.Status.class);
             for (CepMetricObservation.Status status : CepMetricObservation.Status.values()) {
                 if (status != CepMetricObservation.Status.AVAILABLE) {
@@ -277,6 +282,7 @@ public final class CepRuleRuntimeJob {
         @Override
         public void processElement(KlineData value, Context context, Collector<CepKlineEvent> out)
                 throws Exception {
+            CanonicalKlineContract.require(value);
             long timestamp = eventTimeMillis(value);
             CepKlineEvent flattened = new CepKlineEvent(value);
             if (timestamp <= context.timerService().currentWatermark()) {
@@ -284,7 +290,7 @@ public final class CepRuleRuntimeJob {
                 out.collect(flattened);
                 return;
             }
-            // 同一业务时间的重复/修正只保留 watermark 前最后一个版本。
+            // 同一业务时间仅接纳来源修订更新，不按到达顺序或写入时间覆盖。
             CepKlineEvent previous = pendingByEventTime.get(timestamp);
             if (shouldReplaceSnapshot(previous, flattened)) {
                 pendingByEventTime.put(timestamp, flattened);
@@ -293,17 +299,7 @@ public final class CepRuleRuntimeJob {
         }
 
         private static boolean shouldReplaceSnapshot(CepKlineEvent existing, CepKlineEvent candidate) {
-            if (existing == null) {
-                return true;
-            }
-            // insertTimeMs=-1 表示旧数据没有版本：两个无版本快照保持首次到达，
-            // 但不能让无版本迟到值覆盖已经确认的有版本修正。
-            if (candidate.getInsertTimeMs() < 0L) {
-                return false;
-            }
-            return existing.getInsertTimeMs() < 0L
-                    // 同秒版本以同分区后到快照为准；严格更旧版本仍不能覆盖。
-                    || candidate.getInsertTimeMs() >= existing.getInsertTimeMs();
+            return CanonicalKlineContract.replaces(existing == null ? null : existing.kline(), candidate.kline());
         }
 
         @Override
@@ -367,7 +363,7 @@ public final class CepRuleRuntimeJob {
             String identity = rule.ruleId() + "|" + rule.ruleVersion() + "|" + rule.definitionHash()
                     + "|" + symbol + "|" + triggerTime;
             String alertId = "cep-" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8))).substring(0, 24);
+                    .digest(identity.getBytes(StandardCharsets.UTF_8))).substring(0, 24);
             Map<String, Object> metadata = new LinkedHashMap<>();
             metadata.put("runtime", "flink-cep-2.0");
             metadata.put("ruleId", rule.ruleId());
@@ -397,7 +393,7 @@ public final class CepRuleRuntimeJob {
             }
             metadata.put("matchedConditions", List.copyOf(evidence));
             metadata.put("matchSummary", evidence.stream().map(CepConditionEvidence::description)
-                    .collect(java.util.stream.Collectors.joining("；")));
+                    .collect(Collectors.joining("；")));
             return AlertRecord.builder()
                     .alertId(alertId)
                     .alertType(AlertType.CEP_RULE_MATCH)

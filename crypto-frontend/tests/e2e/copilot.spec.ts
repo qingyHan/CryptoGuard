@@ -4,6 +4,7 @@ import { expect, type Page } from '@playwright/test'
 import { capturedStream } from '../support/fixtures/chat-stream.ts'
 import { COMPILED_CEP_RULE } from '../support/fixtures/cep.ts'
 import { test } from './fixtures'
+import { gotoWithTheme, setStoredTheme } from './theme'
 import { fulfillWith, serveAlerts, serveWorkspaceShell } from './samples'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -113,7 +114,7 @@ test.describe('investigation page', () => {
     expect(turns).toHaveLength(0)
     async function capture(width: number, theme: 'dark' | 'light'): Promise<void> {
       await page.setViewportSize({ width, height: 900 })
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await setStoredTheme(page, theme)
       await report.getByText('指标未知', { exact: true }).scrollIntoViewIfNeeded()
       expect((await overflow(page)).sideways).toBeLessThanOrEqual(0)
       await testInfo.attach(`cep-incomplete-${theme}-${width}`, {
@@ -153,11 +154,9 @@ test.describe('investigation page', () => {
     }) => {
       await page.setViewportSize({ width: 1440, height: 900 })
       const { turns, errors } = await serveCopilot(page)
-      await page.goto('/copilot')
+      await gotoWithTheme(page, '/copilot', theme)
       const conversation = page.getByRole('region', { name: '研判对话' })
-      // The theme is set once the page is up, so the page's own start-up does not set it back.
       await expect(conversation.getByRole('button', { name: /深度行情诊断/ })).toBeVisible()
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
       await conversation
         .getByRole('textbox', { name: '研判问题' })
         .fill('请先查询项目内证据，概述 BTC-USDT 当前行情与预警')

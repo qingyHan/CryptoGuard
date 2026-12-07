@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from prometheus_client import REGISTRY
 from pydantic import ValidationError
 
 from crypto_cognition_sidecar.agent.contracts import AgentResponse, ChatStep
@@ -10,6 +11,9 @@ from crypto_cognition_sidecar.api.routes.brief import (
     EvidenceRef,
     generate_brief,
 )
+from crypto_cognition_sidecar.briefing.models import BriefHistoryStatus
+from crypto_cognition_sidecar.integrations.java_api.client import JavaApiError
+from crypto_cognition_sidecar.integrations.java_api.outcomes import HistoricalOutcomeStatistics
 
 DEFAULT_EVIDENCE_NODE = "brief:alert-1:0:query_alerts"
 
@@ -63,12 +67,15 @@ class FakeOrchestrator:
 
 
 class FakeJavaClient:
-    def __init__(self, hit_rate=None) -> None:
+    def __init__(self, hit_rate=None, error: JavaApiError | None = None) -> None:
         self.hit_rate = hit_rate
+        self.error = error
         self.calls: list[dict] = []
 
     async def get_historical_hit_rate(self, symbol: str, signal: str, horizon_minutes: int = 30):
         self.calls.append({"symbol": symbol, "signal": signal, "horizon_minutes": horizon_minutes})
+        if self.error is not None:
+            raise self.error
         return self.hit_rate
 
 
@@ -101,6 +108,7 @@ def test_brief_response_schema_constrains_provenance_and_advisory_only():
             summary="需要人工复核 [node-1]。",
             recommendation="仅供人工复核。",
             is_advisory_only=False,
+            historical_hit_rate_status=BriefHistoryStatus.NOT_APPLICABLE,
             model="agent-orchestrator",
             generated_at=1781275841000,
         )
@@ -122,7 +130,11 @@ def test_brief_request_bounds_context_fields():
 @pytest.mark.asyncio
 async def test_generate_brief_uses_direction_signal_for_historical_hit_rate(monkeypatch):
     orchestrator = FakeOrchestrator(f"价差扩大，需要人工复核 [{DEFAULT_EVIDENCE_NODE}]。")
-    java = FakeJavaClient({"sampleCount": 2, "winRate": 0.5, "avgReturn30m": 0.008})
+    java = FakeJavaClient(
+        HistoricalOutcomeStatistics(
+            horizon_minutes=30, sample_count=2, win_rate=0.5, average_aligned_return=0.008
+        )
+    )
     monkeypatch.setattr(
         "crypto_cognition_sidecar.api.routes.brief.get_agent_orchestrator", lambda: orchestrator
     )
@@ -134,6 +146,7 @@ async def test_generate_brief_uses_direction_signal_for_historical_hit_rate(monk
     assert response.historical_hit_rate is not None
     assert response.historical_hit_rate.win_rate == 0.5
     assert response.historical_hit_rate.avg_return30m == 0.008
+    assert response.historical_hit_rate_status is BriefHistoryStatus.AVAILABLE
     assert java.calls == [{"symbol": "BTC-USDT", "signal": "BUY", "horizon_minutes": 30}]
     assert response.net_spread_pct == 0.25
     assert response.evidence_refs[0].node_id == DEFAULT_EVIDENCE_NODE
@@ -162,6 +175,7 @@ async def test_generate_brief_emits_stable_evidence_nodes_with_provenance_detail
                     "freshnessMs": 250,
                     "klines": [
                         {
+                            "interval": "1m",
                             "open_time": "2026-06-12T17:30:00",
                             "open": 63580,
                             "high": 63600,
@@ -170,6 +184,7 @@ async def test_generate_brief_emits_stable_evidence_nodes_with_provenance_detail
                             "volume": 1,
                         },
                         {
+                            "interval": "1m",
                             "open_time": "2026-06-12T17:31:00",
                             "open": 63586.6,
                             "high": 63600,
@@ -284,7 +299,11 @@ async def test_brief_cannot_publish_ineligible_tool_results_as_evidence(monkeypa
 @pytest.mark.asyncio
 async def test_generate_brief_returns_null_hit_rate_when_signal_unknown(monkeypatch):
     orchestrator = FakeOrchestrator(f"当前缺少可确定方向信号 [{DEFAULT_EVIDENCE_NODE}]。")
-    java = FakeJavaClient({"sampleCount": 1, "winRate": 1.0, "avgReturn30m": 0.01})
+    java = FakeJavaClient(
+        HistoricalOutcomeStatistics(
+            horizon_minutes=30, sample_count=1, win_rate=1.0, average_aligned_return=0.01
+        )
+    )
     monkeypatch.setattr(
         "crypto_cognition_sidecar.api.routes.brief.get_agent_orchestrator", lambda: orchestrator
     )
@@ -293,7 +312,42 @@ async def test_generate_brief_returns_null_hit_rate_when_signal_unknown(monkeypa
     response = await generate_brief(_req(spreadPct=0.1))
 
     assert response.historical_hit_rate is None
+    assert response.historical_hit_rate_status is BriefHistoryStatus.NOT_APPLICABLE
     assert java.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed", [False, True])
+async def test_brief_preserves_its_summary_and_distinguishes_empty_from_unavailable_history(
+    monkeypatch, failed, caplog
+):
+    orchestrator = FakeOrchestrator(f"需要人工复核 [{DEFAULT_EVIDENCE_NODE}]。")
+    error = JavaApiError("/api/internal/model/outcome/hit-rate", 503, "sensitive-test-payload")
+    java = FakeJavaClient(error=error if failed else None)
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.api.routes.brief.get_agent_orchestrator", lambda: orchestrator
+    )
+    monkeypatch.setattr("crypto_cognition_sidecar.api.routes.brief.get_java_client", lambda: java)
+    status = BriefHistoryStatus.UNAVAILABLE if failed else BriefHistoryStatus.EMPTY
+    before = REGISTRY.get_sample_value(
+        "cognition_brief_history_reads_total", {"status": status.value}
+    )
+    assert before is not None
+
+    response = await generate_brief(_req(directionSignal="BUY"))
+
+    assert response.summary.startswith("需要人工复核")
+    assert response.grounded
+    assert response.historical_hit_rate is None
+    assert response.historical_hit_rate_status is status
+    assert (
+        response.model_dump(mode="json", by_alias=True)["historicalHitRateStatus"] == status.value
+    )
+    assert (
+        REGISTRY.get_sample_value("cognition_brief_history_reads_total", {"status": status.value})
+        == before + 1
+    )
+    assert "sensitive-test-payload" not in caplog.text
 
 
 @pytest.mark.asyncio

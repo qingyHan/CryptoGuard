@@ -2,6 +2,11 @@ package com.crypto.cognition.caselib;
 
 import com.crypto.cognition.config.CognitionProperties;
 import com.crypto.cognition.caselib.model.CaseRecord;
+import com.crypto.cognition.caselib.model.CaseAnchor;
+import com.crypto.cognition.caselib.model.CaseRecall;
+import com.crypto.cognition.caselib.model.CaseOutcome;
+import com.crypto.cognition.evidence.model.CaseReader;
+import com.crypto.cognition.evidence.model.CaseReference;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.CaseLibrarySource;
 import com.crypto.cognition.evidence.source.KlineSource;
@@ -10,13 +15,19 @@ import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.time.Duration;
-import java.util.*;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 
 /**
  * 历史案例库核心业务实现服务 (CaseLibraryService)。
@@ -25,7 +36,7 @@ import java.util.*;
  * 主要职责包括：
  * 1. 实时相似案例检索召回：计算当前事件的 30 维技术表征，持久化待回标事件，并从 pgvector
  *    在同一表征摘要下按 L2 距离召回 Top-K 历史案例；
- * 2. 后台定时回标：异步拉取已发生 2 小时以上的 pending 案例，通过 {@link KlineSource} 查询其后市的 K 线序列，精准计算 30 分钟和 2 小时区间的价格收益率与最大回撤（Max Drawdown），并将状态回填为 COMPLETED/FAILED。
+ * 2. 后台定时回标：读取至少发生 2 小时的待处理案例，按完整分钟窗口计算收益与回撤，并在待处理状态上提交结果。
  * </p>
  * <p>
  * 注意：所有的后台调度逻辑在执行前必须严格检查 `cognition.caselib.enabled` 与 `cognition.enabled` 配置项。
@@ -58,7 +69,7 @@ public class CaseLibraryService implements CaseLibrarySource {
     }
 
     /**
-     * 根据触发事件召回与其模式最接近的 K 个历史案例，并在后台开启该事件的 PENDING 归档。
+     * 为触发事件确认 PENDING 建档，再按已保存的表征召回相似案例。
      *
      * @param trigger 触发事件
      * @param k       召回的最大案例数量
@@ -66,100 +77,117 @@ public class CaseLibraryService implements CaseLibrarySource {
      */
     @Override
     public List<Map<String, Object>> recallTop(MarketEvent trigger, int k) {
-        // 1. 严格检查模块开关
-        if (!isCaseLibEnabled()) {
-            log.warn("案例库检索功能已关闭，跳过召回。");
-            throw new IllegalStateException("case_library_disabled");
+        requireEnabled();
+        requireTrigger(trigger);
+        if (trigger.getCaseReader() == null
+                || !trigger.getCaseReader().canRead(trigger.getCaseReference(), trigger.getCaseOwnerId())) {
+            throw new IllegalStateException(CaseRecall.UNAVAILABLE_ERROR);
         }
+        ensureAnchor(trigger);
+        CaseRecall recall = recallSaved(trigger.getEventId(), trigger.getCaseReference().eventRevision(), trigger.getCaseReader(), k);
+        if (!recall.available()) throw new IllegalStateException(CaseRecall.UNAVAILABLE_ERROR);
+        return recall.cases();
+    }
 
-        if (trigger == null) {
-            log.warn("输入的触发事件 trigger 为 null，无法进行特征检索。");
-            throw new IllegalArgumentException("case_trigger_required");
-        }
+    /** 只使用已建档表征；回标状态不决定触发前表征是否有效。 */
+    public CaseRecall recallSaved(String eventId, long eventRevision, CaseReader reader, int k) {
+        requireEnabled();
+        CaseReference reference = new CaseReference(reader.tenantId(), eventId, eventRevision);
+        Optional<List<CaseRecord>> matches = pgvectorClient.findSimilarForCase(reference, reader, k);
+        return matches.map(records -> new CaseRecall(true, records.stream().map(this::evidenceRecord).toList()))
+                .orElseGet(() -> new CaseRecall(false, List.of()));
+    }
 
+    /** 新事件原子建档；并发重复以已保存的身份和表征为准。 */
+    public boolean indexEvent(MarketEvent trigger) {
+        if (!isCaseLibEnabled()) return false;
         try {
-            log.info("开始检索相似历史案例: eventId={}, symbol={}, triggerTime={}",
-                    trigger.getEventId(), trigger.getSymbol(), trigger.getTriggerTime());
-
-            // 2. 抓取触发时刻前 60 分钟的历史 K 线并计算 30 维特征向量
-            double[] featureVector = vectorizeTrigger(trigger);
-
-            // 3. 建档与 resolve 自动索引共用同一 caseId；任一路径已建档时都不得重复 INSERT
-            boolean saveSuccess = pgvectorClient.exists(trigger.getEventId())
-                    || savePendingRecord(trigger, featureVector);
-            if (!saveSuccess) {
-                log.error("将当前触发案例持久化至 pgvector 失败: caseId={}", trigger.getEventId());
-            }
-
-            // 4. 使用同一表征摘要下的 L2 距离召回已完成回标的历史案例
-            List<CaseRecord> similarRecords = pgvectorClient.findSimilar(featureVector, k, trigger.getEventId());
-            List<Map<String, Object>> resultList = new ArrayList<>();
-            for (CaseRecord r : similarRecords) {
-                Map<String, Object> map = new HashMap<>();
-                map.put("case_id", r.getCaseId());
-                map.put("symbol", r.getSymbol());
-                map.put("trigger_time", r.getTriggerTime().toString());
-                map.put("event_type", r.getEventType());
-                map.put("message", r.getMessage());
-                map.put("similarity", r.getSimilarity());
-                map.put("post_return_30m", r.getPostReturn30m());
-                map.put("outcome_version", PgvectorClient.OUTCOME_VERSION);
-                map.put("post_return_2h", r.getPostReturn2h());
-                map.put("max_drawdown_30m", r.getMaxDrawdown30m());
-                map.put("max_drawdown_2h", r.getMaxDrawdown2h());
-                resultList.add(map);
-            }
-
-            log.info("相似案例召回成功: caseId={}, 召回数量={}", trigger.getEventId(), resultList.size());
-            return resultList;
-
-        } catch (Exception e) {
-            throw new IllegalStateException("case_recall_unavailable", e);
+            requireTrigger(trigger);
+            ensureAnchor(trigger);
+            return true;
+        } catch (RuntimeException failure) {
+            log.warn("案例自动索引未完成: reason={}", failure.getClass().getSimpleName());
+            return false;
         }
     }
 
-    /**
-     * 独立索引入口：把事件向量化后以 PENDING 状态入库，不做召回。
-     * <p>
-     * 供告警解决（RESOLVED）等自动归档路径调用，解决"从未被问过 Why 的告警永远进不了案例库"
-     * 的冷启动缺口。与 {@link #recallTop} 的建档口径一致（前 60 分钟 K 线 → 30 维向量 → PENDING，
-     * 由既有回标调度补 outcome）；通过 {@code exists} 预检实现跨路径静默幂等。
-     * </p>
-     *
-     * @return 已存在或写入成功返回 true；关闭/入参非法/写入失败返回 false
-     */
-    public boolean indexEvent(MarketEvent trigger) {
-        if (!isCaseLibEnabled()) {
-            return false;
+    private void ensureAnchor(MarketEvent trigger) {
+        Optional<CaseAnchor> existing = pgvectorClient.findAnchor(trigger.getCaseReference());
+        if (existing.isEmpty()) {
+            savePendingRecord(trigger, vectorizeTrigger(trigger));
+            existing = pgvectorClient.findAnchor(trigger.getCaseReference());
         }
+        CaseAnchor anchor = existing.orElseThrow(() -> new IllegalStateException(CaseRecall.UNAVAILABLE_ERROR));
+        if (!anchor.representationReady() || !Objects.equals(anchor.reference(), trigger.getCaseReference())
+                || !Objects.equals(anchor.ownerId(), trigger.getCaseOwnerId())
+                || !Objects.equals(anchor.eventType(), trigger.getEventType()) || !Objects.equals(anchor.message(), trigger.getMessage())
+                || !Objects.equals(anchor.symbol(), trigger.getSymbol())
+                || !Objects.equals(anchor.triggerTime(), trigger.getTriggerTime().truncatedTo(ChronoUnit.MICROS))) {
+            throw new IllegalStateException(CaseRecall.UNAVAILABLE_ERROR);
+        }
+    }
+
+    private void requireEnabled() {
+        if (!isCaseLibEnabled()) throw new IllegalStateException("case_library_disabled");
+    }
+
+    private static void requireTrigger(MarketEvent trigger) {
         if (trigger == null || trigger.getEventId() == null || trigger.getEventId().isBlank()
-                || trigger.getTriggerTime() == null) {
-            log.warn("indexEvent 入参不完整，跳过案例索引。");
-            return false;
+                || trigger.getSymbol() == null || trigger.getSymbol().isBlank() || trigger.getTriggerTime() == null
+                || trigger.getEventType() == null || trigger.getEventType().isBlank()
+                || trigger.getCaseReference() == null || !trigger.getEventId().equals(trigger.getCaseReference().eventId())
+                || trigger.getCaseOwnerId() != null && trigger.getCaseOwnerId() <= 0) {
+            throw new IllegalArgumentException("case_trigger_required");
         }
-        try {
-            if (pgvectorClient.exists(trigger.getEventId())) {
-                log.debug("案例已存在，跳过重复索引: caseId={}", trigger.getEventId());
-                return true;
-            }
-            return savePendingRecord(trigger, vectorizeTrigger(trigger));
-        } catch (Exception e) {
-            log.error("自动索引案例失败: caseId={}, error={}", trigger.getEventId(), e.getMessage(), e);
-            return false;
-        }
+    }
+
+    private Map<String, Object> evidenceRecord(CaseRecord record) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("case_id", record.getCaseId());
+        map.put("event_id", record.getReference().eventId());
+        map.put("event_revision", record.getReference().eventRevision());
+        map.put("symbol", record.getSymbol());
+        map.put("trigger_time", DateTimeUtil.formatUtcInstant(record.getTriggerTime()));
+        map.put("event_type", record.getEventType());
+        map.put("message", record.getMessage());
+        map.put("similarity", record.getSimilarity());
+        map.put("post_return_30m", record.getPostReturn30m());
+        map.put("post_return_2h", record.getPostReturn2h());
+        map.put("max_drawdown_30m", record.getMaxDrawdown30m());
+        map.put("max_drawdown_2h", record.getMaxDrawdown2h());
+        map.put("status", record.getStatus());
+        map.put("outcome_version", PgvectorClient.OUTCOME_VERSION);
+        map.put("outcome_window_end", DateTimeUtil.formatUtcInstant(record.getOutcomeWindowEnd()));
+        map.put("outcome_available_at", DateTimeUtil.formatUtcInstant(record.getOutcomeAvailableAt()));
+        map.put("knowledge_cutoff", DateTimeUtil.formatUtcInstant(record.getKnowledgeCutoff()));
+        map.put("created_at", DateTimeUtil.formatUtcInstant(record.getCreatedAt()));
+        return map;
     }
 
     private double[] vectorizeTrigger(MarketEvent trigger) {
         List<KlineData> klines = klineSource.windowAround(trigger, 60, 0);
-        if (klines == null || klines.isEmpty()) {
-            log.warn("未抓取到触发前历史 K 线，案例不会写入伪造的默认向量。eventId={}", trigger.getEventId());
+        if (klines == null) throw new IllegalStateException(CaseRecall.UNAVAILABLE_ERROR);
+        List<KlineData> closed = new ArrayList<>();
+        for (KlineData kline : klines) {
+            if (kline == null || kline.getOpenTime() == null || kline.getCloseTime() == null) {
+                throw new IllegalArgumentException("case_bar_time_required");
+            }
+            if (!kline.getOpenTime().plusMinutes(1).isAfter(trigger.getTriggerTime())
+                    && !kline.getCloseTime().isAfter(trigger.getTriggerTime())) closed.add(kline);
         }
-        return featureVectorizer.vectorize(klines);
+        // close_time 可为桶末尾并被存储截秒；以排他分钟终点确认已收盘，再使用升序副本。
+        closed.sort(Comparator.comparing(KlineData::getOpenTime));
+        LocalDateTime requiredEnd = trigger.getTriggerTime().truncatedTo(ChronoUnit.MINUTES);
+        if (closed.isEmpty() || !closed.getLast().getOpenTime().plusMinutes(1).equals(requiredEnd)) {
+            throw new IllegalStateException(CaseRecall.UNAVAILABLE_ERROR);
+        }
+        return featureVectorizer.vectorize(closed);
     }
 
-    private boolean savePendingRecord(MarketEvent trigger, double[] featureVector) {
+    private void savePendingRecord(MarketEvent trigger, double[] featureVector) {
         CaseRecord record = CaseRecord.builder()
-                .caseId(trigger.getEventId())
+                .caseId(trigger.getCaseReference().caseId())
+                .reference(trigger.getCaseReference()).ownerId(trigger.getCaseOwnerId())
                 .symbol(trigger.getSymbol())
                 .triggerTime(trigger.getTriggerTime())
                 .eventType(trigger.getEventType())
@@ -167,14 +195,14 @@ public class CaseLibraryService implements CaseLibrarySource {
                 .featureVector(featureVector)
                 .status("PENDING")
                 .build();
-        return pgvectorClient.save(record);
+        pgvectorClient.saveIfAbsent(record);
     }
 
     /**
      * 定时后台回标调度任务。
      * 每隔 5 分钟扫描一次发生时间超过 2 小时且仍为 PENDING 或 WAITING_DATA 的案例，
-     * 获取后市 2 小时内完整的 1m K 线数据，统一计算 30m/2h 的收益与最大回撤并回填，
-     * 每个案例独立读取与更新；一个案例读取失败不阻断其余案例。
+     * 从触发后首个完整分钟开盘起，使用同一组 30/120 根已收盘 K 线计算收益与 OHLC 回撤估计，
+     * 每个案例独立读取与更新；单案例行情读取失败不阻断其余案例，存储故障向协调器传播。
      */
     @Scheduled(cron = "0 */5 * * * *")
     public void backfillPendingCases() {
@@ -191,7 +219,7 @@ public class CaseLibraryService implements CaseLibrarySource {
         log.info("开始执行后台定时案例回标任务...");
         try {
             // 获取 2 小时之前的临界时刻
-            LocalDateTime cutoffTime = DateTimeUtil.nowUtc().minusHours(2);
+            LocalDateTime cutoffTime = DateTimeUtil.nowUtc().minusMinutes(CaseOutcomeCalculator.LONG_WINDOW_MINUTES);
             List<CaseRecord> pendingCases = pgvectorClient.findPendingCases(cutoffTime);
 
             if (pendingCases.isEmpty()) {
@@ -213,16 +241,16 @@ public class CaseLibraryService implements CaseLibrarySource {
                         .message(pc.getMessage())
                         .build();
 
-                // 2. 抓取事件发生后 2 小时 (120 分钟) 的后市行情数据 (注意：beforeMinutes = 0, afterMinutes = 120)
+                // 开盘时间窗口包含上界，计算器只采用前 120 根完整分钟线。
                 List<KlineData> postKlines;
                 try {
-                    postKlines = klineSource.windowAround(dummyTrigger, 0, 120);
+                    postKlines = klineSource.windowAround(dummyTrigger, 0, CaseOutcomeCalculator.LONG_WINDOW_MINUTES);
                 } catch (Exception e) {
                     String status = isPastBackfillDeadline(pc.getTriggerTime())
                             ? "DATA_UNAVAILABLE" : "WAITING_DATA";
-                    pgvectorClient.updateStatus(pc.getCaseId(), status, null, null, null, null,
+                    pgvectorClient.updateStatus(pc.getCaseId(), status,
                             "后市数据源读取失败，等待重新获取");
-                    log.warn("单个案例读取失败，继续处理其余案例: caseId={}", pc.getCaseId(), e);
+                    log.warn("单个案例读取失败，继续处理其余案例: caseId={}, reason={}", pc.getCaseId(), e.getClass().getSimpleName());
                     if ("DATA_UNAVAILABLE".equals(status)) failedCount++;
                     continue;
                 }
@@ -233,7 +261,7 @@ public class CaseLibraryService implements CaseLibrarySource {
                     String errorMsg = "后市 K 线窗口尚未完整或数据源暂不可用";
                     log.warn("案例回标未完成: caseId={}, symbol={}, status={}",
                             pc.getCaseId(), pc.getSymbol(), status);
-                    pgvectorClient.updateStatus(pc.getCaseId(), status, null, null, null, null, errorMsg);
+                    pgvectorClient.updateStatus(pc.getCaseId(), status, errorMsg);
                     if ("DATA_UNAVAILABLE".equals(status)) {
                         failedCount++;
                     }
@@ -244,183 +272,45 @@ public class CaseLibraryService implements CaseLibrarySource {
                 postKlines = new ArrayList<>(postKlines);
                 postKlines.sort(Comparator.nullsFirst(Comparator.comparing(
                         KlineData::getOpenTime, Comparator.nullsFirst(Comparator.naturalOrder()))));
-                int windowSize = completeOutcomeWindowSize(postKlines, pc.getTriggerTime());
-                if (windowSize == 0) {
-                    String status = isPastBackfillDeadline(pc.getTriggerTime())
-                            ? "DATA_UNAVAILABLE" : "WAITING_DATA";
-                    pgvectorClient.updateStatus(pc.getCaseId(), status, null, null, null, null,
-                            "后市分钟窗口缺失、重复、未收盘或价格无效");
-                    if ("DATA_UNAVAILABLE".equals(status)) failedCount++;
-                    continue;
-                }
-                postKlines = postKlines.subList(0, windowSize);
-
-                // 3. 计算多维度价格指标与回撤率
-                Double return30m = null;
-                Double return2h = null;
-                Double maxDrawdown30m = null;
-                Double maxDrawdown2h = null;
-
                 try {
-                    // 起始基准价格：以后市第一根 K 线的 Open 价格为准
-                    BigDecimal startPriceDecimal = postKlines.get(0).getOpen();
-                    if (startPriceDecimal == null || startPriceDecimal.compareTo(BigDecimal.ZERO) <= 0) {
-                        // 回退使用 Close 价格
-                        startPriceDecimal = postKlines.get(0).getClose();
-                    }
-
-                    if (startPriceDecimal == null || startPriceDecimal.compareTo(BigDecimal.ZERO) <= 0) {
-                        throw new IllegalArgumentException("起始价格无效，无法计算百分比变化");
-                    }
-
-                    double startPrice = startPriceDecimal.doubleValue();
-
-                    LocalDateTime triggerTime = pc.getTriggerTime();
-                    LocalDateTime limit30m = triggerTime.plusMinutes(30);
-                    LocalDateTime limit2h = triggerTime.plusHours(2);
-
-                    double peak30m = startPrice;
-                    double maxDD30mVal = 0.0;
-                    KlineData lastKline30m = null;
-
-                    double peak2h = startPrice;
-                    double maxDD2hVal = 0.0;
-                    KlineData lastKline2h = null;
-
-                    for (KlineData k : postKlines) {
-                        if (k == null || k.getCloseTime() == null || k.getClose() == null
-                                || k.getClose().signum() <= 0) {
-                            continue;
-                        }
-                        LocalDateTime kTime = k.getCloseTime();
-                        if (kTime.isBefore(triggerTime) || kTime.isAfter(limit2h)) {
-                            continue;
-                        }
-                        double high = k.getHigh() != null ? k.getHigh().doubleValue() : k.getClose().doubleValue();
-                        double low = k.getLow() != null ? k.getLow().doubleValue() : k.getClose().doubleValue();
-
-                        // 30 分钟区间的分钟 OHLC 回撤估计；同桶内高低点的先后次序不可知。
-                        if (!kTime.isAfter(limit30m)) {
-                            if (high > peak30m) {
-                                peak30m = high;
-                            }
-                            double dd = (peak30m - low) / peak30m;
-                            if (dd > maxDD30mVal) {
-                                maxDD30mVal = dd;
-                            }
-                        }
-
-                        // 2 小时区间采用相同口径；不等同于逐笔行情的真实最大回撤。
-                        if (!kTime.isAfter(limit2h)) {
-                            if (high > peak2h) {
-                                peak2h = high;
-                            }
-                            double dd = (peak2h - low) / peak2h;
-                            if (dd > maxDD2hVal) {
-                                maxDD2hVal = dd;
-                            }
-                        }
-                    }
-
-                    // K 线 closeTime 可能落在窗口边界的前后一个桶，不能依赖精确秒级等值。
-                    // 只接受 horizon 之后最多两个 1m 桶内的首根有效 K 线，缺口过大仍保持 WAITING_DATA。
-                    lastKline30m = firstKlineAtOrAfter(postKlines, triggerTime, limit30m);
-                    lastKline2h = firstKlineAtOrAfter(postKlines, triggerTime, limit2h);
-
-                    // 计算收益率 (Close - Start) / Start
-                    if (lastKline30m != null) {
-                        return30m = (lastKline30m.getClose().doubleValue() - startPrice) / startPrice;
-                        maxDrawdown30m = maxDD30mVal;
-                    }
-                    if (lastKline2h != null) {
-                        return2h = (lastKline2h.getClose().doubleValue() - startPrice) / startPrice;
-                        maxDrawdown2h = maxDD2hVal;
-                    }
-
-                    if (lastKline30m == null || lastKline2h == null) {
+                    Optional<CaseOutcome> calculated = CaseOutcomeCalculator.calculate(
+                            postKlines, pc.getTriggerTime(), DateTimeUtil.nowUtc());
+                    if (calculated.isEmpty()) {
                         String status = isPastBackfillDeadline(pc.getTriggerTime())
                                 ? "DATA_UNAVAILABLE" : "WAITING_DATA";
-                        String errorMsg = "后市 30 分钟或 2 小时精确结算点缺失";
-                        pgvectorClient.updateStatus(pc.getCaseId(), status, null, null, null, null, errorMsg);
-                        if ("DATA_UNAVAILABLE".equals(status)) {
-                            failedCount++;
-                        }
+                        pgvectorClient.updateStatus(pc.getCaseId(), status,
+                                "后市分钟窗口缺失、重复、未收盘或价格无效");
+                        if ("DATA_UNAVAILABLE".equals(status)) failedCount++;
                         continue;
                     }
-
-                    // 4. 将计算出的指标数据更新回 PostgreSQL (状态切为 COMPLETED)
-                    boolean updateSuccess = pgvectorClient.updateStatus(
-                            pc.getCaseId(),
-                            "COMPLETED",
-                            return30m,
-                            return2h,
-                            maxDrawdown30m,
-                            maxDrawdown2h,
-                            null
-                    );
-
-                    if (updateSuccess) {
+                    CaseOutcome outcome = calculated.orElseThrow();
+                    boolean updated = pgvectorClient.completeOutcome(pc.getCaseId(), outcome);
+                    if (updated) {
                         successCount++;
                         log.info("案例回标成功: caseId={}, return30m={}, return2h={}, maxDD30m={}, maxDD2h={}",
-                                pc.getCaseId(), return30m, return2h, maxDrawdown30m, maxDrawdown2h);
+                                pc.getCaseId(), outcome.return30m(), outcome.return2h(),
+                                outcome.maxDrawdown30m(), outcome.maxDrawdown2h());
                     } else {
-                        failedCount++;
-                        log.error("持久化回标指标到 pgvector 数据库失败: caseId={}", pc.getCaseId());
+                        log.info("案例回标未写入，当前状态已不满足待处理前置条件或案例已不存在: caseId={}", pc.getCaseId());
                     }
 
+                } catch (DataAccessException storageFailure) {
+                    // 写入结果未知时不能再把该案例写为计算失败；交给任务协调器记录失败并在后续周期重读。
+                    throw storageFailure;
                 } catch (Exception e) {
                     failedCount++;
-                    String errorMsg = "回标计算过程中抛出异常: " + e.getMessage();
-                    log.error("案例计算回标错误: caseId={}, error={}", pc.getCaseId(), e.getMessage(), e);
-                    pgvectorClient.updateStatus(pc.getCaseId(), "FAILED", null, null, null, null, errorMsg);
+                    String errorMsg = "后市数据无法完成案例回标计算";
+                    log.error("案例计算回标错误: caseId={}, reason={}", pc.getCaseId(), e.getClass().getSimpleName());
+                    pgvectorClient.updateStatus(pc.getCaseId(), "FAILED", errorMsg);
                 }
             }
 
             log.info("案例定时回标任务阶段性完成。成功数量={}, 失败数量={}", successCount, failedCount);
 
-        } catch (Exception e) {
-            log.error("定时案例回标调度任务遇到全局严重故障: error={}", e.getMessage(), e);
+        } catch (RuntimeException e) {
+            log.error("定时案例回标任务未完成: reason={}", e.getClass().getSimpleName());
+            throw e;
         }
-    }
-
-    /** 分钟近似口径：从触发后首个分钟开盘起算，起点最多偏移一分钟，必须连续覆盖两小时。 */
-    private static int completeOutcomeWindowSize(List<KlineData> klines, LocalDateTime trigger) {
-        if (trigger == null || klines.isEmpty()) return 0;
-        LocalDateTime previousOpen = null;
-        LocalDateTime now = DateTimeUtil.nowUtc();
-        for (int index = 0; index < klines.size(); index++) {
-            KlineData k = klines.get(index);
-            if (k == null || k.getOpenTime() == null || k.getCloseTime() == null
-                    || !"1m".equals(k.getInterval()) || k.getCloseTime().isAfter(now)) return 0;
-            LocalDateTime open = k.getOpenTime();
-            if (previousOpen == null) {
-                if (open.isBefore(trigger) || open.isAfter(trigger.plusMinutes(1))) return 0;
-            } else if (!open.equals(previousOpen.plusMinutes(1))) return 0;
-            long duration = Duration.between(open, k.getCloseTime()).toMillis();
-            if (duration < 59_000 || duration > 60_000) return 0;
-            for (BigDecimal price : Arrays.asList(k.getOpen(), k.getClose(), k.getHigh(), k.getLow())) {
-                if (price == null || price.signum() <= 0 || !Double.isFinite(price.doubleValue())) return 0;
-            }
-            if (k.getHigh().compareTo(k.getOpen().max(k.getClose())) < 0
-                    || k.getLow().compareTo(k.getOpen().min(k.getClose())) > 0) return 0;
-            previousOpen = open;
-            if (!k.getCloseTime().isBefore(trigger.plusHours(2))) return index + 1;
-        }
-        return 0;
-    }
-
-    private static KlineData firstKlineAtOrAfter(
-            List<KlineData> klines, LocalDateTime triggerTime, LocalDateTime horizon) {
-        LocalDateTime latestAccepted = horizon.plus(Duration.ofMinutes(2));
-        return klines.stream()
-                .filter(Objects::nonNull)
-                .filter(k -> k.getCloseTime() != null && k.getClose() != null
-                        && k.getClose().signum() > 0)
-                .filter(k -> !k.getCloseTime().isBefore(triggerTime)
-                        && !k.getCloseTime().isBefore(horizon)
-                        && !k.getCloseTime().isAfter(latestAccepted))
-                .min(Comparator.comparing(KlineData::getCloseTime))
-                .orElse(null);
     }
 
     /**

@@ -3,10 +3,10 @@ import { mutationOptions, queryOptions } from '@tanstack/react-query'
 import { clientOf } from '@/shared/lib/http'
 import type { Platform } from '@/shared/lib/platform'
 
-import { fetchAlertBacklog, fetchLatestAlerts, fetchUnreadCount } from './alerts-api'
+import { fetchAlertBacklog, fetchLatestAlerts } from './alerts-api'
 import type { AlertQuery } from '../model/query'
 import type { NotificationRule } from '../model/notification'
-import { ALERTS_REFRESH_MS, UNREAD_COUNT_REFRESH_MS } from './refresh-policy'
+import { ALERTS_REFRESH_MS } from './refresh-policy'
 import {
   acknowledgeAlert,
   acknowledgeAlerts,
@@ -28,7 +28,6 @@ import {
 
 const alertKeys = {
   all: ['alerts'] as const,
-  unreadCount: () => [...alertKeys.all, 'unread-count'] as const,
   backlog: () => [...alertKeys.all, 'backlog'] as const,
   latest: (size: number) => [...alertKeys.allLatest(), size] as const,
   /** The latest alerts, whatever their number: what a write changes for the overview. */
@@ -42,15 +41,6 @@ const alertKeys = {
   overview: () => [...alertKeys.all, 'notifications', 'overview'] as const,
   rules: () => [...alertKeys.all, 'notifications', 'rules'] as const,
 }
-
-/** Unread alerts across the store. A failed refresh keeps the last count; the caller says it is unconfirmed. */
-const unreadCountQuery = (platform: Platform) =>
-  queryOptions({
-    queryKey: alertKeys.unreadCount(),
-    queryFn: ({ signal }) => fetchUnreadCount(clientOf(platform.transport), signal),
-    refetchInterval: UNREAD_COUNT_REFRESH_MS,
-    retry: false,
-  })
 
 /** The open backlog across the whole store, with its critical and high part. */
 const backlogQuery = (platform: Platform) =>
@@ -113,7 +103,6 @@ const rulesQuery = (platform: Platform) =>
   })
 
 export const alertQueries = {
-  unreadCount: unreadCountQuery,
   backlog: backlogQuery,
   latest: latestQuery,
   allLatest: alertKeys.allLatest,

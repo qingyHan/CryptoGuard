@@ -2,17 +2,18 @@ package com.crypto.collector.service;
 
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.constants.SourceConstants;
-import com.crypto.common.metrics.RollingLongPercentile;
-import com.crypto.common.utils.JsonUtil;
 import com.crypto.common.market.MarketQuotePolicy;
 import com.crypto.common.market.QuoteAvailability;
+import com.crypto.common.metrics.RollingLongPercentile;
+import com.crypto.common.utils.JsonUtil;
+
 import io.micrometer.core.instrument.MeterRegistry;
-import org.springframework.core.io.ClassPathResource;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -172,7 +173,7 @@ public class FusionPriceEngine {
         // 未按用户筛选的快照观察全部支持来源；配置的预期连接数仍只用于覆盖率和置信度。
         fusedPayload.put("selectedSourceCount", SOURCE_BASE_WEIGHTS.size());
         fusedPayload.put("timestamp",     timestamp.toString());
-        // FR-25：本次融合实际使用的阈值，读方据此说明剔除与降权，不再各自写死
+        // 本次融合实际使用的阈值，读方据此说明剔除与降权，不再各自写死
         fusedPayload.put("thresholds", Map.of(
                 "exclusionTrust", TRUST_BLOCK_THRESHOLD,
                 "deviationSigma", deviationSigmaThreshold,
@@ -187,9 +188,22 @@ public class FusionPriceEngine {
         // 按交易对写入 hash；逐 symbol 调度不能再用单一字符串键互相覆盖。
         redisTemplate.opsForHash().put(RedisKeys.DQ_AVG_SCORE, symbol, avgDq.toPlainString());
         redisTemplate.expire(RedisKeys.DQ_AVG_SCORE, 2, TimeUnit.MINUTES);
-        fusedTickerClickHouseWriter.write(new FusedTickerClickHouseWriter.FusedTickerSnapshot(
-                symbol, fusedPrice, sourcePrices, sourceWeights, confidence, timestamp));
-        publishFusedSnapshot(symbol, fusedPrice, fusedPayload);
+        var snapshot = new FusedTickerClickHouseWriter.FusedTickerSnapshot(
+                symbol, fusedPrice, sourcePrices, sourceWeights, confidence, timestamp);
+        // 通知和归档各自执行。归档异常不可覆盖本轮实时通知的失败原因。
+        try {
+            publishFusedSnapshot(symbol, fusedPrice, fusedPayload);
+        } catch (RuntimeException notificationFailure) {
+            try {
+                fusedTickerClickHouseWriter.write(snapshot);
+            } catch (RuntimeException archiveFailure) {
+                if (archiveFailure != notificationFailure) {
+                    notificationFailure.addSuppressed(archiveFailure);
+                }
+            }
+            throw notificationFailure;
+        }
+        fusedTickerClickHouseWriter.write(snapshot);
         return quotes.size();
     }
 

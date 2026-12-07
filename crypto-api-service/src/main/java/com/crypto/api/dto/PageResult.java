@@ -1,5 +1,6 @@
 package com.crypto.api.dto;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -88,7 +89,7 @@ public class PageResult<T> implements Serializable {
      * @param <T>  数据类型
      * @return PageResult对象
      */
-    public static <T> PageResult<T> of(com.baomidou.mybatisplus.extension.plugins.pagination.Page<T> page) {
+    public static <T> PageResult<T> of(Page<T> page) {
         return of(page.getCurrent(), page.getSize(), page.getTotal(), page.getRecords());
     }
 

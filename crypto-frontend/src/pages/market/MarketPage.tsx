@@ -2,16 +2,15 @@ import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning'
 import { useState } from 'react'
 
 import { CopilotLaunchButton } from '@/domains/cognition'
-import { comparisonOf, normalizeSymbol, type CandleInterval } from '@/domains/market'
+import { normalizeSymbol, type CandleInterval } from '@/domains/market'
 import type { Platform } from '@/shared/lib/platform'
 import { Notice, PageHeader } from '@/shared/ui'
 
 import { FundingSection } from './FundingSection'
-import { PriceChart, type MomentPointer } from './PriceChart'
-import { QuoteHeader } from './QuoteHeader'
-import { SourceComparison } from './SourceComparison'
+import { MarketQuotePanels } from './MarketQuotePanels'
+import type { MomentPointer } from './PriceChart'
 import { momentOf } from './use-chart'
-import { useMarketLists, usePairReads } from './use-market'
+import { useMarketFunding, useMarketLists } from './use-market'
 import { WatchList } from './WatchList'
 import { WatchlistDialog } from './WatchlistDialog'
 
@@ -57,10 +56,8 @@ export function MarketPage({
   const symbols = lists.watchlist.data?.selected ?? tracked
   const asked = symbol === undefined ? undefined : normalizeSymbol(symbol)
   const current = asked ?? symbols[0] ?? FALLBACK_SYMBOL
-  const reads = usePairReads(platform, current, lists.live)
-  const quote = reads.quote.quote?.symbol === current ? reads.quote.quote : undefined
+  const { funding, retryFunding } = useMarketFunding(platform, current)
   const ticker = lists.tickers.data?.find((each) => each.symbol === current)
-  const comparison = quote === undefined ? undefined : comparisonOf(quote, quote.detail)
 
   return (
     <div className="flex flex-col gap-6 px-4 pt-8 pb-20 lg:px-8">
@@ -118,31 +115,18 @@ export function MarketPage({
           }
         />
         <div className="flex min-w-0 flex-col gap-6">
-          <QuoteHeader
-            symbol={current}
-            quote={quote}
-            quoteFailed={reads.quote.failed}
-            quoteUnavailable={reads.quote.unavailable}
-            ticker={ticker}
-            comparison={comparison}
-          />
-          <PriceChart
+          <MarketQuotePanels
             platform={platform}
             symbol={current}
+            live={lists.live}
+            ticker={ticker}
             interval={interval}
             at={momentOf(at)}
             pointer={pointer}
             onInterval={onInterval}
             onLatest={onLatest}
-            quote={quote}
           />
-          <SourceComparison
-            symbol={current}
-            comparison={comparison}
-            snapshotFailed={reads.quote.failed || reads.quote.stale}
-            sources={reads.sources}
-          />
-          <FundingSection symbol={current} funding={reads.funding} onRetry={reads.retryFunding} />
+          <FundingSection symbol={current} funding={funding} onRetry={retryFunding} />
         </div>
       </div>
     </div>

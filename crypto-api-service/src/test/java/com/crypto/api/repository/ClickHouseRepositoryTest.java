@@ -11,13 +11,15 @@ import org.springframework.jdbc.core.RowMapper;
 import java.time.LocalDateTime;
 import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @ExtendWith(MockitoExtension.class)
 class ClickHouseRepositoryTest {
@@ -25,9 +27,12 @@ class ClickHouseRepositoryTest {
     @Mock
     private JdbcTemplate clickHouseJdbcTemplate;
 
+    @Mock
+    private ClickHouseMonitoringTrends monitoringTrends;
+
     @Test
     void queryKlineDataShouldApplyDefaultLimitWhenLimitIsMissing() {
-        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate);
+        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate, monitoringTrends);
         when(clickHouseJdbcTemplate.query(
                 contains("FROM kline_data"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
@@ -49,7 +54,7 @@ class ClickHouseRepositoryTest {
 
     @Test
     void queryKlineDataShouldCapOversizedLimit() {
-        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate);
+        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate, monitoringTrends);
         when(clickHouseJdbcTemplate.query(
                 contains("FROM kline_data"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
@@ -70,10 +75,10 @@ class ClickHouseRepositoryTest {
     }
 
     @Test
-    void queryCanonicalKlineDataShouldUseFiveMinuteCanonicalTable() {
-        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate);
+    void queryCanonicalKlineDataShouldUseQualifiedFiveMinuteView() {
+        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate, monitoringTrends);
         when(clickHouseJdbcTemplate.query(
-                contains("FROM dws_kline_5m"),
+                contains("FROM v_dws_kline_5m_current"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
                 eq(25)))
@@ -83,67 +88,44 @@ class ClickHouseRepositoryTest {
 
         assertTrue(rows.isEmpty());
         verify(clickHouseJdbcTemplate).query(
-                contains("FROM dws_kline_5m"),
+                contains("FROM v_dws_kline_5m_current"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
                 eq(25));
     }
 
     @Test
-    void queryCanonicalKlineDataShouldFallbackToLegacyWhenCanonicalQueryFails() {
-        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate);
+    void queryCanonicalKlineDataShouldPropagateFailureWithoutReadingLegacy() {
+        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate, monitoringTrends);
         LocalDateTime start = LocalDateTime.of(2026, 4, 21, 10, 0);
         when(clickHouseJdbcTemplate.query(
                 startsWith("SELECT std_symbol AS symbol"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
-                eq("2026-04-21 10:00:00"),
+                eq("2026-04-21 10:00:00.000000000"),
                 eq(10)))
                 .thenThrow(new RuntimeException("canonical unavailable"));
-        when(clickHouseJdbcTemplate.query(
-                contains("FROM kline_data"),
-                org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
-                eq("BTC-USDT"),
-                eq("1m"),
-                eq("2026-04-21 10:00:00"),
-                eq(10)))
-                .thenReturn(List.of());
-
-        List<KlineData> rows = repository.queryCanonicalKlineData("BTC-USDT", "1m", start, null, 10);
-
-        assertTrue(rows.isEmpty());
+        assertThrows(com.crypto.api.exception.ClickHouseQueryException.class,
+                () -> repository.queryCanonicalKlineData("BTC-USDT", "1m", start, null, 10));
         verify(clickHouseJdbcTemplate).query(
                 startsWith("SELECT std_symbol AS symbol"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
-                eq("2026-04-21 10:00:00"),
+                eq("2026-04-21 10:00:00.000000000"),
                 eq(10));
-        verify(clickHouseJdbcTemplate).query(
+        verify(clickHouseJdbcTemplate, never()).query(
                 contains("FROM kline_data"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
                 eq("1m"),
-                eq("2026-04-21 10:00:00"),
+                eq("2026-04-21 10:00:00.000000000"),
                 eq(10));
     }
 
     @Test
-    void queryLatestCanonicalKlineShouldFallbackToLegacyWhenIntervalHasNoCanonicalTable() {
-        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate);
-        when(clickHouseJdbcTemplate.query(
-                contains("FROM kline_data"),
-                org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
-                eq("BTC-USDT"),
-                eq("2h")))
-                .thenReturn(List.of());
-
-        KlineData row = repository.queryLatestCanonicalKline("BTC-USDT", "2h");
-
-        assertNull(row);
-        verify(clickHouseJdbcTemplate).query(
-                contains("FROM kline_data"),
-                org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
-                eq("BTC-USDT"),
-                eq("2h"));
+    void queryLatestCanonicalKlineShouldRejectAnUnsupportedCanonicalInterval() {
+        ClickHouseRepository repository = new ClickHouseRepository(clickHouseJdbcTemplate, monitoringTrends);
+        assertThrows(IllegalArgumentException.class, () -> repository.queryLatestCanonicalKline("BTC-USDT", "2h"));
+        verifyNoInteractions(clickHouseJdbcTemplate);
     }
 }

@@ -66,15 +66,15 @@ module.exports = {
       name: 'api-internals-stay-in-api',
       severity: 'error',
       comment:
-        'Outside api/, a domain (index.ts, ui, realtime) may reach only api/queries.ts. DTOs, endpoints and the HTTP client therefore cannot leak through index.ts, whatever the file is called.',
+        'Outside api/, a domain may reach only query-option entries (queries.ts or *-queries.ts), whose exports are checked by the same factory whitelist. DTOs, endpoints and HTTP readers stay private.',
       from: { path: '^src/domains/([^/]+)/(?!api/)' },
-      to: { path: '^src/domains/$1/api/', pathNot: ['^src/domains/$1/api/queries\\.ts$'] },
+      to: { path: '^src/domains/$1/api/', pathNot: ['^src/domains/$1/api/(?:queries|[a-z][a-z-]*-queries)\\.ts$'] },
     },
     {
       name: 'domain-ui-uses-models',
       severity: 'error',
       from: { path: '^src/domains/[^/]+/ui/' },
-      to: { path: '^src/domains/[^/]+/api/(?!queries)' },
+      to: { path: '^src/domains/[^/]+/api/(?!(?:queries|[a-z][a-z-]*-queries)\\.ts$)' },
     },
     {
       name: 'only-domain-api-calls-http',

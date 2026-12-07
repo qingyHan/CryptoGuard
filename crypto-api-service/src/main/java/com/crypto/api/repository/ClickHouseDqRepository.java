@@ -1,5 +1,9 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.exception.ClickHouseQueryException;
+import com.crypto.api.support.JdbcTimes;
+import com.crypto.common.utils.MonitoringUtils;
+import org.springframework.dao.DataRetrievalFailureException;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -16,6 +20,9 @@ import java.util.Map;
 @Slf4j
 class ClickHouseDqRepository {
 
+    // 阈值必须筛选胜出版本，不能被 PREWHERE 提前应用到旧版本。
+    private static final String FINAL_FILTER_SETTINGS = " SETTINGS optimize_move_to_prewhere_if_final = 0";
+
     private static final DateTimeFormatter CLICKHOUSE_DATETIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -25,14 +32,44 @@ class ClickHouseDqRepository {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
     }
 
+    /** 内部回调和事件证据共用绝对时间窗口，不借用公开列表的最近小时筛选。 */
+    List<Map<String, Object>> querySuspectEventsBetween(String symbol, LocalDateTime start, LocalDateTime end) {
+        StringBuilder sql = new StringBuilder("SELECT event_id, timestamp, symbol, suspect_source, source_median, "
+                + "consensus_median, deviation, stddev, deviation_sigma, created_at "
+                + "FROM ads_dq_suspect_events FINAL WHERE symbol = ?");
+        List<Object> params = new ArrayList<>();
+        params.add(symbol);
+        if (start != null) {
+            sql.append(" AND timestamp >= toDateTime64(?, 9, 'UTC')");
+            params.add(JdbcTimes.clickHouseDateTime64(start));
+        }
+        if (end != null) {
+            sql.append(" AND timestamp <= toDateTime64(?, 9, 'UTC')");
+            params.add(JdbcTimes.clickHouseDateTime64(end));
+        }
+        sql.append(" ORDER BY timestamp DESC LIMIT 100").append(FINAL_FILTER_SETTINGS);
+        return clickHouseJdbcTemplate.query(sql.toString(), (rs, rowNum) -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            for (String field : List.of("event_id", "symbol", "suspect_source")) {
+                row.put(field, rs.getString(field));
+            }
+            for (String field : List.of("source_median", "consensus_median", "deviation", "stddev", "deviation_sigma")) {
+                row.put(field, rs.getBigDecimal(field));
+            }
+            row.put("timestamp", JdbcTimes.utcDateTime(rs, "timestamp"));
+            row.put("created_at", JdbcTimes.utcDateTime(rs, "created_at"));
+            return row;
+        }, params.toArray());
+    }
+
     List<Map<String, Object>> queryDqMetrics(int limit) {
         String sql = "SELECT ts, avg_score, missing_rate, outlier_rate, coverage, total_events, outliers " +
                 "FROM ads_dq_metrics_1m FINAL ORDER BY ts DESC LIMIT ?";
         try {
             return clickHouseJdbcTemplate.queryForList(sql, limit);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.warn("查询DQ指标失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryDqMetrics", e);
         }
     }
 
@@ -52,10 +89,11 @@ class ClickHouseDqRepository {
         try {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
                     sql, toClickHouseDateTime(last24HoursCutoff), toClickHouseDateTime(recentCutoff));
-            return rows.isEmpty() ? Map.of() : sanitizeDqAggregateRow(rows.getFirst(), "total_quarantined");
-        } catch (Exception e) {
+            return sanitizeDqAggregateRow(rows, "total_quarantined",
+                    List.of("quarantined_last_24h", "affected_symbols", "affected_sources"));
+        } catch (RuntimeException e) {
             log.warn("查询DQ隔离摘要失败: reason={}", failureReason(e));
-            return Map.of();
+            throw new ClickHouseQueryException("queryDqQuarantineSummary", e);
         }
     }
 
@@ -73,9 +111,9 @@ class ClickHouseDqRepository {
                 "LIMIT ?";
         try {
             return clickHouseJdbcTemplate.queryForList(sql, toClickHouseDateTime(recentCutoff), safeLimit);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.warn("查询DQ隔离原因摘要失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryDqQuarantineReasonSummary", e);
         }
     }
 
@@ -93,10 +131,10 @@ class ClickHouseDqRepository {
         try {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
                     sql, toClickHouseDateTime(recentCutoff));
-            return rows.isEmpty() ? Map.of() : sanitizeDqAggregateRow(rows.getFirst(), "recent_quarantined");
-        } catch (Exception e) {
+            return sanitizeDqAggregateRow(rows, "recent_quarantined", List.of("affected_symbols", "affected_sources"));
+        } catch (RuntimeException e) {
             log.warn("查询最近{}分钟DQ隔离摘要失败: reason={}", safeMinutes, failureReason(e));
-            return Map.of();
+            throw new ClickHouseQueryException("queryDqQuarantineSummaryByRecentMinutes", e);
         }
     }
 
@@ -115,9 +153,9 @@ class ClickHouseDqRepository {
                 "LIMIT ?";
         try {
             return clickHouseJdbcTemplate.queryForList(sql, toClickHouseDateTime(recentCutoff), safeLimit);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.warn("查询最近{}分钟DQ隔离原因摘要失败: reason={}", safeMinutes, failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryDqQuarantineReasonSummaryByRecentMinutes", e);
         }
     }
 
@@ -136,9 +174,9 @@ class ClickHouseDqRepository {
                 "LIMIT ?";
         try {
             return clickHouseJdbcTemplate.queryForList(sql, toClickHouseDateTime(recentCutoff), safeLimit);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.warn("查询最近{}分钟DQ隔离来源摘要失败: reason={}", safeMinutes, failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryDqQuarantineExchangeSummary", e);
         }
     }
 
@@ -165,10 +203,10 @@ class ClickHouseDqRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(
                     sql, toClickHouseDateTime(recentCutoff), exchange.trim(), safeLimit);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.warn("查询最近{}分钟DQ隔离交易对摘要失败: exchange={}, reason={}",
                     safeMinutes, exchange, failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryDqQuarantineSymbolSummaryByRecentMinutes", e);
         }
     }
 
@@ -185,7 +223,7 @@ class ClickHouseDqRepository {
             params.add(normalizedSymbol);
         }
         if (exchange != null && !exchange.isBlank()) {
-            // FR-45：隔离事件的交易所为小写，筛选大小写不敏感
+            // 隔离事件的交易所为小写，筛选大小写不敏感
             sql.append("AND lower(exchange) = lower(?) ");
             params.add(exchange.trim());
         }
@@ -197,9 +235,9 @@ class ClickHouseDqRepository {
         params.add(safeLimit);
         try {
             return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.warn("查询DQ隔离事件明细失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryDqQuarantineEvents", e);
         }
     }
 
@@ -233,13 +271,13 @@ class ClickHouseDqRepository {
             sql.append("AND upper(suspect_source) = upper(?) ");
             params.add(source.trim());
         }
-        sql.append("ORDER BY timestamp DESC LIMIT 1 BY event_id LIMIT ?");
+        sql.append("ORDER BY timestamp DESC LIMIT 1 BY event_id LIMIT ?").append(FINAL_FILTER_SETTINGS);
         params.add(safeLimit);
         try {
             return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.warn("查询跨源可疑事件明细失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("querySuspectEvents", e);
         }
     }
 
@@ -271,12 +309,23 @@ class ClickHouseDqRepository {
             sql.append("AND upper(suspect_source) = upper(?) ");
             params.add(source.trim());
         }
+        sql.append(FINAL_FILTER_SETTINGS);
         try {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
-            return rows.isEmpty() ? Map.of() : rows.get(0);
-        } catch (Exception e) {
+            if (rows.isEmpty()) return Map.of();
+            Map<String, Object> row = new LinkedHashMap<>(rows.getFirst());
+            if (toLongValue(row.get("total_events")) == 0) {
+                row.put("latest_event_at", null);
+                row.put("max_deviation_sigma", null);
+                row.put("avg_deviation_sigma", null);
+            } else {
+                sanitizeFiniteDouble(row, "max_deviation_sigma");
+                sanitizeFiniteDouble(row, "avg_deviation_sigma");
+            }
+            return row;
+        } catch (RuntimeException e) {
             log.warn("查询跨源可疑事件总览失败: reason={}", failureReason(e));
-            return Map.of();
+            throw new ClickHouseQueryException("querySuspectSummary", e);
         }
     }
 
@@ -304,13 +353,14 @@ class ClickHouseDqRepository {
             sql.append("AND symbol = ? ");
             params.add(normalizedSymbol);
         }
-        sql.append("GROUP BY suspect_source ORDER BY event_count DESC, suspect_source ASC LIMIT ?");
+        sql.append("GROUP BY suspect_source ORDER BY event_count DESC, suspect_source ASC LIMIT ?")
+                .append(FINAL_FILTER_SETTINGS);
         params.add(safeLimit);
         try {
             return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.warn("查询跨源可疑事件按源聚合失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("querySuspectSourceSummary", e);
         }
     }
 
@@ -318,13 +368,18 @@ class ClickHouseDqRepository {
         return e == null ? "UnknownException" : e.getClass().getSimpleName();
     }
 
-    private Map<String, Object> sanitizeDqAggregateRow(Map<String, Object> row, String countKey) {
-        if (row == null || row.isEmpty()) {
-            return Map.of();
+    private Map<String, Object> sanitizeDqAggregateRow(
+            List<Map<String, Object>> rows, String countKey, List<String> otherCountKeys) {
+        if (rows.size() != 1 || rows.getFirst() == null) {
+            throw new DataRetrievalFailureException("DQ quarantine aggregate must contain one row");
         }
-        Map<String, Object> sanitized = new LinkedHashMap<>(row);
+        Map<String, Object> sanitized = new LinkedHashMap<>(rows.getFirst());
         long count = toLongValue(sanitized.get(countKey));
-        if (count <= 0) {
+        sanitized.put(countKey, count);
+        for (String key : otherCountKeys) {
+            sanitized.put(key, toLongValue(sanitized.get(key)));
+        }
+        if (count == 0) {
             sanitized.put("latest_quarantined_at", null);
             sanitized.put("avg_rejected_dq_score", null);
             sanitized.put("min_rejected_dq_score", null);
@@ -357,17 +412,11 @@ class ClickHouseDqRepository {
     }
 
     private long toLongValue(Object value) {
-        if (value instanceof Number number) {
-            return number.longValue();
+        Long parsed = MonitoringUtils.toNullableLong(value);
+        if (parsed == null || parsed < 0) {
+            throw new DataRetrievalFailureException("DQ aggregate count is missing or invalid");
         }
-        if (value == null) {
-            return 0L;
-        }
-        try {
-            return Long.parseLong(String.valueOf(value));
-        } catch (NumberFormatException e) {
-            return 0L;
-        }
+        return parsed;
     }
 
     private String normalizeNullableSymbol(String symbol) {

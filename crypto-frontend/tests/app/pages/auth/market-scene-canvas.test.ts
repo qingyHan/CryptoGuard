@@ -1,4 +1,3 @@
-import 'vitest-canvas-mock'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createMarketCanvas, sceneLayout } from '@/pages/auth/market-scene-canvas'

@@ -13,6 +13,8 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, TypedDict
 
+from langgraph.graph import END, StateGraph
+
 from crypto_cognition_sidecar.agent.contracts import (
     AgentResponse,
     ChatContext,
@@ -26,12 +28,13 @@ from crypto_cognition_sidecar.llm import (
     LlmResponse,
 )
 
+START: str | None
 try:
-    from langgraph.graph import END, START, StateGraph
+    from langgraph.graph import START as _START
 except ImportError:  # pragma: no cover - 兼容尚未提供 START 常量的旧版依赖
-    from langgraph.graph import END, StateGraph
-
     START = None
+else:
+    START = _START
 
 if TYPE_CHECKING:
     from crypto_cognition_sidecar.agent.orchestrator import AgentOrchestrator

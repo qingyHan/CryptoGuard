@@ -1,5 +1,8 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.exception.ClickHouseQueryException;
+import org.junit.jupiter.api.function.Executable;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -43,18 +46,18 @@ class ClickHouseSourceHealthRepositoryTest {
 
         assertEquals(rows, metrics);
         verify(clickHouseJdbcTemplate).queryForList(
-                contains("FROM ads_source_health_1m"),
+                contains("FROM ads_source_health_1m FINAL"),
                 eq(120));
     }
 
     @Test
-    void querySourceHealthMetricsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+    void querySourceHealthMetricsShouldPropagateFailureWithoutLoggingPayload() {
         ClickHouseSourceHealthRepository repository = new ClickHouseSourceHealthRepository(clickHouseJdbcTemplate);
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenThrow(sensitiveFailure());
 
-        List<Map<String, Object>> metrics = captureRepositoryLogs(() -> repository.querySourceHealthMetrics(120));
+        ClickHouseQueryException failure = captureRepositoryFailure(() -> repository.querySourceHealthMetrics(120));
 
-        assertEquals(List.of(), metrics);
+        assertEquals("querySourceHealthMetrics", failure.getSqlKey());
     }
 
     private static RuntimeException sensitiveFailure() {
@@ -63,7 +66,7 @@ class ClickHouseSourceHealthRepositoryTest {
         );
     }
 
-    private static <T> T captureRepositoryLogs(SupplierWithResult<T> action) {
+    private static ClickHouseQueryException captureRepositoryFailure(Executable action) {
         Logger logger = (Logger) LoggerFactory.getLogger(ClickHouseSourceHealthRepository.class);
         Level originalLevel = logger.getLevel();
         logger.setLevel(Level.WARN);
@@ -71,7 +74,9 @@ class ClickHouseSourceHealthRepositoryTest {
         appender.start();
         logger.addAppender(appender);
         try {
-            T result = action.get();
+            ClickHouseQueryException result = assertThrows(ClickHouseQueryException.class, action);
+            assertTrue(result.getCause() instanceof RuntimeException);
+            assertFalse(result.getMessage().contains("must-not-log"));
             assertSanitizedFailureLog(appender);
             return result;
         } finally {
@@ -96,8 +101,4 @@ class ClickHouseSourceHealthRepositoryTest {
         assertTrue(logText.contains("RuntimeException"));
     }
 
-    @FunctionalInterface
-    private interface SupplierWithResult<T> {
-        T get();
-    }
 }

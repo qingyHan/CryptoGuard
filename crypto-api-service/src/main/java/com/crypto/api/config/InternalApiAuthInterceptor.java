@@ -1,31 +1,39 @@
 package com.crypto.api.config;
 
 import com.crypto.api.cognition.routing.CognitionPrincipalScope;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
 import com.crypto.api.entity.User;
-import com.crypto.api.repository.UserMapper;
 import com.crypto.api.repository.RoleMapper;
+import com.crypto.api.repository.UserMapper;
+import com.crypto.api.security.AuthContext;
+import com.crypto.api.security.RoleCodes;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
 import org.springframework.lang.NonNull;
-import org.springframework.core.env.Environment;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
-import java.time.Instant;
+import java.util.regex.Pattern;
 
 import static com.crypto.api.security.ProductionTokenPolicy.isProduction;
 import static com.crypto.api.security.ProductionTokenPolicy.validateProductionToken;
@@ -51,17 +59,22 @@ import static com.crypto.api.security.ProductionTokenPolicy.validateProductionTo
  */
 @Slf4j
 @Component
-public class InternalApiAuthInterceptor implements HandlerInterceptor {
+public final class InternalApiAuthInterceptor implements HandlerInterceptor {
 
-    private static final java.util.regex.Pattern REQUEST_ID_PATTERN =
-            java.util.regex.Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$");
-    private static final java.util.regex.Pattern SCOPE_PATTERN =
-            java.util.regex.Pattern.compile("^agent\\.(chat|sessions)$");
+    private static final Pattern REQUEST_ID_PATTERN =
+            Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$");
+    private static final Pattern SCOPE_PATTERN =
+            Pattern.compile("^agent\\.(chat|sessions)$");
 
     private final List<byte[]> acceptedTokenBytes;
     private final boolean isTokenConfigured;
     private final ObjectMapper objectMapper;
     private final List<String> principalSecrets;
+    private static final String RESTORE_BUDGET = InternalApiAuthInterceptor.class.getName() + ".budget";
+
+    @Value("${cognition.py.timeout-ms:60000}")
+    private long callbackTimeoutMs = 60_000L;
+
     private final ObjectProvider<UserMapper> userMapperProvider;
     private final ObjectProvider<RoleMapper> roleMapperProvider;
 
@@ -170,6 +183,21 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
             // 新增内部端点必须先声明数据范围，避免 token-only 访问策略悄然扩散。
             return reject(response, "internal_endpoint_not_classified");
         }
+        var deadlines = request.getHeaders(CognitionRequestBudget.HEADER);
+        String deadline = deadlines != null && deadlines.hasMoreElements() ? deadlines.nextElement() : null;
+        if (deadlines != null && deadlines.hasMoreElements()) {
+            return reject(response, HttpServletResponse.SC_BAD_REQUEST, CognitionRequestBudget.INVALID_DEADLINE_CODE);
+        }
+        CognitionRequestBudget callbackBudget;
+        var localLimit = CognitionRequestBudget.configuredTimeout(callbackTimeoutMs);
+        try {
+            callbackBudget = deadline == null ? CognitionRequestBudget.start(localLimit)
+                    : CognitionRequestBudget.received(deadline, localLimit);
+        } catch (CognitionRequestBudget.Expired expired) {
+            return reject(response, HttpServletResponse.SC_GATEWAY_TIMEOUT, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE);
+        } catch (IllegalArgumentException invalid) {
+            return reject(response, HttpServletResponse.SC_BAD_REQUEST, CognitionRequestBudget.INVALID_DEADLINE_CODE);
+        }
         String encoded = request.getHeader("X-Cognition-Principal");
         boolean principalProvided = encoded != null && !encoded.isBlank();
         if (accessScope == AccessScope.USER || principalProvided) {
@@ -187,12 +215,30 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
             if (!CognitionPrincipalScope.CHAT.wireValue().equals(principal.get("scope"))) {
                 return reject(response, "principal_scope_invalid");
             }
-            if (!setSecurityContext(principal)) {
-                return reject(response, "principal_user_not_found");
+            try {
+                if (!callbackBudget.run(() -> setSecurityContext(principal))) {
+                    return reject(response, "principal_user_not_found");
+                }
+            } catch (CognitionRequestBudget.Expired expired) {
+                return reject(response, HttpServletResponse.SC_GATEWAY_TIMEOUT, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE);
             }
             request.setAttribute("cognitionPrincipal", principal);
         }
+        try {
+            request.setAttribute(RESTORE_BUDGET, callbackBudget.bind());
+        } catch (CognitionRequestBudget.Expired expired) {
+            return reject(response, HttpServletResponse.SC_GATEWAY_TIMEOUT, CognitionRequestBudget.DEADLINE_EXCEEDED_CODE);
+        }
         return true;
+    }
+
+    @Override
+    public void afterCompletion(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response,
+                                @NonNull Object handler, Exception failure) {
+        if (request.getAttribute(RESTORE_BUDGET) instanceof Runnable restore) {
+            request.removeAttribute(RESTORE_BUDGET);
+            restore.run();
+        }
     }
 
     private enum AccessScope {
@@ -211,13 +257,13 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
             return null;
         }
         if (path.matches(".*/api/internal/alerts$")
-                || path.matches(".*/api/internal/alert/[^/]+$")) {
+                || path.matches(".*/api/internal/alert/[^/]+$")
+                || path.matches(".*/api/internal/cases/recall$")) {
             return AccessScope.USER;
         }
         if (path.matches(".*/api/internal/(ops/runtime|kline|arbitrage|onchain|orderbook|suspect|dq/diagnose|symbol-mappings)$")
                 || path.matches(".*/api/internal/model/(prediction|outcome/hit-rate)$")
                 || path.matches(".*/api/internal/feature/snapshot$")
-                || path.matches(".*/api/internal/cases/recall$")
                 || path.matches(".*/api/internal/funding-rate$")) {
             return AccessScope.SERVICE;
         }
@@ -257,7 +303,7 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
             if (expires <= issued || expires - issued > 120 || issued > Instant.now().getEpochSecond() + 30
                     || expires <= Instant.now().getEpochSecond()) return null;
             return payload;
-        } catch (Exception ignored) {
+        } catch (java.security.GeneralSecurityException | java.io.IOException | RuntimeException ignored) {
             return null;
         }
     }
@@ -276,23 +322,27 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
             return false;
         }
         RoleMapper roleMapper = roleMapperProvider == null ? null : roleMapperProvider.getIfAvailable();
+        CognitionRequestBudget.requireCurrentTime();
         List<String> roles = roleMapper == null ? List.of("ROLE_USER") : roleMapper.selectRolesByUserId(userId).stream()
-                .map(role -> role.getRoleCode() == null ? "ROLE_USER" : role.getRoleCode())
-                .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role.toUpperCase())
+                .map(role -> RoleCodes.normalize(role.getRoleCode()))
                 .distinct()
                 .toList();
-        var context = com.crypto.api.security.AuthContext.builder().userId(userId)
+        var context = AuthContext.builder().userId(userId)
                 .tenantId(tenantId).username(user.getUsername()).roles(roles).build();
-        var authentication = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+        var authentication = new UsernamePasswordAuthenticationToken(
                 context.getUsername(), null, roles.stream()
-                        .map(org.springframework.security.core.authority.SimpleGrantedAuthority::new).toList());
+                        .map(SimpleGrantedAuthority::new).toList());
         authentication.setDetails(context);
-        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(authentication);
+        SecurityContextHolder.getContext().setAuthentication(authentication);
         return true;
     }
 
     private boolean reject(HttpServletResponse response, String error) throws Exception {
-        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        return reject(response, HttpServletResponse.SC_UNAUTHORIZED, error);
+    }
+
+    private boolean reject(HttpServletResponse response, int status, String error) throws Exception {
+        response.setStatus(status);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.getWriter().write(objectMapper.writeValueAsString(Map.of("error", error)));

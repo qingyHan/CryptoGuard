@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,13 +14,13 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "scripts" / "Test-K8sProductionReadiness.ps1"
 PWSH = shutil.which("pwsh")
 REVISION = "a" * 40
+API_SOURCE_REVISION = "b" * 40
 TAG = "refs/tags/crypto-prod-v1.2.3"
 DIGESTS = {
     "CRYPTO_API_IMAGE_DIGEST": "sha256:" + "1" * 64,
     "CRYPTO_COLLECTOR_IMAGE_DIGEST": "sha256:" + "2" * 64,
     "CRYPTO_FRONTEND_IMAGE_DIGEST": "sha256:" + "3" * 64,
     "CRYPTO_COGNITION_PY_IMAGE_DIGEST": "sha256:" + "4" * 64,
-    "CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST": "sha256:" + "5" * 64,
 }
 
 if os.environ.get("CRYPTO_REQUIRE_PWSH") == "1" and PWSH is None:
@@ -34,7 +36,9 @@ kind: Deployment
 metadata:
   name: crypto-api
 spec:
-  replicas: 3
+  replicas: 1
+  strategy:
+    type: Recreate
   template:
     spec:
       containers:
@@ -62,8 +66,8 @@ spec:
   template:
     spec:
       containers:
-        - name: crypto-frontend
-          image: ${CRYPTO_IMAGE_REGISTRY}/crypto-frontend@${CRYPTO_FRONTEND_IMAGE_DIGEST}
+        - image: ${CRYPTO_IMAGE_REGISTRY}/crypto-frontend@${CRYPTO_FRONTEND_IMAGE_DIGEST}
+          name: crypto-frontend
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -77,17 +81,6 @@ spec:
         - name: crypto-cognition-py
           image: ${CRYPTO_IMAGE_REGISTRY}/crypto-cognition-py@${CRYPTO_COGNITION_PY_IMAGE_DIGEST}
 ---
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: crypto-mysql-migrator
-spec:
-  template:
-    spec:
-      containers:
-        - name: migrator
-          image: ${CRYPTO_IMAGE_REGISTRY}/crypto-mysql-migrator@${CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST}
----
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -97,8 +90,8 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: crypto-api
-  minReplicas: 3
-  maxReplicas: 6
+  minReplicas: 1
+  maxReplicas: 1
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -133,6 +126,8 @@ import os
 import sys
 from pathlib import Path
 
+import yaml
+
 args = sys.argv[1:]
 with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a", encoding="utf-8") as log:
     log.write(json.dumps(args) + "\n")
@@ -162,7 +157,14 @@ if args[:1] == ["apply"]:
     if not manifest.is_file() or "@sha256:" not in manifest.read_text(encoding="utf-8"):
         print("invalid dry-run manifest", file=sys.stderr)
         raise SystemExit(1)
-    print("dry-run accepted")
+    if "-o" in args and args[args.index("-o") + 1] == "json":
+        print(json.dumps({
+            "apiVersion": "v1",
+            "kind": "List",
+            "items": list(yaml.safe_load_all(manifest.read_text(encoding="utf-8"))),
+        }))
+    else:
+        print("dry-run accepted")
     raise SystemExit(0)
 
 print("unsupported fake kubectl invocation: " + " ".join(args), file=sys.stderr)
@@ -231,13 +233,13 @@ def _write_wrapper(tmp_path: Path, command: str, script_env: str) -> None:
     if os.name == "nt":
         wrapper = tmp_path / f"{command}.cmd"
         wrapper.write_text(
-            f'@echo off\r\npython "%{script_env}%" %*\r\n',
+            f'@echo off\r\n"%FAKE_READINESS_PYTHON%" "%{script_env}%" %*\r\n',
             encoding="utf-8",
         )
     else:
         wrapper = tmp_path / command
         wrapper.write_text(
-            f'#!/bin/sh\nexec python3 "${script_env}" "$@"\n',
+            f'#!/bin/sh\nexec "$FAKE_READINESS_PYTHON" "${script_env}" "$@"\n',
             encoding="utf-8",
         )
         wrapper.chmod(0o700)
@@ -256,6 +258,9 @@ def _run(
         "jdbc:mysql://mysql.prod.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY"
     ),
     kafka_bootstrap_servers: str = "kafka.prod.invalid:9093",
+    api_oci_overrides: dict[str, object] | None = None,
+    api_oci_receipt_present: bool = True,
+    api_oci_receipt_pin: str | None = None,
 ):
     overlay = tmp_path / "overlay"
     overlay.mkdir()
@@ -266,23 +271,41 @@ def _run(
     git_script.write_text(FAKE_GIT, encoding="utf-8")
     _write_wrapper(tmp_path, "kubectl", "FAKE_KUBECTL_SCRIPT")
     _write_wrapper(tmp_path, "git", "FAKE_GIT_SCRIPT")
+    receipt = {
+        "schema": "cryptoguard.api-oci-release.v1",
+        "status": "passed",
+        "mode": "raw-clean",
+        "releaseIndexDigest": DIGESTS["CRYPTO_API_IMAGE_DIGEST"],
+        "sourceRevision": API_SOURCE_REVISION,
+        "jarSha256": "6" * 64,
+        "archiveSha256": "7" * 64,
+        "rawScanSummarySha256": "8" * 64,
+        "rawBlockingMatches": 0,
+    } | (api_oci_overrides or {})
+    receipt_path = tmp_path / "api-oci-release.json"
+    receipt_bytes = json.dumps(receipt).encode("utf-8")
+    if api_oci_receipt_present:
+        receipt_path.write_bytes(receipt_bytes)
 
     env = os.environ.copy()
     env.update(DIGESTS)
     env.update(
         {
             "PATH": f"{tmp_path}{os.pathsep}{env['PATH']}",
+            "FAKE_READINESS_PYTHON": sys.executable,
             "CRYPTO_IMAGE_REGISTRY": "registry.prod.invalid/platform",
             "CRYPTO_GIT_REPO_URL": "https://git.prod.invalid/platform/crypto.git",
             "CRYPTO_GIT_REVISION": REVISION,
             "CRYPTO_GIT_RELEASE_REF": release_ref,
+            "CRYPTO_API_OCI_RELEASE_RECEIPT": str(receipt_path) if api_oci_receipt_present else "",
+            "CRYPTO_API_OCI_RELEASE_RECEIPT_SHA256": (
+                hashlib.sha256(receipt_bytes).hexdigest() if api_oci_receipt_pin is None else api_oci_receipt_pin
+            ),
             "MYSQL_JDBC_URL": mysql_jdbc_url,
-            "FLYWAY_URL": mysql_jdbc_url,
             "CORS_ALLOWED_ORIGINS": "https://crypto.prod.invalid",
             "COLLECTOR_CORS_ALLOWED_ORIGINS": "https://collector.prod.invalid",
             "MYSQL_USE_SSL": "true",
             "MYSQL_EGRESS_CIDR": mysql_egress_cidr,
-            "MYSQL_MIGRATION_USER": "migration_runner",
             "MYSQL_MIGRATION_DEFINER": "migration_runner@%",
             "CLICKHOUSE_HOST": "clickhouse.prod.invalid",
             "CLICKHOUSE_EGRESS_CIDR": "10.21.0.0/24",
@@ -345,11 +368,48 @@ def test_readiness_accepts_release_tag_forms_that_resolve_to_exact_commit(
     assert result.returncode == 0, result.stderr or result.stdout
     assert report["success"] is True
     assert report["inputs"]["GitRevision"] == REVISION
+    assert report["apiOciRelease"]["sourceRevision"] == API_SOURCE_REVISION
+    assert report["apiOciRelease"]["mode"] == "raw-clean"
     applications = list(output.glob("argocd-application-*.yaml"))
     assert len(applications) == 1
     application = applications[0].read_text(encoding="utf-8")
     assert f"targetRevision: {REVISION}" in application
     assert "path: deploy/releases/prod" in application
+
+
+def test_readiness_accepts_receipt_for_approved_applicability(tmp_path: Path):
+    result, report, output = _run(tmp_path, api_oci_overrides={
+        "mode": "artifact-review", "rawBlockingMatches": 12, "reviewSha256": "9" * 64,
+    })
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert report["apiOciRelease"] == {
+        "sha256": hashlib.sha256((tmp_path / "api-oci-release.json").read_bytes()).hexdigest(),
+        "releaseIndexDigest": DIGESTS["CRYPTO_API_IMAGE_DIGEST"],
+        "sourceRevision": API_SOURCE_REVISION,
+        "mode": "artifact-review",
+    }
+    assert len(list(output.glob("argocd-application-*.yaml"))) == 1
+
+
+@pytest.mark.parametrize(("inputs", "failure"), [
+    ({"api_oci_receipt_present": False}, "independently approved SHA-256"),
+    ({"api_oci_receipt_pin": ""}, "independently approved SHA-256"),
+    ({"api_oci_receipt_pin": "0" * 64}, "does not match the approved SHA-256"),
+    ({"api_oci_overrides": {"status": "pending"}}, "does not record release approval"),
+    ({"api_oci_overrides": {"releaseIndexDigest": "sha256:" + "0" * 64}}, "must match CRYPTO_API_IMAGE_DIGEST"),
+    ({"api_oci_overrides": {"mode": "artifact-review", "rawBlockingMatches": 2}}, "mode does not match"),
+])
+def test_readiness_requires_bound_api_oci_receipt(tmp_path: Path, inputs, failure):
+    result, report, output = _run(tmp_path, **inputs)
+
+    assert result.returncode != 0
+    assert report["success"] is False
+    assert report["apiOciRelease"] is None
+    assert any(failure in diagnostic for diagnostic in report["failures"])
+    assert not list(output.glob("argocd-application-*.yaml"))
+    assert not (tmp_path / "git.log").exists()
+    assert not (tmp_path / "kubectl.log").exists()
 
 
 def test_readiness_rejects_remote_tag_commit_mismatch(tmp_path: Path):
@@ -465,8 +525,8 @@ def test_readiness_rejects_missing_required_hpa(tmp_path: Path):
 
 def test_readiness_rejects_deployment_replicas_outside_hpa_bounds(tmp_path: Path):
     render = OVERLAY_RENDER.replace(
-        "name: crypto-api\nspec:\n  replicas: 3",
-        "name: crypto-api\nspec:\n  replicas: 2",
+        "name: crypto-frontend\nspec:\n  replicas: 3",
+        "name: crypto-frontend\nspec:\n  replicas: 2",
         1,
     )
     result, report, _ = _run(tmp_path, overlay_render=render)
@@ -474,6 +534,33 @@ def test_readiness_rejects_deployment_replicas_outside_hpa_bounds(tmp_path: Path
     assert result.returncode != 0
     assert report["success"] is False
     assert any("replicas must be within" in failure for failure in report["failures"])
+
+
+@pytest.mark.parametrize(
+    ("original", "changed", "message"),
+    [
+        ("    type: Recreate", "    type: RollingUpdate", "one replica and Recreate"),
+        (
+            "  replicas: 1\n  strategy:",
+            "  replicas: 2\n  strategy:",
+            "one replica and Recreate",
+        ),
+        (
+            "    name: crypto-api\n  minReplicas: 1\n  maxReplicas: 1",
+            "    name: crypto-api\n  minReplicas: 1\n  maxReplicas: 2",
+            "minReplicas and maxReplicas both equal to 1",
+        ),
+    ],
+)
+def test_readiness_rejects_overlapping_api_release(
+    tmp_path: Path, original: str, changed: str, message: str
+) -> None:
+    assert OVERLAY_RENDER.count(original) == 1
+    result, report, _ = _run(tmp_path, overlay_render=OVERLAY_RENDER.replace(original, changed))
+
+    assert result.returncode != 0
+    assert report["success"] is False
+    assert any(message in failure for failure in report["failures"])
 
 
 def test_readiness_rejects_swapped_workload_digests(tmp_path: Path):
@@ -487,6 +574,46 @@ def test_readiness_rejects_swapped_workload_digests(tmp_path: Path):
     assert result.returncode != 0
     assert report["success"] is False
     assert any("assigned immutable image" in failure for failure in report["failures"])
+
+
+def test_readiness_rejects_extra_container_with_image_as_first_field(tmp_path: Path):
+    render = OVERLAY_RENDER.replace(
+        "          name: crypto-frontend",
+        "          name: crypto-frontend\n"
+        "        - image: registry.prod.invalid/platform/unexpected:1\n"
+        "          name: unexpected",
+        1,
+    )
+    result, report, _ = _run(tmp_path, overlay_render=render)
+
+    assert result.returncode != 0
+    assert report["success"] is False
+    assert any("image set differs" in failure for failure in report["failures"])
+
+
+def test_readiness_rejects_extra_init_container_in_flow_yaml(tmp_path: Path):
+    render = OVERLAY_RENDER.replace(
+        "      containers:",
+        "      initContainers: [{name: unexpected, image: registry.prod.invalid/platform/unexpected:1}]\n"
+        "      containers:",
+        1,
+    )
+    result, report, _ = _run(tmp_path, overlay_render=render)
+
+    assert result.returncode != 0
+    assert report["success"] is False
+    assert any("image set differs" in failure for failure in report["failures"])
+
+
+def test_readiness_rejects_unresolved_template_input(tmp_path: Path):
+    render = OVERLAY_RENDER.replace(
+        "${CRYPTO_API_IMAGE_DIGEST}", "${UNRESOLVED_IMAGE_DIGEST}", 1
+    )
+    result, report, _ = _run(tmp_path, overlay_render=render)
+
+    assert result.returncode != 0
+    assert report["success"] is False
+    assert any("unresolved placeholders" in failure for failure in report["failures"])
 
 
 def _run_materialize(tmp_path: Path, *, fail_apply_number: str = ""):
@@ -509,18 +636,15 @@ def _run_materialize(tmp_path: Path, *, fail_apply_number: str = ""):
     env.update(
         {
             "PATH": f"{tmp_path}{os.pathsep}{env['PATH']}",
+            "FAKE_READINESS_PYTHON": sys.executable,
             "CRYPTO_IMAGE_REGISTRY": "registry.prod.invalid/platform",
             "MYSQL_JDBC_URL": (
-                "jdbc:mysql://mysql.prod.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY"
-            ),
-            "FLYWAY_URL": (
                 "jdbc:mysql://mysql.prod.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY"
             ),
             "CORS_ALLOWED_ORIGINS": "https://crypto.prod.invalid",
             "COLLECTOR_CORS_ALLOWED_ORIGINS": "https://collector.prod.invalid",
             "MYSQL_USE_SSL": "true",
             "MYSQL_EGRESS_CIDR": "10.20.30.0/24",
-            "MYSQL_MIGRATION_USER": "migration_runner",
             "MYSQL_MIGRATION_DEFINER": "migration_runner@%",
             "CLICKHOUSE_HOST": "clickhouse.prod.invalid",
             "CLICKHOUSE_EGRESS_CIDR": "10.21.0.0/24",

@@ -2,20 +2,24 @@ package com.crypto.api.service;
 
 import com.crypto.api.entity.AlertNotificationDelivery;
 import com.crypto.api.entity.User;
+import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.api.repository.AlertNotificationDeliveryMapper;
 import com.crypto.api.repository.UserMapper;
-import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.JsonUtil;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.transaction.PlatformTransactionManager;
+
 import java.time.LocalDateTime;
 import java.util.Map;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -134,6 +138,31 @@ class AlertNotificationDispatcherTest {
         verifyNoInteractions(client);
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = {42L, 43L})
+    void digestUsesRecipientScopedIdentityAndItsOwnScheduleWithPreSendAccounting(long recipientId) {
+        AlertNotificationDelivery task = task("EMAIL");
+        task.setNotificationType(AlertNotificationDelivery.TYPE_ALERT_DIGEST);
+        task.setIdempotencyKey("alert-digest:2026-09-11");
+        task.setUserId(recipientId);
+        when(users.selectById(recipientId)).thenReturn(User.builder()
+                .id(recipientId).tenantId(1L).username("alice").status(1).build());
+        when(mapper.selectOne(any())).thenReturn(task);
+        when(mapper.updateById(task)).thenReturn(1);
+        when(client.sendPayload(eq("EMAIL"), anyMap(), eq("alert-digest:2026-09-11:t1:u" + recipientId)))
+                .thenAnswer(call -> {
+                    assertEquals(1, task.getAttemptCount());
+                    assertNotNull(task.getClaimToken());
+                    return AlertNotificationChannelClient.DeliveryAttempt.delivered("ACCEPTED");
+                });
+
+        assertEquals("DELIVERED", dispatcher(noon.withHour(0)).dispatchDigest(task.getId()));
+
+        assertEquals(1, task.getAttemptCount());
+        assertNull(task.getClaimToken());
+        verify(client).sendPayload(eq("EMAIL"), anyMap(), eq("alert-digest:2026-09-11:t1:u" + recipientId));
+    }
+
     @Test
     void brokerFailureStaysRetryableAndDatabaseFailurePropagates() {
         AlertNotificationDelivery task = task("IN_APP_WEBSOCKET");
@@ -144,14 +173,20 @@ class AlertNotificationDispatcherTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"IN_APP_WEBSOCKET", "WEBHOOK", "EMAIL", "TELEGRAM"})
-    void tenantChangeSkipsPendingDeliveryForEveryChannel(String channel) {
+    @CsvSource({"IN_APP_WEBSOCKET, ALERT", "WEBHOOK, ALERT", "EMAIL, ALERT", "TELEGRAM, ALERT", "EMAIL, ALERT_DIGEST"})
+    void tenantChangeSkipsPendingDeliveryForEveryChannel(String channel, String type) {
         AlertNotificationDelivery task = task(channel);
+        task.setNotificationType(type);
         when(users.selectById(42L)).thenReturn(User.builder()
                 .id(42L).tenantId(2L).username("alice").status(1).build());
         when(mapper.updateById(task)).thenReturn(1);
 
-        assertEquals("SKIPPED", dispatcher(noon).deliver(task));
+        if (AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(type)) {
+            when(mapper.selectOne(any())).thenReturn(task);
+            assertEquals("SKIPPED", dispatcher(noon).dispatchDigest(task.getId()));
+        } else {
+            assertEquals("SKIPPED", dispatcher(noon).deliver(task));
+        }
         assertEquals("RECIPIENT_SCOPE_CHANGED", task.getRoutingReason());
         assertEquals(0, task.getAttemptCount());
         assertNull(task.getNextAttemptAt());

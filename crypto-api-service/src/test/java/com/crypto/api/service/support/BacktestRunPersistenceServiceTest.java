@@ -265,7 +265,7 @@ class BacktestRunPersistenceServiceTest {
     @Test
     @DisplayName("persistRun: mapper 抛出异常 → 向上传播，调用方不得返回伪完成状态")
     void persistRun_mapperThrows_exceptionPropagates() {
-        when(backtestRunMapper.insert(any())).thenThrow(new RuntimeException("DB error"));
+        when(backtestRunMapper.insert((BacktestRun) any())).thenThrow(new RuntimeException("DB error"));
 
         org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, () ->
                 service.persistRun("run-006", minimalParams(), minimalResult(), null));
@@ -273,7 +273,7 @@ class BacktestRunPersistenceServiceTest {
 
     @Test
     void persistRun_tagFailurePropagatesInsteadOfAcceptingAnIncompleteManifest() {
-        when(backtestRunTagMapper.insert(any())).thenThrow(
+        when(backtestRunTagMapper.insert((BacktestRunTag) any())).thenThrow(
                 new org.springframework.dao.DataAccessResourceFailureException("tag insert failed"));
 
         BacktestParams params = minimalParams();

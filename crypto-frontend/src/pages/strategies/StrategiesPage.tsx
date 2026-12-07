@@ -1,7 +1,7 @@
 import { CheckCircleIcon } from '@phosphor-icons/react/dist/csr/CheckCircle'
 import { PlusIcon } from '@phosphor-icons/react/dist/csr/Plus'
 import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import { COINS, marketQueries } from '@/domains/market'
@@ -13,7 +13,6 @@ import {
   STRATEGY_TYPES,
   strategyFilterOf,
   strategyMutations,
-  strategyQueries,
   strategySearchOf,
   typeOf,
   type StateFilter,
@@ -57,12 +56,11 @@ const loadFailure = (error: unknown): string =>
 type Editing = { strategy: Strategy | undefined } | undefined
 
 /**
- * Strategy configuration: the monitoring rules the Flink engine runs — which pairs, which thresholds,
+ * Strategy configuration: the monitoring rules the strategy monitor runs — which pairs, which thresholds,
  * on or off, and when each last fired. The backend returns all of them at once, so searching and
  * filtering narrow what was read. Writes are checked by the backend before they are saved.
  */
 export function StrategiesPage({ platform, address, onAddress }: StrategiesPageProps): React.JSX.Element {
-  const client = useQueryClient()
   const filter = strategyFilterOf(address)
   const strategies = useStrategies(platform)
   const watchlist = useQuery(marketQueries.watchlist(platform))
@@ -72,7 +70,7 @@ export function StrategiesPage({ platform, address, onAddress }: StrategiesPageP
   const [removing, setRemoving] = useState<Strategy | undefined>(undefined)
   const [done, setDone] = useState<string | undefined>(undefined)
   const [removeFailure, setRemoveFailure] = useState<string | undefined>(undefined)
-  const { read, denied, list } = strategies
+  const { read, denied, list, refresh, reconcile } = strategies
 
   // A refused account changes nothing: an open editor or confirmation is dropped, unsent.
   if (denied && (editing !== undefined || removing !== undefined)) {
@@ -82,9 +80,6 @@ export function StrategiesPage({ platform, address, onAddress }: StrategiesPageP
 
   const setFilter = (next: StrategyFilter): void => {
     onAddress(strategySearchOf(next))
-  }
-  const refresh = (): void => {
-    void client.invalidateQueries({ queryKey: strategyQueries.list(platform).queryKey })
   }
   const pairs = watchlist.data?.available.map((pair) => pair.symbol) ?? COINS.map((coin) => coin.symbol)
   const rows = list?.filter((strategy) => matchesFilter(strategy, filter)) ?? []
@@ -104,7 +99,7 @@ export function StrategiesPage({ platform, address, onAddress }: StrategiesPageP
       await remove.mutateAsync(strategy.id)
       setRemoving(undefined)
       setDone(`策略「${strategy.name}」已删除`)
-      refresh()
+      reconcile((current) => current.filter((each) => each.id !== strategy.id))
     } catch (error) {
       setRemoving(undefined)
       setRemoveFailure(`删除「${strategy.name}」失败：${refusalText(error)}`)
@@ -156,16 +151,18 @@ export function StrategiesPage({ platform, address, onAddress }: StrategiesPageP
           </div>
         )
       ) : (
-        <Panel title="监控策略" question={countsText} primary>
+        <Panel
+          title="监控策略"
+          question={countsText}
+          tools={
+            <Button size="sm" variant="ghost" disabled={read.isFetching} onClick={refresh}>
+              {read.isError ? '重试' : '刷新策略'}
+            </Button>
+          }
+          primary
+        >
           <div className="flex flex-col gap-4">
-            {read.isError && (
-              <Caveat>
-                最近一次刷新失败（{failureText(read.error)}），显示的是之前读到的策略。
-                <Button size="sm" variant="ghost" disabled={read.isFetching} onClick={refresh}>
-                  重试
-                </Button>
-              </Caveat>
-            )}
+            {read.isError && <Caveat>最近一次刷新失败（{failureText(read.error)}），显示的是之前读到的策略。</Caveat>}
             <section aria-label="筛选条件" className="flex flex-wrap items-end gap-3">
               <div className="w-56">
                 <TextField
@@ -213,6 +210,8 @@ export function StrategiesPage({ platform, address, onAddress }: StrategiesPageP
             <StrategyTable
               rows={rows}
               narrow={narrow}
+              evaluationTime={strategies.evaluationTime}
+              evaluationUnavailable={read.isError}
               switching={strategies.switching}
               switchFailures={strategies.switchFailures}
               empty={
@@ -247,7 +246,13 @@ export function StrategiesPage({ platform, address, onAddress }: StrategiesPageP
           onSaved={(saved, created) => {
             setEditing(undefined)
             setDone(`策略「${saved.name}」已${created ? '创建' : '保存'}`)
-            refresh()
+            if (created) {
+              refresh()
+            } else {
+              reconcile((current) =>
+                current.map((each) => (each.id === saved.id ? { ...each, evaluation: undefined } : each)),
+              )
+            }
           }}
         />
       )}

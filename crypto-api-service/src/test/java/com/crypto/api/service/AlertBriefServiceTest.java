@@ -1,11 +1,5 @@
 package com.crypto.api.service;
 
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.crypto.api.cognition.outbound.CognitionPyClient;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
@@ -14,10 +8,19 @@ import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -31,13 +34,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
 
+import static com.crypto.api.testsupport.MockitoGenericSupport.lambdaUpdateWrapperCaptor;
+import static com.crypto.api.testsupport.MockitoGenericSupport.mapCaptor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static com.crypto.api.testsupport.MockitoGenericSupport.lambdaUpdateWrapperCaptor;
-import static com.crypto.api.testsupport.MockitoGenericSupport.mapCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -78,14 +81,15 @@ class AlertBriefServiceTest {
         verifyNoInteractions(cognitionPyClient);
     }
 
-    @Test
-    void submitBriefGenerationShouldPersistMetadataBriefAndPushWebSocket() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"AVAILABLE", "EMPTY", "UNAVAILABLE", "NOT_APPLICABLE"})
+    void submitBriefGenerationShouldPersistMetadataBriefAndPushWebSocket(String historyStatus) throws Exception {
         AlertBriefService service = new AlertBriefService(
                 cognitionPyClient, alertRecordMapper, webSocketPushService, kpiEventService, Runnable::run);
         AlertRecord alert = buildAlert();
         AlertRecordPO existing = AlertRecordPO.fromDTO(alert);
         existing.setMetadata(Map.of("source", "unit"));
-        when(cognitionPyClient.generateBrief(any())).thenReturn(Map.of(
+        var response = new LinkedHashMap<String, Object>(Map.of(
                 "alertId", "alert-brief-1",
                 "symbol", "BTC-USDT",
                 "severity", "HIGH",
@@ -100,6 +104,11 @@ class AlertBriefServiceTest {
                 "recommendation", "建议人工复核，不执行交易。",
                 "isAdvisoryOnly", true,
                 "generatedAt", 1_787_000_000_000L));
+        response.put("historicalHitRateStatus", historyStatus);
+        if (!"AVAILABLE".equals(historyStatus)) {
+            response.put("historicalHitRate", null);
+        }
+        when(cognitionPyClient.generateBrief(any())).thenReturn(response);
         when(alertRecordMapper.selectById(42L)).thenReturn(existing);
         when(alertRecordMapper.update(any(), any())).thenReturn(1);
 
@@ -114,6 +123,11 @@ class AlertBriefServiceTest {
         verify(webSocketPushService).pushAlertBrief(eq(7L), eq(alert.getUserId()), briefCaptor.capture());
         assertEquals("alert-brief-1", briefCaptor.getValue().get("alertId"));
         assertEquals(true, briefCaptor.getValue().get("isAdvisoryOnly"));
+        assertEquals(historyStatus, briefCaptor.getValue().get("historicalHitRateStatus"));
+        assertEquals(response.get("historicalHitRate"), briefCaptor.getValue().get("historicalHitRate"));
+        assertTrue(updateCaptor.getValue().getParamNameValuePairs().values().stream()
+                .anyMatch(value -> value instanceof Map<?, ?> metadata
+                        && briefCaptor.getValue().equals(metadata.get("brief"))));
     }
 
     @Test
@@ -123,7 +137,9 @@ class AlertBriefServiceTest {
                 cognitionPyClient, alertRecordMapper, webSocketPushService, kpiEventService, Runnable::run);
         AlertRecord alert = buildAlert();
         when(cognitionPyClient.generateBrief(any())).thenReturn(Map.of("alertId", "alert-brief-1", "summary", "s"));
-        when(alertRecordMapper.selectById(alert.getId())).thenReturn(AlertRecordPO.fromDTO(alert));
+        AlertRecordPO persisted = AlertRecordPO.fromDTO(alert);
+        persisted.setTenantId(31L);
+        when(alertRecordMapper.selectById(alert.getId())).thenReturn(persisted);
         when(alertRecordMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
         org.mockito.Mockito.doThrow(new IllegalStateException("alert_brief_broker_publish_failed"))
                 .when(webSocketPushService).pushAlertBrief(any(), any(), any());
@@ -131,7 +147,7 @@ class AlertBriefServiceTest {
         service.submitBriefGeneration(alert);
 
         verify(alertRecordMapper).update(org.mockito.ArgumentMatchers.isNull(), any());
-        verify(kpiEventService).recordEvent(any(), any(), any(), any(), any(), any());
+        verify(kpiEventService).recordEvent(any(), any(), any(), any(), any(), any(), eq(31L));
     }
 
     @Test
@@ -281,7 +297,8 @@ class AlertBriefServiceTest {
                 org.mockito.ArgumentMatchers.eq("BTC-USDT"),
                 org.mockito.ArgumentMatchers.isNull(),
                 org.mockito.ArgumentMatchers.eq(1_787_000_000_000L),
-                extraCaptor.capture()
+                extraCaptor.capture(),
+                eq(7L)
         );
         assertEquals(2, extraCaptor.getValue().get("evidenceRefCount"));
         assertEquals(1L, extraCaptor.getValue().get("provenanceWarningCount"));
@@ -324,7 +341,7 @@ class AlertBriefServiceTest {
                 org.mockito.ArgumentMatchers.eq("BTC-USDT"),
                 org.mockito.ArgumentMatchers.isNull(),
                 org.mockito.ArgumentMatchers.eq(1_787_000_000_000L),
-                extraCaptor.capture());
+                extraCaptor.capture(), eq(7L));
         assertEquals(false, extraCaptor.getValue().get("grounded"));
         assertEquals(0, extraCaptor.getValue().get("evidenceCount"));
         assertEquals("project_evidence_unavailable", extraCaptor.getValue().get("dataMissingReason"));
@@ -373,7 +390,8 @@ class AlertBriefServiceTest {
                 org.mockito.ArgumentMatchers.eq("BTC-USDT"),
                 org.mockito.ArgumentMatchers.isNull(),
                 org.mockito.ArgumentMatchers.eq(1_787_000_000_000L),
-                any()
+                any(),
+                eq(7L)
         );
     }
 

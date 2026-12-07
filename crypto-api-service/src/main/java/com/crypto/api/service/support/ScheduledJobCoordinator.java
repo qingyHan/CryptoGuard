@@ -8,6 +8,11 @@ package com.crypto.api.service.support;
  */
 public interface ScheduledJobCoordinator {
 
+    /** 可公开的协调失败原因，不携带底层异常消息或实现类型。 */
+    enum FailureReason {
+        REDIS_UNAVAILABLE, LOCK_RENEWAL_FAILED, MONITOR_READ_FAILED
+    }
+
     /**
      * Runs the given action only when the same job is not already active.
      *

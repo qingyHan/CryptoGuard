@@ -1,0 +1,14 @@
+{
+  "onchain": {
+    "events": [{"symbol": "BTC-USDT", "tx_hash": "tx-1", "from_addr": "from-1", "to_addr": "to-1", "value_usd": 0.0, "event_time": "2026-09-17T00:00:00", "asset": "BTC", "direction": "INFLOW", "confidence": 0.9, "source": "chain-fixture"}],
+    "count": 1,
+    "source": "clickhouse/dwd_onchain_transfer_norm",
+    "provenance": "DERIVED"
+  },
+  "suspect": {
+    "events": [{"event_id": "suspect-1", "symbol": "BTC-USDT", "event_time": "2026-09-17T00:00:00", "source": "binance", "source_median": 100.0, "consensus_median": 100.0, "deviation": 0.0, "stddev": 0.0, "deviation_sigma": 0.0, "cause": "cross_disagree"}],
+    "count": 1,
+    "source": "clickhouse/ads_dq_suspect_events",
+    "provenance": "DERIVED"
+  }
+}

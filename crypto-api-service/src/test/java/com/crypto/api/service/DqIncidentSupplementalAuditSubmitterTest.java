@@ -3,6 +3,8 @@ package com.crypto.api.service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
@@ -23,6 +25,31 @@ import static org.mockito.Mockito.when;
 class DqIncidentSupplementalAuditSubmitterTest {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void expiredAuditContextOnlySuppliesADeletedRecordNotAnExplicitRelease(boolean recordPresent) {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        var lists = listOperations();
+        when(redis.opsForList()).thenReturn(lists);
+        var submitter = new DqIncidentSupplementalAuditSubmitter(new DqIncidentAuditHistoryStore(redis));
+        long now = System.currentTimeMillis();
+        var previous = manualOverride(true, now - 60_000L, now - 1L);
+        var absentOrReleased = DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("released-or-absent");
+        var result = submitter.submitManualOverrideExpiryAuditIfNeeded("audit", 50, previous, absentOrReleased, recordPresent);
+        if (recordPresent) {
+            assertFalse(result.required());
+            verify(lists, never()).leftPush(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+        } else {
+            assertTrue(result.required());
+            assertTrue(result.persisted());
+            verify(lists).leftPush(eq("audit"), org.mockito.ArgumentMatchers.argThat(jsonMatches(payload ->
+                    "MANUAL_EXPIRED".equals(payload.get("changeType")) && Boolean.FALSE.equals(payload.get("active"))
+                            && "ops-amy".equals(payload.get("operator")) && "INC-42".equals(payload.get("ticketId")))));
+        }
+        assertFalse(submitter.submitManualOverrideExpiryAuditIfNeeded("audit", 50,
+                manualOverride(true, now, now + 60_000L), absentOrReleased, false).required());
+    }
 
     @Test
     void lifecycleAuditShouldPersistOnlyWhenLifecycleEvidenceChanges() {
@@ -118,7 +145,8 @@ class DqIncidentSupplementalAuditSubmitterTest {
                 "monitor:dq:remediation:manual:audit",
                 50,
                 previous,
-                expired);
+                expired,
+                true);
 
         assertTrue(result.required());
         assertTrue(result.persisted());

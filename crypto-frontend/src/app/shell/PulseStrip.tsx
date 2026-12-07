@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 
-import { alertQueries } from '@/domains/alerts'
+import { unreadAlertCountQuery } from '@/domains/alerts'
 import { quoteReferenceLabel, useFusedQuote, type FusedQuote } from '@/domains/market'
 import { useNow } from '@/shared/lib/clock'
 import { formatAge, formatNumber } from '@/shared/lib/format'
@@ -123,7 +123,7 @@ export function PulseStrip({ platform }: { platform: Platform }): React.JSX.Elem
   const realtime = useRealtimeStatus(useRealtimeHub())
   const { status, lastMessageAt } = realtime
   const now = useNow()
-  const unread = useQuery(alertQueries.unreadCount(platform))
+  const unread = useQuery(unreadAlertCountQuery(platform))
   const health = useSystemHealth(platform, realtime)
   const live = status === 'live'
 

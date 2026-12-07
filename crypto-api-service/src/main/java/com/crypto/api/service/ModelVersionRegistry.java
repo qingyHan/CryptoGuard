@@ -1,17 +1,22 @@
 package com.crypto.api.service;
 
-import com.crypto.api.exception.BizCode;
-import com.crypto.api.exception.BusinessException;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.config.ModelTimeframes;
+import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.entity.ModelRegistryAudit;
 import com.crypto.api.entity.ModelRegistryEntryEntity;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.ModelRegistryAuditMapper;
 import com.crypto.api.repository.ModelRegistryEntryMapper;
+import com.crypto.common.analytics.TechnicalFeatureSnapshotFactory;
 import com.crypto.common.utils.DateTimeUtil;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,7 +27,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * 统一管理模型信号持久化所需的模型版本、特征版本与物理产物生命周期。
@@ -31,7 +35,6 @@ import java.util.regex.Pattern;
 @Service
 public class ModelVersionRegistry {
 
-    private static final Pattern SAFE_TIMEFRAME = Pattern.compile("^[0-9]+[mhd]$");
     private static final String PHYSICAL_REGISTRY_READ_FAILED_REASON = "physicalRegistry.readFailed";
     private static final Set<String> REGISTRATION_STATUSES = Set.of("REGISTERED", "TRAINED", "CANDIDATE");
     private static final Set<String> APPROVABLE_STATUSES = Set.of("CANDIDATE");
@@ -68,15 +71,9 @@ public class ModelVersionRegistry {
     }
 
     public String featureVersion(String timeframe) {
-        String base = featureVersion();
         String safeTimeframe = timeframe == null || timeframe.isBlank() ? "1m" : timeframe.trim();
-        if ("1m".equalsIgnoreCase(safeTimeframe)) {
-            return base;
-        }
-        if (base.contains("-1m-")) {
-            return base.replace("-1m-", "-" + safeTimeframe + "-");
-        }
-        return base + "." + safeTimeframe;
+        return TechnicalFeatureSnapshotFactory.featureVersion(featureVersion(), safeTimeframe.toLowerCase(Locale.ROOT),
+                properties.getFeatureLookbackBars());
     }
 
     public String modelVersion(String modelName) {
@@ -196,14 +193,12 @@ public class ModelVersionRegistry {
             reasons.add("featureVersion=blank");
         }
 
-        List<String> timeframes = featureTimeframes();
-        if (timeframes.isEmpty()) {
+        ModelTimeframes.PublicationSelection publication = ModelTimeframes.forPublication(properties.getFeatureTimeframes());
+        if (publication.timeframes().isEmpty()) {
             reasons.add("featureTimeframes=empty");
         }
-        for (String timeframe : timeframes) {
-            if (!SAFE_TIMEFRAME.matcher(timeframe).matches()) {
-                reasons.add("featureTimeframe.invalid=" + timeframe);
-            }
+        for (String timeframe : publication.invalid()) {
+            reasons.add("featureTimeframe.invalid=" + timeframe);
         }
         if (same(properties.getBaselineModelName(), properties.getCanaryModelName())) {
             reasons.add("modelName.duplicate=baseline,canary");
@@ -224,21 +219,9 @@ public class ModelVersionRegistry {
                 ready,
                 ready ? "PASS" : "FAIL",
                 featureVersion,
-                timeframes,
+                publication.timeframes(),
                 models,
                 reasons);
-    }
-
-    public List<String> featureTimeframes() {
-        List<String> configured = properties.getFeatureTimeframes();
-        if (configured == null || configured.isEmpty()) {
-            return List.of("1m");
-        }
-        return configured.stream()
-                .filter(value -> value != null && !value.isBlank())
-                .map(String::trim)
-                .distinct()
-                .toList();
     }
 
     public PhysicalRegistrySnapshot physicalRegistrySnapshot(int auditLimit) {
@@ -251,6 +234,7 @@ public class ModelVersionRegistry {
                     "CONFIG_ONLY",
                     configPhysicalEntries(),
                     List.of(),
+                    AuditHistory.Status.NOT_APPLICABLE,
                     List.of("physical-registry-mapper-unavailable"),
                     evaluatedAt);
         }
@@ -260,7 +244,7 @@ public class ModelVersionRegistry {
             List<PhysicalModelRegistryEntry> entries = rows.stream()
                     .map(this::toPhysicalEntry)
                     .toList();
-            List<ModelRegistryAuditRecord> audits = recentAudits(auditLimit);
+            AuditHistory<ModelRegistryAuditRecord> audits = recentAudits(auditLimit);
             List<String> reasons = new ArrayList<>();
             if (!isBlank(physicalRead.failureReason())) {
                 reasons.add(physicalRead.failureReason());
@@ -272,7 +256,8 @@ public class ModelVersionRegistry {
                     ready,
                     ready ? "PASS" : "FAIL",
                     entries,
-                    audits,
+                    audits.items(),
+                    audits.status(),
                     reasons,
                     evaluatedAt);
         } catch (Exception ex) {
@@ -284,6 +269,7 @@ public class ModelVersionRegistry {
                     "CONFIG_FALLBACK",
                     configPhysicalEntries(),
                     List.of(),
+                    AuditHistory.Status.UNAVAILABLE,
                     List.of(PHYSICAL_REGISTRY_READ_FAILED_REASON),
                     evaluatedAt);
         }
@@ -416,22 +402,6 @@ public class ModelVersionRegistry {
                 safe.reason(),
                 safe.operator(),
                 now);
-    }
-
-    /** 只允许热加载已经完成审批并处于 ACTIVE 状态的不可变制品。 */
-    public PhysicalModelRegistryEntry requireActiveArtifact(String artifactUri) {
-        ensurePhysicalRegistryAvailable();
-        String safeUri = required(artifactUri, "artifactUri");
-        ModelRegistryEntryEntity entry = registryEntryMapper.selectOne(
-                new QueryWrapper<ModelRegistryEntryEntity>()
-                        .eq("artifact_uri", safeUri)
-                        .eq("status", "ACTIVE")
-                        .orderByDesc("promoted_at")
-                        .last("LIMIT 1"));
-        if (entry == null) {
-            throw new IllegalStateException("model artifact is not ACTIVE in the physical registry");
-        }
-        return toPhysicalEntry(entry);
     }
 
     private ModelRegistryRegistration sanitizeRegistration(ModelRegistryRegistration registration) {
@@ -722,9 +692,9 @@ public class ModelVersionRegistry {
                 entry.getUpdatedAt());
     }
 
-    private List<ModelRegistryAuditRecord> recentAudits(int limit) {
+    private AuditHistory<ModelRegistryAuditRecord> recentAudits(int limit) {
         if (registryAuditMapper == null) {
-            return List.of();
+            return AuditHistory.unavailable();
         }
         int safeLimit = Math.max(1, Math.min(limit <= 0 ? 20 : limit, 100));
         try {
@@ -733,9 +703,9 @@ public class ModelVersionRegistry {
                             .orderByDesc("created_at")
                             .last("LIMIT " + safeLimit));
             if (rows == null) {
-                return List.of();
+                return AuditHistory.unavailable();
             }
-            return rows.stream()
+            return AuditHistory.observed(rows.stream()
                     .map(row -> new ModelRegistryAuditRecord(
                             row.getModelName(),
                             row.getModelVersion(),
@@ -746,10 +716,10 @@ public class ModelVersionRegistry {
                             row.getReason(),
                             row.getOperator(),
                             row.getCreatedAt()))
-                    .toList();
-        } catch (Exception ex) {
-            log.warn("Read model registry audits failed: {}", ex.getMessage());
-            return List.of();
+                    .toList());
+        } catch (DataAccessException ex) {
+            log.warn("Read model registry audits failed: type={}", ex.getClass().getSimpleName());
+            return AuditHistory.unavailable();
         }
     }
 
@@ -904,6 +874,7 @@ public class ModelVersionRegistry {
             String status,
             List<PhysicalModelRegistryEntry> entries,
             List<ModelRegistryAuditRecord> audits,
+            AuditHistory.Status auditStatus,
             List<String> reasons,
             long evaluatedAt
     ) {}

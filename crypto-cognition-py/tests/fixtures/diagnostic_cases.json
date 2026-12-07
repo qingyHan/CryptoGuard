@@ -1,0 +1,451 @@
+[
+  {
+    "id": "dq-empty",
+    "kind": "dq",
+    "input": {
+      "symbol": "BTC-USDT",
+      "source": "OKX",
+      "eventTime": 1710000000000,
+      "totalCount": 0,
+      "clockSkewCount": 0,
+      "latencySpikeCount": 0,
+      "seqGapCount": 0,
+      "lowDqScoreCount": 0,
+      "invalidPayloadCount": 0,
+      "unknownReasonCount": 0,
+      "avgDqScore": 0.0
+    },
+    "expected": {
+      "cause": "unknown",
+      "confidence": 0.0,
+      "suggestedAction": "ignore"
+    }
+  },
+  {
+    "id": "dq-unknown-only",
+    "kind": "dq",
+    "input": {
+      "symbol": "BTC-USDT",
+      "source": "OKX",
+      "eventTime": 1710000000000,
+      "totalCount": 10,
+      "clockSkewCount": 0,
+      "latencySpikeCount": 0,
+      "seqGapCount": 0,
+      "lowDqScoreCount": 0,
+      "invalidPayloadCount": 0,
+      "unknownReasonCount": 10,
+      "avgDqScore": 0.0
+    },
+    "expected": {
+      "cause": "unknown",
+      "confidence": 0.0,
+      "suggestedAction": "ignore"
+    }
+  },
+  {
+    "id": "dq-invalid",
+    "kind": "dq",
+    "input": {
+      "symbol": "BTC-USDT",
+      "source": "OKX",
+      "eventTime": 1710000000000,
+      "totalCount": 3,
+      "clockSkewCount": 0,
+      "latencySpikeCount": 0,
+      "seqGapCount": 0,
+      "lowDqScoreCount": 0,
+      "invalidPayloadCount": 3,
+      "unknownReasonCount": 0,
+      "avgDqScore": 0.0
+    },
+    "expected": {
+      "cause": "invalid_payload",
+      "confidence": 0.95,
+      "suggestedAction": "quarantine"
+    }
+  },
+  {
+    "id": "dq-low-score",
+    "kind": "dq",
+    "input": {
+      "symbol": "BTC-USDT",
+      "source": "OKX",
+      "eventTime": 1710000000000,
+      "totalCount": 2,
+      "clockSkewCount": 0,
+      "latencySpikeCount": 0,
+      "seqGapCount": 0,
+      "lowDqScoreCount": 2,
+      "invalidPayloadCount": 0,
+      "unknownReasonCount": 0,
+      "avgDqScore": 0.0
+    },
+    "expected": {
+      "cause": "low_dq_score",
+      "confidence": 0.85,
+      "suggestedAction": "quarantine"
+    }
+  },
+  {
+    "id": "dq-clock",
+    "kind": "dq",
+    "input": {
+      "symbol": "BTC-USDT",
+      "source": "OKX",
+      "eventTime": 1710000000000,
+      "totalCount": 8,
+      "clockSkewCount": 5,
+      "latencySpikeCount": 2,
+      "seqGapCount": 1,
+      "lowDqScoreCount": 0,
+      "invalidPayloadCount": 0,
+      "unknownReasonCount": 0,
+      "avgDqScore": 0.0
+    },
+    "expected": {
+      "cause": "clock_skew",
+      "confidence": 0.9,
+      "suggestedAction": "throttle"
+    }
+  },
+  {
+    "id": "dq-latency",
+    "kind": "dq",
+    "input": {
+      "symbol": "BTC-USDT",
+      "source": "OKX",
+      "eventTime": 1710000000000,
+      "totalCount": 11,
+      "clockSkewCount": 2,
+      "latencySpikeCount": 6,
+      "seqGapCount": 3,
+      "lowDqScoreCount": 0,
+      "invalidPayloadCount": 0,
+      "unknownReasonCount": 0,
+      "avgDqScore": 0.0
+    },
+    "expected": {
+      "cause": "latency_spike",
+      "confidence": 0.85,
+      "suggestedAction": "warn"
+    }
+  },
+  {
+    "id": "dq-gap",
+    "kind": "dq",
+    "input": {
+      "symbol": "BTC-USDT",
+      "source": "OKX",
+      "eventTime": 1710000000000,
+      "totalCount": 6,
+      "clockSkewCount": 1,
+      "latencySpikeCount": 1,
+      "seqGapCount": 4,
+      "lowDqScoreCount": 0,
+      "invalidPayloadCount": 0,
+      "unknownReasonCount": 0,
+      "avgDqScore": 0.0
+    },
+    "expected": {
+      "cause": "seq_gap",
+      "confidence": 0.8,
+      "suggestedAction": "quarantine"
+    }
+  },
+  {
+    "id": "dq-tie",
+    "kind": "dq",
+    "input": {
+      "symbol": "BTC-USDT",
+      "source": "OKX",
+      "eventTime": 1710000000000,
+      "totalCount": 6,
+      "clockSkewCount": 3,
+      "latencySpikeCount": 3,
+      "seqGapCount": 0,
+      "lowDqScoreCount": 0,
+      "invalidPayloadCount": 0,
+      "unknownReasonCount": 0,
+      "avgDqScore": 0.0
+    },
+    "expected": {
+      "cause": "clock_skew",
+      "confidence": 0.9,
+      "suggestedAction": "throttle"
+    }
+  },
+  {
+    "id": "dq-priority-tie",
+    "kind": "dq",
+    "input": {
+      "symbol": "BTC-USDT",
+      "source": "OKX",
+      "eventTime": 1710000000000,
+      "totalCount": 2,
+      "clockSkewCount": 1,
+      "latencySpikeCount": 0,
+      "seqGapCount": 0,
+      "lowDqScoreCount": 0,
+      "invalidPayloadCount": 1,
+      "unknownReasonCount": 0,
+      "avgDqScore": 0.0
+    },
+    "expected": {
+      "cause": "invalid_payload",
+      "confidence": 0.95,
+      "suggestedAction": "quarantine"
+    }
+  },
+  {
+    "id": "dq-dominant",
+    "kind": "dq",
+    "input": {
+      "symbol": "BTC-USDT",
+      "source": "OKX",
+      "eventTime": 1710000000000,
+      "totalCount": 11,
+      "clockSkewCount": 0,
+      "latencySpikeCount": 0,
+      "seqGapCount": 0,
+      "lowDqScoreCount": 6,
+      "invalidPayloadCount": 5,
+      "unknownReasonCount": 0,
+      "avgDqScore": 0.0
+    },
+    "expected": {
+      "cause": "low_dq_score",
+      "confidence": 0.85,
+      "suggestedAction": "quarantine"
+    }
+  },
+  {
+    "id": "dq-dominant-large",
+    "kind": "dq",
+    "input": {
+      "symbol": "BTC-USDT",
+      "source": "OKX",
+      "eventTime": 1710000000000,
+      "totalCount": 100,
+      "clockSkewCount": 0,
+      "latencySpikeCount": 0,
+      "seqGapCount": 0,
+      "lowDqScoreCount": 99,
+      "invalidPayloadCount": 1,
+      "unknownReasonCount": 0,
+      "avgDqScore": 0.0
+    },
+    "expected": {
+      "cause": "low_dq_score",
+      "confidence": 0.85,
+      "suggestedAction": "quarantine"
+    }
+  },
+  {
+    "id": "ops-empty",
+    "kind": "ops",
+    "input": {
+      "serviceName": "crypto-api-service",
+      "errorMessage": "",
+      "stackTrace": "",
+      "cpuUsage": 0,
+      "physicalMemoryUsage": 0,
+      "jvmHeapUsage": 0,
+      "runtimeEvidence": {
+        "source": "test-runtime",
+        "provenance": "OBSERVED",
+        "observedAt": 1710000000000,
+        "serviceName": "crypto-api-service",
+        "schemaVersion": "ops-runtime-evidence-v2"
+      }
+    },
+    "expected": {
+      "confidence": 0.0,
+      "suggestedAction": "COLLECT_EVIDENCE"
+    }
+  },
+  {
+    "id": "ops-ordinary-error",
+    "kind": "ops",
+    "input": {
+      "serviceName": "crypto-api-service",
+      "errorMessage": "connection refused",
+      "stackTrace": "",
+      "cpuUsage": 0,
+      "physicalMemoryUsage": 0,
+      "jvmHeapUsage": 0,
+      "runtimeEvidence": {
+        "source": "test-runtime",
+        "provenance": "OBSERVED",
+        "observedAt": 1710000000000,
+        "serviceName": "crypto-api-service",
+        "schemaVersion": "ops-runtime-evidence-v2"
+      }
+    },
+    "expected": {
+      "confidence": 0.5,
+      "suggestedAction": "MANUAL_CHECK"
+    }
+  },
+  {
+    "id": "ops-oom",
+    "kind": "ops",
+    "input": {
+      "serviceName": "crypto-api-service",
+      "errorMessage": "OutOfMemoryError",
+      "stackTrace": "",
+      "cpuUsage": 0,
+      "physicalMemoryUsage": 0,
+      "jvmHeapUsage": 0,
+      "runtimeEvidence": {
+        "source": "test-runtime",
+        "provenance": "OBSERVED",
+        "observedAt": 1710000000000,
+        "serviceName": "crypto-api-service",
+        "schemaVersion": "ops-runtime-evidence-v2"
+      }
+    },
+    "expected": {
+      "confidence": 0.85,
+      "suggestedAction": "CAPTURE_HEAP_DUMP"
+    }
+  },
+  {
+    "id": "ops-timeout",
+    "kind": "ops",
+    "input": {
+      "serviceName": "crypto-api-service",
+      "errorMessage": "timeout",
+      "stackTrace": "",
+      "cpuUsage": 0,
+      "physicalMemoryUsage": 0,
+      "jvmHeapUsage": 0,
+      "runtimeEvidence": {
+        "source": "test-runtime",
+        "provenance": "OBSERVED",
+        "observedAt": 1710000000000,
+        "serviceName": "crypto-api-service",
+        "schemaVersion": "ops-runtime-evidence-v2"
+      }
+    },
+    "expected": {
+      "confidence": 0.75,
+      "suggestedAction": "LIMIT_TRAFFIC_AND_INSPECT"
+    }
+  },
+  {
+    "id": "ops-cpu-boundary",
+    "kind": "ops",
+    "input": {
+      "serviceName": "crypto-api-service",
+      "errorMessage": "",
+      "stackTrace": "",
+      "cpuUsage": 90,
+      "physicalMemoryUsage": 0,
+      "jvmHeapUsage": 0,
+      "runtimeEvidence": {
+        "source": "test-runtime",
+        "provenance": "OBSERVED",
+        "observedAt": 1710000000000,
+        "serviceName": "crypto-api-service",
+        "schemaVersion": "ops-runtime-evidence-v2"
+      }
+    },
+    "expected": {
+      "confidence": 0.75,
+      "suggestedAction": "LIMIT_TRAFFIC_AND_INSPECT"
+    }
+  },
+  {
+    "id": "ops-heap-boundary",
+    "kind": "ops",
+    "input": {
+      "serviceName": "crypto-api-service",
+      "errorMessage": "",
+      "stackTrace": "",
+      "cpuUsage": 0,
+      "physicalMemoryUsage": 0,
+      "jvmHeapUsage": 90,
+      "runtimeEvidence": {
+        "source": "test-runtime",
+        "provenance": "OBSERVED",
+        "observedAt": 1710000000000,
+        "serviceName": "crypto-api-service",
+        "schemaVersion": "ops-runtime-evidence-v2"
+      }
+    },
+    "expected": {
+      "confidence": 0.85,
+      "suggestedAction": "CAPTURE_HEAP_DUMP"
+    }
+  },
+  {
+    "id": "ops-physical-boundary",
+    "kind": "ops",
+    "input": {
+      "serviceName": "crypto-api-service",
+      "errorMessage": "",
+      "stackTrace": "",
+      "cpuUsage": 0,
+      "physicalMemoryUsage": 90,
+      "jvmHeapUsage": 0,
+      "runtimeEvidence": {
+        "source": "test-runtime",
+        "provenance": "OBSERVED",
+        "observedAt": 1710000000000,
+        "serviceName": "crypto-api-service",
+        "schemaVersion": "ops-runtime-evidence-v2"
+      }
+    },
+    "expected": {
+      "confidence": 0.8,
+      "suggestedAction": "CAPTURE_RUNTIME_EVIDENCE"
+    }
+  },
+  {
+    "id": "ops-below-boundaries",
+    "kind": "ops",
+    "input": {
+      "serviceName": "crypto-api-service",
+      "errorMessage": "",
+      "stackTrace": "",
+      "cpuUsage": 89.9,
+      "physicalMemoryUsage": 89.9,
+      "jvmHeapUsage": 89.9,
+      "runtimeEvidence": {
+        "source": "test-runtime",
+        "provenance": "OBSERVED",
+        "observedAt": 1710000000000,
+        "serviceName": "crypto-api-service",
+        "schemaVersion": "ops-runtime-evidence-v2"
+      }
+    },
+    "expected": {
+      "confidence": 0.0,
+      "suggestedAction": "COLLECT_EVIDENCE"
+    }
+  },
+  {
+    "id": "ops-priority",
+    "kind": "ops",
+    "input": {
+      "serviceName": "crypto-api-service",
+      "errorMessage": "timeout",
+      "stackTrace": "",
+      "cpuUsage": 100,
+      "physicalMemoryUsage": 100,
+      "jvmHeapUsage": 100,
+      "runtimeEvidence": {
+        "source": "test-runtime",
+        "provenance": "OBSERVED",
+        "observedAt": 1710000000000,
+        "serviceName": "crypto-api-service",
+        "schemaVersion": "ops-runtime-evidence-v2"
+      }
+    },
+    "expected": {
+      "confidence": 0.85,
+      "suggestedAction": "CAPTURE_HEAP_DUMP"
+    }
+  }
+]

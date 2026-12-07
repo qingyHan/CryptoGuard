@@ -357,6 +357,13 @@ export function findTestTamperingViolations(path: string, content: string): Viol
   const callbackParameters = (call: Node): { fn: Node; index: number; kind: Kind }[] => {
     const { root, properties } = chainOf(call['callee'])
     if (root === undefined || (!vitestRoots.has(root) && !playwrightRoots.has(root))) return []
+    // each/for 的第一阶段只接收参数表；第二阶段的测试回调仍照常检查。
+    if (
+      vitestRoots.has(root) &&
+      ['each', 'for'].includes(properties.at(-1) ?? '') &&
+      nodeType(unwrap(call['callee'])) === 'MemberExpression'
+    )
+      return []
     const fns = callArguments(call)
       .map(callback)
       .filter((fn): fn is Node => fn !== undefined)

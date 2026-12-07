@@ -4,13 +4,18 @@ import com.crypto.cognition.logging.DecisionPrincipal;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.testsupport.MockitoGenericSupport;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 
+import java.sql.ResultSet;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +57,16 @@ class MonthlyReviewServiceTest {
                 objectMapper,
                 outcomeRecorder
         );
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1999, 1", "2201, 1", "2026, 0", "2026, 13"})
+    void invalidReportPeriodFailsBeforeReadingData(int year, int month) {
+        var principal = new DecisionPrincipal(TENANT_ID, 42L);
+
+        assertThrows(InvalidRequestParameterException.class,
+                () -> monthlyReviewService.generateMonthlyReport(principal, year, month));
+        verifyNoInteractions(mysqlJdbcTemplate, clickHouseJdbcTemplate, sidecarGateway, outcomeRecorder);
     }
 
     @Test
@@ -113,7 +128,8 @@ class MonthlyReviewServiceTest {
                 eq("/api/cognition/review/monthly"),
                 any(),
                 eq(MonthlyReviewService.MonthlyReviewResponseDto.class)))
-                .thenThrow(new RuntimeException("Sidecar unavailable"));
+                .thenThrow(new CognitionSidecarGateway.SidecarCallException(
+                        "/api/cognition/review/monthly", 503, "Sidecar unavailable", null));
 
         // 模拟 ClickHouse 全局建议接受率
         when(clickHouseJdbcTemplate.query(
@@ -172,6 +188,65 @@ class MonthlyReviewServiceTest {
         assertTrue(report.contains("全局建议接受率**: `不可用（NO_SAMPLE）`"));
         assertTrue(report.contains("不是个人胜率、收益率或认知评分"));
         assertFalse(report.contains("75.00%"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "SIDECAR, '# ⚠️ 月度认知复盘与诊断报告 (生成降级)', SIDECAR, NONE",
+        "DETERMINISTIC_FALLBACK, '# 改用模板', DETERMINISTIC_FALLBACK, CALL_FAILED",
+        ", '# 旧侧车正文', DETERMINISTIC_FALLBACK, INVALID_RESPONSE",
+        "FAILED, '# 无效路径正文', DETERMINISTIC_FALLBACK, INVALID_RESPONSE"
+    })
+    void recordsStructuredSidecarOutcome(String path, String markdown,
+            CognitionSidecarOutcomeRecorder.ExecutionPath expectedPath,
+            CognitionSidecarOutcomeRecorder.Reason expectedReason) {
+        long userId = 42L;
+        when(sidecarGateway.isEnabled()).thenReturn(true);
+        when(sidecarGateway.post(eq("/api/cognition/review/monthly"), any(),
+                eq(MonthlyReviewService.MonthlyReviewResponseDto.class)))
+                .thenReturn(new MonthlyReviewService.MonthlyReviewResponseDto(markdown, path));
+        stubHistory(userId, List.of());
+
+        String report = monthlyReviewService.generateMonthlyReport(new DecisionPrincipal(TENANT_ID, userId), 2026, 5);
+
+        if (expectedReason == CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE) {
+            assertTrue(report.contains("用户 ID**: `42`"));
+        } else {
+            assertEquals(markdown, report);
+        }
+        verify(outcomeRecorder).record(CognitionSidecarOutcomeRecorder.Capability.MONTHLY_REVIEW,
+                expectedPath, expectedReason);
+        verifyNoMoreInteractions(outcomeRecorder);
+    }
+
+    @Test
+    void sendsJournalDateTimeAsUtcAtTheEndOfTheSelectedMonth() throws Exception {
+        long userId = 42L;
+        var row = mock(ResultSet.class);
+        var eventTime = JUNE_START.minusSeconds(1);
+        when(row.getObject("created_at", LocalDateTime.class)).thenReturn(eventTime);
+        when(row.getString("action_type")).thenReturn("SIGNAL_VERDICT");
+        when(mysqlJdbcTemplate.query(
+                contains("WHERE tenant_id = ? AND user_id = ?"),
+                MockitoGenericSupport.<Map<String, Object>>anyRowMapper(),
+                eq(TENANT_ID), eq(userId), eq(MAY_START), eq(JUNE_START)
+        )).thenAnswer(invocation -> {
+            RowMapper<Map<String, Object>> mapping = invocation.getArgument(1);
+            return List.of(mapping.mapRow(row, 0));
+        });
+        when(sidecarGateway.isEnabled()).thenReturn(true);
+        when(sidecarGateway.post(eq("/api/cognition/review/monthly"), any(),
+                eq(MonthlyReviewService.MonthlyReviewResponseDto.class)))
+                .thenReturn(new MonthlyReviewService.MonthlyReviewResponseDto("复盘", "SIDECAR"));
+
+        monthlyReviewService.generateMonthlyReport(new DecisionPrincipal(TENANT_ID, userId), 2026, 5);
+
+        var request = ArgumentCaptor.forClass(MonthlyReviewService.MonthlyReviewRequestDto.class);
+        verify(sidecarGateway).post(eq("/api/cognition/review/monthly"), request.capture(),
+                eq(MonthlyReviewService.MonthlyReviewResponseDto.class));
+        var history = objectMapper.readTree(request.getValue().getDecisionHistoryJson());
+        assertEquals(1, history.size());
+        assertEquals("2026-05-31T23:59:59Z", history.get(0).path("createdAt").asText());
     }
 
     @Test

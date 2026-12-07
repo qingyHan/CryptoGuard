@@ -1,7 +1,8 @@
 package com.crypto.api.service.support;
 
-import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.dto.BacktestParams;
+import com.crypto.api.dto.BacktestResult;
+
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -43,10 +44,13 @@ public class PaperTradingSnapshot {
     private Boolean accepted;
     /** 调试沿用 DUPLICATE / STALE；实时原因以 feedProgress 为准，无新 Bar 兼容返回 DUPLICATE。 */
     private String rejectReason;
-    /** 账户的交易参数（FR-21）：手续费率（比例）、滑点（bps）与仓位比例。 */
+    /** 账户的交易参数：手续费率（比例）、滑点（bps）与仓位比例。 */
     private BigDecimal feeRate;
     private Integer slippageBps;
     private BigDecimal positionSize;
+
+    @JsonIgnore
+    private Long tenantId;
 
     @JsonIgnore
     private BacktestTradingEngine.State engineState;

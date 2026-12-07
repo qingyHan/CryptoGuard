@@ -8,10 +8,7 @@ import com.crypto.collector.client.WebSocketErrorClassifier;
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
-import com.crypto.common.constants.KafkaTopics;
-import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.TradeEvent;
-import com.crypto.common.utils.JsonUtil;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +30,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import com.crypto.common.utils.SymbolUtils;
 
 /**
  * 数据采集服务（重构后的精简编排器）
@@ -71,7 +69,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private final BinanceClientFactory      binanceClientFactory;
     private final BybitClientFactory        bybitClientFactory;
     private final StringRedisTemplate stringRedisTemplate;
-    private CollectorLoadProfileMetrics loadProfileMetrics = CollectorLoadProfileMetrics.noop();
+    private volatile CollectorLoadProfileMetrics loadProfileMetrics = CollectorLoadProfileMetrics.noop();
 
     /**
      * 旁路盘口深度采集（独立于 trade 链路，可经 crypto.collector.depth.enabled 开关）。
@@ -79,7 +77,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
      */
     private DepthCollectorService depthCollectorService;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     public void setDepthCollectorService(DepthCollectorService depthCollectorService) {
         this.depthCollectorService = depthCollectorService;
     }
@@ -144,6 +142,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private final AtomicReference<String> observedLeaderRunId = new AtomicReference<>("");
     private final BybitReconnectDispatcher bybitReconnectDispatcher = new BybitReconnectDispatcher();
     private volatile DqRemediationCommand currentDqRemediation = DqRemediationCommand.inactive("not-loaded");
+    private volatile Map<String, Object> loadProfileObservation = Map.of();
 
     /** 非 Spring 管理的守护线程，在 @PostConstruct 中构造并启动。*/
     private CollectorMonitorDaemon monitorDaemon;
@@ -379,43 +378,48 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         configuredOkxSymbols = normalizeOkxSymbols(resolveSymbols("okx", okxApiProperties.getSymbols()));
         configuredBinanceSymbols = normalizeBinanceSymbols(resolveSymbols("binance", binanceProperties.getSymbols()));
         configuredBybitSymbols = normalizeStdSymbols(resolveSymbols("bybit", bybitProperties.getSymbols()));
-        activeOkxSymbols = configuredOkxSymbols;
-        activeBinanceSymbols = configuredBinanceSymbols;
-        activeBybitSymbols = configuredBybitSymbols;
-        refreshTrackedSymbols();
     }
 
     private synchronized void startCollectorRuntime(String reason, long generation) {
         if (collectorRuntimeActive.get() || !isCurrentLeadership(generation)) {
             return;
         }
+        currentDqRemediation = loadDqRemediationPlan();
+        if (currentDqRemediation.readStatus() == DqRemediationCommand.ReadStatus.UNAVAILABLE) {
+            throw new IllegalStateException("Collector startup requires a confirmed DQ control read");
+        }
         initializeSymbolPlan(true);
         if (!isCurrentLeadership(generation)) return;
-        // 第一条成交现在可在连接初始化期间处理，监控初始化必须先于连接回调。
-        initKafkaMonitorStats();
-
+        currentDqRemediation = new DqRemediationCommand(currentDqRemediation.control().effectiveAt(System.currentTimeMillis()),
+                currentDqRemediation.incidentLifecycleStatus(), currentDqRemediation.readStatus());
+        var initialPlan = planLoadProfile(currentDqRemediation, System.currentTimeMillis());
+        loadProfileMetrics.beginApplication();
+        publishLoadProfileObservation();
+        commitLoadProfile(new CollectorLoadProfileState(initialPlan.okxSymbols(), initialPlan.binanceSymbols(),
+                initialPlan.bybitSymbols(), initialPlan.loadSheddingActive(), initialPlan.ingressLoadSheddingActive()));
         List<List<String>> okxGroups = buildOkxConnectionGroups(activeOkxSymbols);
         List<List<String>> binanceGroups = buildBinanceConnectionGroups(activeBinanceSymbols);
         log.info("Starting collector runtime: reason={}, okxSymbols={}, okxGroups={}, binanceSymbols={}, binanceGroups={}, bybitSymbols={}",
                 reason, activeOkxSymbols, okxGroups.size(), activeBinanceSymbols, binanceGroups.size(), activeBybitSymbols);
 
-        // 组连接失败在 dev 无外网时每轮发生，连接性错误降 WARN（不打堆栈），真实错误 ERROR。
+        Exception startupFailure = null;
+        // 单源连接失败保持可重试，但不能作为已应用全部目标的回执。
         for (List<String> group : okxGroups) {
             if (!isCurrentLeadership(generation)) return;
             try { connectToOkxGroup(group); }
-            catch (Exception e) { logConnectFailure("OKX", group.toString(), e); }
+            catch (Exception e) { startupFailure = e; logConnectFailure("OKX", group.toString(), e); }
         }
         if (binanceProperties.isEnabled()) {
             for (List<String> group : binanceGroups) {
                 if (!isCurrentLeadership(generation)) return;
                 try { connectToBinanceGroup(group); }
-                catch (Exception e) { logConnectFailure("Binance", group.toString(), e); }
+                catch (Exception e) { startupFailure = e; logConnectFailure("Binance", group.toString(), e); }
             }
         }
         if (!isCurrentLeadership(generation)) return;
         if (bybitProperties.isEnabled() && !activeBybitSymbols.isEmpty()) {
             try { connectToBybit(activeBybitSymbols); }
-            catch (Exception e) { logConnectFailure("Bybit", activeBybitSymbols.toString(), e); }
+            catch (Exception e) { startupFailure = e; logConnectFailure("Bybit", activeBybitSymbols.toString(), e); }
         }
 
         if (!isCurrentLeadership(generation)) return;
@@ -439,16 +443,13 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 sourceHealthService, symbolMappingClient, binanceEndpointManager,
                 stringRedisTemplate, this, tradeEventProcessor.getMessageCount(), sourceReconnectStaleMs);
         monitorDaemon = daemon;
-        tradeEventProcessor.setOnMessageSentCallback((count, now) -> {
-            CollectorMonitorDaemon currentDaemon = monitorDaemon;
-            if (currentDaemon != null) {
-                currentDaemon.onMessageSent(count, now);
-            }
-        });
         tradeEventProcessor.setOnBinanceFresh(binanceEndpointManager::markSymbolFresh);
         if (isCurrentLeadership(generation)) {
             daemon.start();
             collectorRuntimeActive.set(true);
+            loadProfileMetrics.record(new CollectorLoadProfileApplier.ApplyResult(true, startupFailure == null, false,
+                    false, startupFailure, null, startupFailure == null ? null : CollectorLoadProfileApplier.FailureStage.TARGET_SWITCH, null));
+            publishLoadProfileObservation();
         }
     }
 
@@ -456,6 +457,8 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         // 先切断运行态门闩，再关闭连接，避免 close 回调在窗口内观察到 active
         // 并触发一次无意义的快速重连。
         collectorRuntimeActive.set(false);
+        loadProfileMetrics.resetRuntime();
+        publishLoadProfileObservation();
         CollectorMonitorDaemon daemon = monitorDaemon;
         monitorDaemon = null;
         if (daemon != null) {
@@ -475,7 +478,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         pressureModeSinceMs.set(0L);
         recoveryModeSinceMs.set(0L);
         currentDqRemediation = DqRemediationCommand.inactive(reason == null ? "runtime-stopped" : reason);
-        tradeEventProcessor.setOnMessageSentCallback(null);
+        publishLoadProfileObservation();
         tradeEventProcessor.setOnBinanceFresh(null);
     }
 
@@ -510,8 +513,8 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     @Override
-    public void reconnectBybit(List<String> symbols) throws Exception {
-        connectToBybit(symbols, true);
+    public synchronized void reconnectBybit() throws Exception {
+        connectToBybit(activeBybitSymbols, true);
     }
 
     @Override
@@ -582,6 +585,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
     /** 返回所有交易所连接状态（供 CollectorHealthController 使用）。*/
     public Map<String, Object> getConnectionStatus() {
+        Map<String, Object> observation = loadProfileObservation;
         Map<String, Object> status = new ConcurrentHashMap<>();
         int okxConnectionCount = uniqueOpenClientCount(clientMap.values());
         int binanceConnectionCount = uniqueOpenClientCount(binanceClientMap.values());
@@ -599,14 +603,14 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         status.put("activeBinanceSymbols", activeBinanceSymbols);
         status.put("activeBybitSymbols", activeBybitSymbols);
         status.put("dqRemediation", currentDqRemediation.toMap());
+        status.putAll(observation);
         status.put("messagesProcessed", tradeEventProcessor.getMessageCount().get());
-        status.put("lastKafkaAckAt", tradeEventProcessor.getLastKafkaAckAtMs());
         status.put("kafkaSendFailures", tradeEventProcessor.getKafkaSendFailureCount());
         status.put("ingressQueueDepth", tradeEventProcessor.getIngressQueueDepth());
         status.put("ingressQueueCapacity", tradeEventProcessor.getIngressQueueCapacity());
         status.put("ingressPressureRatio", tradeEventProcessor.getIngressPressureRatio());
         status.put("ingressPressureMode", tradeEventProcessor.isIngressPressureMode());
-        status.put("loadProfileApply", loadProfileMetrics.snapshot().toMap());
+        if (!status.containsKey("loadProfileApply")) status.put("loadProfileApply", loadProfileMetrics.snapshot().toMap());
         status.put("droppedEvents", tradeEventProcessor.getDroppedEventCount());
         status.put("throttledEvents", tradeEventProcessor.getThrottledEventCount());
         status.put("coalescedEvents", tradeEventProcessor.getCoalescedEventCount());
@@ -615,10 +619,14 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         status.put("leadershipEnabled", leadershipEnabled && stringRedisTemplate != null);
         status.put("leadershipStatus", currentLeadershipStatus);
         status.put("leadershipReason", leadershipCoordinator.getLeadershipReason());
-        status.put("collectorRuntimeActive", isRuntimeReady());
-        status.put("isLeader", isRuntimeReady());
+        long statusGeneration = runtimeGeneration;
+        long lastKafkaAckAt = tradeEventProcessor.getLastKafkaAckAtMs(statusGeneration);
+        boolean runtimeReady = collectorRuntimeActive.get() && isCurrentLeadership(statusGeneration);
+        status.put("collectorRuntimeActive", runtimeReady);
+        status.put("isLeader", runtimeReady);
+        status.put("lastKafkaAckAt", runtimeReady ? lastKafkaAckAt : 0L);
         status.put("collectorRole", leadershipEnabled
-                ? (isRuntimeReady() ? "LEADER" : currentLeadershipStatus)
+                ? (runtimeReady ? "LEADER" : currentLeadershipStatus)
                 : "STANDALONE");
         status.put("leadershipInstanceId", leadershipInstanceId);
         status.put("leadershipRunId", leadershipCoordinator.getLeadershipRunId());
@@ -634,12 +642,10 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             details.put("BYBIT", bybitClient.getReadyState().toString());
         }
         status.put("connections", details);
+        status.put("loadProfileObservationCurrent", observation == loadProfileObservation
+                && java.util.Objects.equals(observation.get("collectorRuntimeGeneration"), runtimeGeneration)
+                && java.util.Objects.equals(observation.get("collectorRuntimeActive"), isRuntimeReady()));
         return status;
-    }
-
-    // Getter for tests
-    CollectorLeadershipCoordinator getLeadershipCoordinator() {
-        return leadershipCoordinator;
     }
 
     // ── Private connection logic ──────────────────────────────────────────────
@@ -671,6 +677,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         }
         BybitWebSocketClient client = bybitClientFactory.create(
                 new URI(baseUrl), targetSymbols, tradeConsumerForCurrentRuntime());
+        long generation = runtimeGeneration;
         // 注入 fast-reconnect 钩子：远端断开时立即重连，不再等待 monitor 2 分钟阈值
         client.setOnCloseHandler(() -> {
             if (bybitClient != client) {
@@ -682,7 +689,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 log.info("Bybit fast-reconnect deferred until collector runtime is active");
                 return;
             }
-            if (!bybitReconnectDispatcher.submit(() -> reconnectBybitIfRuntimeActive(targetSymbols))) {
+            if (!bybitReconnectDispatcher.submit(() -> reconnectBybitIfRuntimeActive(client, generation))) {
                 log.debug("Bybit fast-reconnect already in progress");
             }
         });
@@ -706,18 +713,18 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         }
     }
 
-    private synchronized void reconnectBybitIfRuntimeActive(List<String> targetSymbols) {
-        if (!collectorRuntimeActive.get() || shutdownRequested.get()) {
+    private synchronized void reconnectBybitIfRuntimeActive(BybitWebSocketClient closedClient, long generation) {
+        if (!isRuntimeReady() || bybitClient != closedClient || runtimeGeneration != generation) {
             return;
         }
         try {
-            connectToBybit(targetSymbols, true);
+            connectToBybit(activeBybitSymbols, true);
         } catch (Exception ex) {
             log.warn("Bybit fast-reconnect failed, reason={}", ex.getClass().getSimpleName());
         }
     }
 
-    // ── Utility (package‑private for tests) ───────────────────────────────────
+    // ── 连接日志与采集速率 ────────────────────────────────────────────────────
 
     /**
      * 统一的交易所连接失败日志：连接性错误（不可达/握手失败）降 WARN 不打堆栈，
@@ -729,12 +736,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         } else {
             log.error("{} group connect failed {}: {}", exchange, group, e.getMessage(), e);
         }
-    }
-
-    static double computeMessagesPerSecond(long prevCount, long curCount, long prevMs, long curMs) {
-        long dCount = curCount - prevCount;
-        long dMs    = curMs    - prevMs;
-        return (dCount <= 0 || dMs <= 0) ? 0.0d : (dCount * 1000.0d) / dMs;
     }
 
     private List<String> resolveSymbols(String exchange, List<String> fallback) {
@@ -876,16 +877,20 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     private List<String> resolveOkxGroupSymbols(String symbol) {
+        String normalized = normalizeOkxSymbol(symbol);
+        if (!activeOkxSymbols.contains(normalized)) return List.of();
         return CollectorSymbolPlanner.resolveReconnectGroup(
-                normalizeOkxSymbol(symbol),
-                activeOkxSymbols == null || activeOkxSymbols.isEmpty() ? configuredOkxSymbols : activeOkxSymbols,
+                normalized,
+                activeOkxSymbols,
                 Math.max(1, okxApiProperties.getSubscriptionBatchSize()));
     }
 
     private List<String> resolveBinanceGroupSymbols(String symbol) {
+        String normalized = binanceEndpointManager.normalizeBinanceSubscriptionSymbol(symbol);
+        if (!activeBinanceSymbols.contains(normalized)) return List.of();
         return CollectorSymbolPlanner.resolveReconnectGroup(
-                binanceEndpointManager.normalizeBinanceSubscriptionSymbol(symbol),
-                activeBinanceSymbols == null || activeBinanceSymbols.isEmpty() ? configuredBinanceSymbols : activeBinanceSymbols,
+                normalized,
+                activeBinanceSymbols,
                 Math.max(1, binanceProperties.getConnectionBatchSize()));
     }
 
@@ -915,7 +920,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         if (symbol == null || symbol.isBlank()) {
             return "";
         }
-        return com.crypto.common.utils.SymbolUtils.normalizeSymbol(symbol.trim());
+        return SymbolUtils.normalizeSymbol(symbol.trim());
     }
 
     private <T extends org.java_websocket.client.WebSocketClient> boolean isSharedClientHealthy(
@@ -961,36 +966,20 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 .count();
     }
 
-    private void initKafkaMonitorStats() {
-        try {
-            long now = System.currentTimeMillis();
-            stringRedisTemplate.opsForValue().set(RedisKeys.KAFKA_MESSAGES_RECEIVED, "0");
-            stringRedisTemplate.opsForValue().set(RedisKeys.KAFKA_MESSAGES_PER_SECOND, "0.0");
-            stringRedisTemplate.opsForValue().set(RedisKeys.KAFKA_LAST_MESSAGE_TIME, String.valueOf(now));
-            stringRedisTemplate.opsForValue().set(RedisKeys.KAFKA_STATUS, "STARTING");
-            stringRedisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "messages_received"), "0");
-            stringRedisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "messages_per_second"), "0.0");
-            stringRedisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "last_message_time"),
-                    String.valueOf(now));
-            stringRedisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "last_update_time"),
-                    String.valueOf(now));
-            stringRedisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "status"), "STARTING");
-            stringRedisTemplate.opsForValue().set(
-                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "producer"), "CollectorService");
-        } catch (Exception e) {
-            log.warn("Failed to init Kafka monitor stats: {}", e.getMessage());
-        }
-    }
-
     private synchronized void reconcileLoadSheddingState() {
         DqRemediationCommand remediationPlan = loadDqRemediationPlan();
         currentDqRemediation = remediationPlan;
-        long now = System.currentTimeMillis();
+        CollectorLoadSheddingPolicy.LoadProfilePlan plan = planLoadProfile(remediationPlan, System.currentTimeMillis());
+        applyLoadProfile(
+                plan.okxSymbols(),
+                plan.binanceSymbols(),
+                plan.bybitSymbols(),
+                plan.loadSheddingActive(),
+                plan.ingressLoadSheddingActive(),
+                plan.reason());
+    }
+
+    private CollectorLoadSheddingPolicy.LoadProfilePlan planLoadProfile(DqRemediationCommand remediationPlan, long now) {
         CollectorLoadSheddingPolicy.LoadSheddingDecision decision = CollectorLoadSheddingPolicy.evaluateTransition(
                 loadSheddingEnabled,
                 ingressLoadSheddingActive.get(),
@@ -1004,7 +993,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         pressureModeSinceMs.set(decision.nextPressureSinceMs());
         recoveryModeSinceMs.set(decision.nextRecoverySinceMs());
 
-        CollectorLoadSheddingPolicy.LoadProfilePlan plan = CollectorLoadSheddingPolicy.planLoadProfile(
+        return CollectorLoadSheddingPolicy.planLoadProfile(
                 configuredOkxSymbols,
                 configuredBinanceSymbols,
                 configuredBybitSymbols,
@@ -1015,13 +1004,14 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 normalizeBinanceSymbols(loadSheddingCoreSymbols),
                 normalizeStdSymbols(loadSheddingCoreSymbols),
                 binanceEndpointManager::resolveStdSymbol);
-        applyLoadProfile(
-                plan.okxSymbols(),
-                plan.binanceSymbols(),
-                plan.bybitSymbols(),
-                plan.loadSheddingActive(),
-                plan.ingressLoadSheddingActive(),
-                plan.reason());
+    }
+
+    private void publishLoadProfileObservation() {
+        loadProfileObservation = Map.of("dqRemediation", Map.copyOf(currentDqRemediation.toMap()),
+                "activeOkxSymbols", List.copyOf(activeOkxSymbols), "activeBinanceSymbols", List.copyOf(activeBinanceSymbols),
+                "activeBybitSymbols", List.copyOf(activeBybitSymbols), "loadSheddingActive", loadSheddingActive.get(),
+                "ingressLoadSheddingActive", ingressLoadSheddingActive.get(), "loadProfileApply", loadProfileMetrics.snapshot().toMap(),
+                "collectorRuntimeGeneration", runtimeGeneration, "collectorRuntimeActive", isRuntimeReady());
     }
 
     private void applyLoadProfile(
@@ -1046,27 +1036,29 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 normalizedBybit,
                 activateLoadShedding,
                 activateIngressLoadShedding);
-        if (!targetState.differsFrom(previousState)) {
-            return;
+        boolean forceApply = !loadProfileMetrics.snapshot().runtimeConsistent();
+        if (targetState.differsFrom(previousState) || forceApply) {
+            loadProfileMetrics.beginApplication();
+            publishLoadProfileObservation();
+            log.warn("Collector load profile switching: reason={}, loadSheddingActive={}, okx {} -> {}, binance {} -> {}, bybit {} -> {}",
+                    reason,
+                    activateLoadShedding,
+                    previousState.okxSymbols(),
+                    targetState.okxSymbols(),
+                    previousState.binanceSymbols(),
+                    targetState.binanceSymbols(),
+                    previousState.bybitSymbols(),
+                    targetState.bybitSymbols());
         }
-
-        log.warn("Collector load profile switching: reason={}, loadSheddingActive={}, okx {} -> {}, binance {} -> {}, bybit {} -> {}",
-                reason,
-                activateLoadShedding,
-                previousState.okxSymbols(),
-                targetState.okxSymbols(),
-                previousState.binanceSymbols(),
-                targetState.binanceSymbols(),
-                previousState.bybitSymbols(),
-                targetState.bybitSymbols());
 
         CollectorLoadProfileApplier.ApplyResult result = CollectorLoadProfileApplier.apply(
                 previousState,
                 targetState,
-                reason,
+                forceApply,
                 profile -> switchSubscriptions(profile.okxSymbols(), profile.binanceSymbols(), profile.bybitSymbols()),
                 this::commitLoadProfile);
         loadProfileMetrics.record(result);
+        publishLoadProfileObservation();
         logLoadProfileApplyResult(reason, previousState, result);
     }
 
@@ -1137,8 +1129,9 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
     private void rebuildBybitSubscriptions(List<String> targetSymbols) throws URISyntaxException {
         if (!bybitProperties.isEnabled() || targetSymbols == null || targetSymbols.isEmpty()) {
-            closeBybitClientQuietly(bybitClient, null);
+            BybitWebSocketClient previous = bybitClient;
             bybitClient = null;
+            closeBybitClientQuietly(previous, null);
             return;
         }
         connectToBybit(targetSymbols, true);
@@ -1187,39 +1180,25 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
     private DqRemediationCommand loadDqRemediationPlan() {
         if (!externalRemediationEnabled) {
-            return DqRemediationCommand.inactive("disabled");
+            return DqRemediationCommand.inactive("disabled", DqRemediationCommand.ReadStatus.DISABLED);
         }
         try {
-            Map<String, Object> payload = toMap(loadDqRemediationPayload());
-            if (payload.isEmpty()) {
-                return DqRemediationCommand.inactive("missing-plan");
+            String json = loadDqRemediationPayload();
+            if (json == null) {
+                return DqRemediationCommand.inactive("missing-plan", DqRemediationCommand.ReadStatus.CURRENT);
             }
             long now = System.currentTimeMillis();
-            return DqRemediationCommand.fromPayload(payload, now);
+            return DqRemediationCommand.fromJson(json, now);
         } catch (Exception ex) {
-            log.warn("Failed to load DQ remediation plan: {}", ex.getMessage());
-            return DqRemediationCommand.inactive("read-error");
+            loadProfileMetrics.recordRemediationReadFailure();
+            log.warn("Failed to load DQ remediation plan: errorType={}", ex.getClass().getSimpleName());
+            return currentDqRemediation.afterReadFailure(System.currentTimeMillis());
         }
     }
 
-    private Object loadDqRemediationPayload() {
-        return stringRedisTemplate == null ? null : stringRedisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
-    }
-
-    private Map<String, Object> toMap(Object value) {
-        if (value instanceof String rawJson && !rawJson.isBlank()) {
-            return JsonUtil.fromJsonToMap(rawJson);
-        }
-        if (value instanceof Map<?, ?> map) {
-            Map<String, Object> result = new ConcurrentHashMap<>();
-            map.forEach((key, item) -> {
-                if (key != null) {
-                    result.put(String.valueOf(key), item);
-                }
-            });
-            return result;
-        }
-        return Map.of();
+    private String loadDqRemediationPayload() {
+        if (stringRedisTemplate == null) throw new IllegalStateException("DQ control store is unavailable");
+        return stringRedisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
     }
 
     interface SubscriptionSwitcher {

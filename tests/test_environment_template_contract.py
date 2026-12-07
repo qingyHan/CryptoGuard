@@ -39,7 +39,7 @@ def test_environment_template_ownership_and_compose_mapping_are_documented():
 
 
 def test_alert_notification_configuration_is_mapped_to_compose_and_kubernetes():
-    platform_text = PLATFORM_ENV.read_text(encoding="utf-8")
+    platform_keys = set(_declared_keys(PLATFORM_ENV))
     compose_text = COMPOSE.read_text(encoding="utf-8")
     configmap_text = (ROOT / "deploy/k8s/base/configmap.yaml").read_text(
         encoding="utf-8"
@@ -73,7 +73,7 @@ def test_alert_notification_configuration_is_mapped_to_compose_and_kubernetes():
     }
 
     for key in non_secret_keys | secret_keys:
-        assert f"{key}=" in platform_text, f"根环境模板缺少 {key}"
+        assert key in platform_keys, f"根环境模板缺少 {key}"
         assert f"{key}: ${{{key}" in compose_text, f"Compose 未映射 {key}"
     for key in non_secret_keys:
         assert f"{key}:" in configmap_text, f"Kubernetes ConfigMap 缺少 {key}"
@@ -85,11 +85,11 @@ def test_alert_notification_configuration_is_mapped_to_compose_and_kubernetes():
     assert "name: crypto-secrets" in prod_secret_deletions
     assert not (ROOT / "deploy/k8s/overlays/prod/secret-patch.yaml").exists()
 
-    assert "ALERT_NOTIFICATION_DIGEST_CRON=" in platform_text
     assert (
         'ALERT_NOTIFICATION_DIGEST_CRON: "${ALERT_NOTIFICATION_DIGEST_CRON'
         in compose_text
     )
+    assert "ALERT_NOTIFICATION_DIGEST_CRON" in platform_keys
     assert "ALERT_NOTIFICATION_DIGEST_CRON:" in configmap_text
 
 

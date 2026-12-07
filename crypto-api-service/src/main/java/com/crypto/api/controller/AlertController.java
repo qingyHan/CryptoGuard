@@ -8,6 +8,7 @@ import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.AlertService;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.utils.DateTimeUtil;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
@@ -113,11 +114,11 @@ public class AlertController {
         throw BusinessException.notFound("预警记录");
     }
 
-    /** 批量解除的上限（FR-03）：每条各自鉴权、各自一个事务。 */
+    /** 批量解除的上限：每条各自鉴权、各自一个事务。 */
     private static final int MAX_BATCH_RESOLVE_IDS = 200;
 
     /**
-     * 批量解除预警（FR-03）：逐条按单条解除的规则处理（鉴权、归档进案例库），返回每条的结果；
+     * 批量解除预警：逐条按单条解除的规则处理（鉴权、归档进案例库），返回每条的结果；
      * 不存在或无权访问的记为 NOT_FOUND，不影响其他条。
      */
     @PutMapping("/batch-resolve")

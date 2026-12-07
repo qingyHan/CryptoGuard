@@ -2,6 +2,8 @@ package com.crypto.api.service;
 
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.Map;
 import java.util.Set;
@@ -9,6 +11,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class KafkaConsumerLagServiceTest {
 
@@ -40,7 +44,7 @@ class KafkaConsumerLagServiceTest {
     void springCanConstructTheServiceFromKafkaProperties() {
         // 两个构造器时 Spring 需要明确的注入构造器；单测直接 new 发现不了（真实栈启动失败过）
         new org.springframework.boot.test.context.runner.ApplicationContextRunner()
-                .withBean(org.springframework.boot.autoconfigure.kafka.KafkaProperties.class)
+                .withBean(org.springframework.boot.kafka.autoconfigure.KafkaProperties.class)
                 .withBean(KafkaConsumerLagService.class)
                 .run(context -> {
                     assertThat(context).hasNotFailed();
@@ -57,6 +61,36 @@ class KafkaConsumerLagServiceTest {
         assertThat(snapshot.status()).isEqualTo("OBSERVED");
         assertThat(snapshot.byGroup()).containsEntry("flink-dwd-etl", 10L).containsEntry("flink-kline-aggregation", 35L);
         assertThat(snapshot.totalLag()).isEqualTo(45L);
+    }
+
+    @Test
+    void groupsWithoutOffsetsReportNoEvidence() throws Exception {
+        KafkaConsumerLagService.OffsetsReader offsets = mock();
+        when(offsets.groups()).thenReturn(Set.of("starting"));
+        when(offsets.committed("starting")).thenReturn(Map.of());
+
+        assertThat(new KafkaConsumerLagService(offsets, () -> 1_000L).current())
+                .isEqualTo(new KafkaConsumerLagService.LagSnapshot("NO_OFFSETS", null, Map.of(), 1_000L));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"10, OBSERVED", "9, UNAVAILABLE"})
+    void reportsZeroOnlyWhenKnownOffsetsMatch(long latest, String status) throws Exception {
+        KafkaConsumerLagService.OffsetsReader offsets = mock();
+        when(offsets.groups()).thenReturn(Set.of("flink", "starting"));
+        when(offsets.committed("flink")).thenReturn(Map.of(T0, 10L));
+        when(offsets.committed("starting")).thenReturn(Map.of());
+        when(offsets.latest(Set.of(T0))).thenReturn(Map.of(T0, latest));
+
+        var snapshot = new KafkaConsumerLagService(offsets, () -> 1_000L).current();
+
+        assertThat(snapshot.status()).isEqualTo(status);
+        if (latest == 10L) {
+            assertThat(snapshot.totalLag()).isZero();
+            assertThat(snapshot.byGroup()).containsExactlyEntriesOf(Map.of("flink", 0L));
+        } else {
+            assertThat(snapshot.totalLag()).isNull();
+        }
     }
 
     @Test

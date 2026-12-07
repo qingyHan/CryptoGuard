@@ -17,10 +17,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 class KpiEventServiceTest {
 
@@ -43,17 +45,17 @@ class KpiEventServiceTest {
                 "BTC-USDT",
                 null,
                 1_787_000_000_000L,
-                extra
+                extra, 7L
         );
 
         verify(clickHouseJdbcTemplate).update(
-                anyString(),
+                contains("extra_json, event_origin, tenant_id"),
                 eq("alert_brief_generated"),
                 eq("alert-brief-1"),
                 eq("BTC-USDT"),
                 eq(null),
                 eq(1_787_000_000_000L),
-                eq("{\"evidenceRefCount\":2,\"provenanceWarningCount\":1,\"hasProvenanceWarning\":true}"), eq("SERVER")
+                eq("{\"evidenceRefCount\":2,\"provenanceWarningCount\":1,\"hasProvenanceWarning\":true}"), eq("SERVER"), eq(7L)
         );
     }
 
@@ -68,7 +70,7 @@ class KpiEventServiceTest {
                 "BTC-USDT",
                 120L,
                 1_787_000_000_000L,
-                "{\"grounded\":true}"
+                "{\"grounded\":true}", 7L
         );
 
         verify(clickHouseJdbcTemplate).update(
@@ -78,7 +80,7 @@ class KpiEventServiceTest {
                 eq("BTC-USDT"),
                 eq(120L),
                 eq(1_787_000_000_000L),
-                eq("{\"grounded\":true,\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT")
+                eq("{\"grounded\":true,\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT"), eq(7L)
         );
     }
 
@@ -89,13 +91,27 @@ class KpiEventServiceTest {
 
         service.recordClientEvent(
                 "paper_trading_signal", "alert-1", "BTC-USDT", 100L, 1_787_000_000_010L,
-                "{\"resultTotalReturnPct\":99,\"signal\":\"BUY\",\"view\":\"opened\"}"
+                "{\"resultTotalReturnPct\":99,\"signal\":\"BUY\",\"tenantId\":88,\"tenant_id\":99,\"view\":\"opened\"}", 7L
         );
 
         verify(clickHouseJdbcTemplate).update(
                 anyString(), eq("paper_trading_signal"), eq("alert-1"), eq("BTC-USDT"),
                 eq(100L), eq(1_787_000_000_010L),
-                eq("{\"view\":\"opened\",\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT"));
+                eq("{\"view\":\"opened\",\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT"), eq(7L));
+    }
+
+    @Test
+    void tenantlessClientAndServerEventsAreNeverInserted() {
+        JdbcTemplate clickHouseJdbcTemplate = mock(JdbcTemplate.class);
+        KpiEventService service = newService(clickHouseJdbcTemplate, new SimpleMeterRegistry());
+
+        for (Long tenantId : new Long[] {null, 0L, -1L}) {
+            service.recordClientEvent("alert_view", "alert-1", "BTC-USDT", null, null, "{\"tenantId\":88}", tenantId);
+            service.recordEvent("agent_chat_response", "chat-1", "BTC-USDT", null, null,
+                    Map.of("tenant_id", 99L), tenantId);
+        }
+
+        verifyNoInteractions(clickHouseJdbcTemplate);
     }
 
     @Test
@@ -105,11 +121,11 @@ class KpiEventServiceTest {
         KpiEventService service = newService(clickHouseJdbcTemplate, meters);
         String extra = "{\"view\":\"" + "x".repeat(16_360) + "\"}";
 
-        service.recordClientEvent("alert_view", "alert-1", "BTC-USDT", null, null, extra);
+        service.recordClientEvent("alert_view", "alert-1", "BTC-USDT", null, null, extra, 7L);
 
         verify(clickHouseJdbcTemplate).update(
                 anyString(), eq("alert_view"), eq("alert-1"), eq("BTC-USDT"), eq(null), eq(null),
-                eq("{\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT"));
+                eq("{\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT"), eq(7L));
         assertEquals(1.0, meters.counter("kpi.event.extra_json.normalized", "reason", "invalid_or_non_object").count());
     }
 
@@ -124,7 +140,7 @@ class KpiEventServiceTest {
                 "ETH-USDT",
                 85L,
                 1_787_000_000_001L,
-                null
+                null, 7L
         );
 
         verify(clickHouseJdbcTemplate).update(
@@ -134,7 +150,7 @@ class KpiEventServiceTest {
                 eq("ETH-USDT"),
                 eq(85L),
                 eq(1_787_000_000_001L),
-                eq("{}"), eq("SERVER")
+                eq("{}"), eq("SERVER"), eq(7L)
         );
     }
 
@@ -149,7 +165,7 @@ class KpiEventServiceTest {
                 "BTC-USDT",
                 1500L,
                 1_787_000_000_002L,
-                null
+                null, 7L
         );
 
         verify(clickHouseJdbcTemplate).update(
@@ -159,7 +175,7 @@ class KpiEventServiceTest {
                 eq("BTC-USDT"),
                 eq(1500L),
                 eq(1_787_000_000_002L),
-                eq("{\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT")
+                eq("{\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT"), eq(7L)
         );
     }
 
@@ -174,7 +190,7 @@ class KpiEventServiceTest {
                 "BTC-USDT",
                 95L,
                 1_787_000_000_003L,
-                "{grounded:true"
+                "{grounded:true", 7L
         );
 
         verify(clickHouseJdbcTemplate).update(
@@ -184,7 +200,7 @@ class KpiEventServiceTest {
                 eq("BTC-USDT"),
                 eq(95L),
                 eq(1_787_000_000_003L),
-                eq("{\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT")
+                eq("{\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT"), eq(7L)
         );
     }
 
@@ -199,7 +215,7 @@ class KpiEventServiceTest {
                 "BTC-USDT",
                 null,
                 1_787_000_000_004L,
-                "[{\"signal\":\"BUY\"}]"
+                "[{\"signal\":\"BUY\"}]", 7L
         );
 
         verify(clickHouseJdbcTemplate).update(
@@ -209,7 +225,7 @@ class KpiEventServiceTest {
                 eq("BTC-USDT"),
                 eq(null),
                 eq(1_787_000_000_004L),
-                eq("{\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT")
+                eq("{\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT"), eq(7L)
         );
     }
 
@@ -225,7 +241,7 @@ class KpiEventServiceTest {
                 "BTC-USDT",
                 100L,
                 1_787_000_000_005L,
-                "{grounded:true"
+                "{grounded:true", 7L
         );
         service.recordClientEvent(
                 "paper_trading_signal",
@@ -233,7 +249,7 @@ class KpiEventServiceTest {
                 "BTC-USDT",
                 100L,
                 1_787_000_000_006L,
-                "[{\"signal\":\"BUY\"}]"
+                "[{\"signal\":\"BUY\"}]", 7L
         );
         service.recordClientEvent(
                 "alert_action",
@@ -241,7 +257,7 @@ class KpiEventServiceTest {
                 "BTC-USDT",
                 100L,
                 1_787_000_000_007L,
-                "{\"decisionTraceId\":\"alert:alert-valid\"}"
+                "{\"decisionTraceId\":\"alert:alert-valid\"}", 7L
         );
 
         double downgradedCount = meterRegistry.counter(
@@ -265,7 +281,7 @@ class KpiEventServiceTest {
                 "BTC-USDT",
                 70L,
                 1_787_000_000_008L,
-                extra
+                extra, 7L
         );
 
         verify(clickHouseJdbcTemplate).update(
@@ -275,7 +291,7 @@ class KpiEventServiceTest {
                 eq("BTC-USDT"),
                 eq(70L),
                 eq(1_787_000_000_008L),
-                eq("{}"), eq("SERVER")
+                eq("{}"), eq("SERVER"), eq(7L)
         );
         double downgradedCount = meterRegistry.counter(
                 "kpi.event.extra_json.normalized",
@@ -296,7 +312,7 @@ class KpiEventServiceTest {
                         eq("BTC-USDT"),
                         eq(100L),
                         eq(1_787_000_000_009L),
-                        eq("{\"secretPayload\":\"must-not-log\",\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT")
+                        eq("{\"secretPayload\":\"must-not-log\",\"source\":\"CLIENT_INTERACTION\"}"), eq("CLIENT"), eq(7L)
                 );
 
         Logger logger = (Logger) LoggerFactory.getLogger(KpiEventService.class);
@@ -313,7 +329,7 @@ class KpiEventServiceTest {
                     "BTC-USDT",
                     100L,
                     1_787_000_000_009L,
-                    "{\"secretPayload\":\"must-not-log\"}"
+                    "{\"secretPayload\":\"must-not-log\"}", 7L
             );
 
             StringBuilder logs = new StringBuilder();

@@ -72,8 +72,6 @@ class CognitionRouteOwnershipTest {
     void fallbackRoutesShouldDeclarePythonPathAndFallbackReason() {
         List<String> routes = List.of(
                 "/api/cognition/why/{alertId}",
-                "/api/cognition/diagnose",
-                "/api/cognition/ops/diagnose",
                 "/api/cognition/report/monthly"
         );
 
@@ -84,6 +82,16 @@ class CognitionRouteOwnershipTest {
             assertTrue(policy.javaFallbackAllowed(), route);
             assertNotNull(policy.pythonPath(), route);
             assertFalse(policy.fallbackReason().isBlank(), route);
+        }
+    }
+
+    @Test
+    void diagnosesArePythonOwnedAndHaveNoJavaRuleFallback() {
+        for (String route : List.of("/api/cognition/diagnose", "/api/cognition/ops/diagnose")) {
+            var policy = CognitionRouteOwnership.require(route);
+            assertEquals(PYTHON_PRIMARY, policy.owner());
+            assertFalse(policy.javaFallbackAllowed());
+            assertNotNull(policy.pythonPath());
         }
     }
 

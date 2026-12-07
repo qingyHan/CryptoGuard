@@ -5,6 +5,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -34,7 +35,7 @@ public class TradingStrategyRegistry {
         this.applicationContext = applicationContext;
         registry = strategies.stream()
                 .collect(Collectors.toMap(
-                        s -> s.getStrategyType().toUpperCase(),
+                        s -> s.getStrategyType().toUpperCase(Locale.ROOT),
                         Function.identity(),
                         (a, b) -> {
                             log.warn("Duplicate strategy type '{}': keeping {} over {}",
@@ -56,7 +57,7 @@ public class TradingStrategyRegistry {
         if (strategyType == null) {
             throw new IllegalArgumentException("strategyType must not be null");
         }
-        TradingStrategy strategy = registry.get(strategyType.toUpperCase());
+        TradingStrategy strategy = registry.get(strategyType.toUpperCase(Locale.ROOT));
         if (strategy == null) {
             throw new IllegalArgumentException(
                     "Unknown strategy type '" + strategyType + "'. Supported: " + registry.keySet());
@@ -69,7 +70,7 @@ public class TradingStrategyRegistry {
      * 判断某策略类型是否已注册。
      */
     public boolean supports(String strategyType) {
-        return strategyType != null && registry.containsKey(strategyType.toUpperCase());
+        return strategyType != null && registry.containsKey(strategyType.toUpperCase(Locale.ROOT));
     }
 
     /**

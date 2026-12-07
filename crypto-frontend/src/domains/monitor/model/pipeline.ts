@@ -35,17 +35,18 @@ export function stageHealthOf(status: string | undefined): StageHealth {
 
 export interface KafkaStage {
   health: StageHealth
-  /** Messages taken in per second, across the topics. */
+  /** Rate of recorded producer acknowledgements for raw trades. */
   ratePerSecond: number | undefined
   /** Messages waiting for a consumer. */
   lag: number | undefined
-  /** When the last message arrived (epoch ms). */
+  /** Time of the latest recorded raw-trade acknowledgement (epoch ms). */
   lastMessageAt: number | undefined
 }
 
 export interface FlinkStage {
   health: StageHealth
-  ratePerSecond: number | undefined
+  /** Observed output rate for the one-minute K-line topic. */
+  klineOutputRatePerSecond: number | undefined
   /** The jobs the platform needs, and which of them are running. */
   requiredJobs: readonly string[]
   runningRequiredJobs: readonly string[]
@@ -59,6 +60,8 @@ export interface ClickHouseStage {
   health: StageHealth
   writesPerSecond: number | undefined
   recordsWritten: number | undefined
+  /** Tables observed for the recent insert rate and last insert time; empty means undeclared. */
+  writeObservationTables: readonly string[]
   lastWriteAt: number | undefined
 }
 

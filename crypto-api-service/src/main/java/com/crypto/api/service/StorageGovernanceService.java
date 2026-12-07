@@ -1,26 +1,33 @@
 package com.crypto.api.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.crypto.api.config.StorageGovernanceProperties;
 import com.crypto.api.entity.DataRetentionPolicy;
 import com.crypto.api.entity.LifecycleJobRun;
 import com.crypto.api.entity.StorageUsageSnapshot;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.DataRetentionPolicyMapper;
 import com.crypto.api.repository.LifecycleJobRunMapper;
 import com.crypto.api.repository.StorageUsageSnapshotMapper;
+import com.crypto.common.constants.MarketDataTables;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.MonitoringUtils;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.FileTime;
@@ -29,12 +36,12 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.nio.file.NoSuchFileException;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import java.util.stream.Stream;
 
 /**
  * 存储治理服务
@@ -95,13 +102,13 @@ public class StorageGovernanceService {
             return null;
         }
         if (ttlDays != null && (ttlDays < 1 || ttlDays > 3650)) {
-            throw com.crypto.api.exception.BusinessException.badRequest("保留天数必须在 1 至 3650 之间");
+            throw BusinessException.badRequest("保留天数必须在 1 至 3650 之间");
         }
         if (ttlDays != null) {
             policy.setTtlDays(ttlDays);
         }
         if (compressCodec != null || archiveEnabled != null || activeWindow != null) {
-            throw com.crypto.api.exception.BusinessException.badRequest("压缩、归档和执行时段由部署配置管理，此接口仅修改保留天数与任务启停");
+            throw BusinessException.badRequest("压缩、归档和执行时段由部署配置管理，此接口仅修改保留天数与任务启停");
         }
         if (enabled != null) {
             policy.setEnabled(Boolean.TRUE.equals(enabled) ? 1 : 0);
@@ -275,7 +282,7 @@ public class StorageGovernanceService {
         payload.put("growthRate", growthRate);
         payload.put("policyStats", policyStats);
         payload.put("latestJob", latestJobInfo);
-        payload.put("storageRisk", evaluateStorageRisk(usage));
+        payload.put("storageRisk", evaluateStorageRisk(usage.volume()));
         payload.put("timestamp", System.currentTimeMillis());
         return payload;
     }
@@ -330,7 +337,7 @@ public class StorageGovernanceService {
         if (jobType == null || jobType.isBlank()) {
             return JOB_TYPE_RETENTION_CYCLE;
         }
-        return jobType.trim().toUpperCase();
+        return jobType.trim().toUpperCase(Locale.ROOT);
     }
 
     private static String boundedErrorSummary(String summary) {
@@ -342,7 +349,7 @@ public class StorageGovernanceService {
         if (triggerMode == null || triggerMode.isBlank()) {
             return "manual";
         }
-        String normalized = triggerMode.trim().toLowerCase();
+        String normalized = triggerMode.trim().toLowerCase(Locale.ROOT);
         if (!"auto".equals(normalized) && !"manual".equals(normalized)) {
             return "manual";
         }
@@ -368,7 +375,7 @@ public class StorageGovernanceService {
     }
 
     private long applyPolicy(DataRetentionPolicy policy, boolean dryRun) {
-        String layer = policy.getLayer().toUpperCase();
+        String layer = policy.getLayer().toUpperCase(Locale.ROOT);
         int ttlDays = Math.max(1, policy.getTtlDays());
 
         if (layer.startsWith("MYSQL_")) {
@@ -401,20 +408,21 @@ public class StorageGovernanceService {
     }
 
     private long cleanupClickHouseLayer(String layer, int ttlDays, boolean dryRun) {
-        LayerTableMapping mapping = clickHouseLayerMapping(layer);
-        validateIdentifier(mapping.table());
-        validateIdentifier(mapping.timeColumn());
         String expireBefore = DateTimeUtil.nowUtc().minusDays(ttlDays)
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-        if (dryRun) {
-            String countSql = "SELECT count() FROM " + mapping.table() +
-                    " WHERE " + mapping.timeColumn() + " < ?";
-            clickHouseJdbcTemplate.queryForObject(countSql, Long.class, expireBefore);
-            return 0L;
+        for (LayerTableMapping mapping : clickHouseLayerMappings(layer)) {
+            validateIdentifier(mapping.table());
+            validateIdentifier(mapping.timeColumn());
+            if (dryRun) {
+                String countSql = "SELECT count() FROM " + mapping.table() +
+                        " WHERE " + mapping.timeColumn() + " < ?";
+                clickHouseJdbcTemplate.queryForObject(countSql, Long.class, expireBefore);
+            } else {
+                String deleteSql = "ALTER TABLE " + mapping.table() +
+                        " DELETE WHERE " + mapping.timeColumn() + " < ? SETTINGS mutations_sync = 1";
+                clickHouseJdbcTemplate.update(deleteSql, expireBefore);
+            }
         }
-        String deleteSql = "ALTER TABLE " + mapping.table() +
-                " DELETE WHERE " + mapping.timeColumn() + " < ? SETTINGS mutations_sync = 1";
-        clickHouseJdbcTemplate.update(deleteSql, expireBefore);
         return 0L;
     }
 
@@ -458,14 +466,12 @@ public class StorageGovernanceService {
     }
 
     private UsageSnapshot collectUsageSnapshot() {
+        Map<String, Object> audit = properties.isDockerAuditOverrideEnabled() ? readDockerAuditReport() : Map.of();
         Long mysqlBytes = queryMySqlBytes();
         Long clickhouseBytes = queryClickHouseBytes();
-        Long kafkaBytes = queryKafkaBytes();
+        Long kafkaBytes = queryKafkaBytes(audit);
         Long lakehouseBytes = queryLakehouseBytes();
-        // 数据卷已用字节（跨平台主源）。沿用 dockerWslBytes 槽位以保持响应/快照表字段兼容。
-        VolumeStat volume = probeDataVolume();
-        Long dockerWslBytes = volume.available() ? volume.usedBytes() : null;
-        return new UsageSnapshot(mysqlBytes, clickhouseBytes, kafkaBytes, lakehouseBytes, dockerWslBytes);
+        return new UsageSnapshot(mysqlBytes, clickhouseBytes, kafkaBytes, lakehouseBytes, probeDataVolume(audit));
     }
 
     private Long queryMySqlBytes() {
@@ -513,54 +519,71 @@ public class StorageGovernanceService {
         }
     }
 
-    private Long queryKafkaBytes() {
-        // 审计 override 开启时优先用审计文件中的 kafkaBytes；否则按配置的 Kafka 日志目录大小统计（为空则 0）。
-        if (properties.isDockerAuditOverrideEnabled()) {
-            long fromAudit = MonitoringUtils.toLong(readDockerAuditReport().values().get("kafkaBytes"));
-            if (fromAudit > 0L) {
-                return fromAudit;
-            }
+    private Long queryKafkaBytes(Map<String, Object> audit) {
+        Long fromAudit = auditByteCount(audit.get("kafkaBytes"));
+        // 旧脚本将扫描失败与空卷都写为零，只有新版报告能证明零值。
+        if (fromAudit != null && (fromAudit > 0 || hasNullableAuditReadings(audit))) {
+            return fromAudit;
         }
         String logDir = properties.getKafkaLogDir();
-        return logDir == null || logDir.isBlank() || !Files.isDirectory(Paths.get(logDir))
-                ? null : folderSize(logDir);
+        return folderSize(logDir);
+    }
+
+    private static Long auditByteCount(Object value) {
+        Long bytes = MonitoringUtils.toNullableLong(value);
+        return bytes != null && bytes >= 0 ? bytes : null;
+    }
+
+    private static boolean hasNullableAuditReadings(Map<String, Object> audit) {
+        return Objects.equals(MonitoringUtils.toNullableLong(audit.get("schemaVersion")), 2L);
     }
 
     /**
-     * 跨平台数据卷探测：默认查 JVM/容器根文件系统（{@code File.getTotalSpace/getUsableSpace}），
-     * 任何 OS/容器均返回真实磁盘占用。若存在可读的 Docker 审计文件，则作为更精细的 override 叠加。
+     * 优先使用 Docker 审计中的有效读数。没有可用审计读数时，探测配置路径所在的文件系统。
      */
-    private VolumeStat probeDataVolume() {
-        // 1) 可选增强：Docker-WSL 审计 override（默认关闭，避免陈旧审计文件覆盖真实卷探测）
-        DockerAuditReport report = properties.isDockerAuditOverrideEnabled()
-                ? readDockerAuditReport()
-                : new DockerAuditReport(Map.of(), false, "DISABLED", "audit-override-disabled");
-        if (report.available()) {
-            long total = MonitoringUtils.toLong(report.values().get("dockerWslTotalBytes"));
-            long used = MonitoringUtils.toLong(report.values().get("dockerWslUsedBytes"));
-            if (used <= 0L) {
-                used = MonitoringUtils.toLong(report.values().get("dockerWslBytes"));
+    private VolumeStat probeDataVolume(Map<String, Object> audit) {
+        if (!audit.isEmpty()) {
+            boolean legacy = !hasNullableAuditReadings(audit);
+            Long total = auditByteCount(audit.get("dockerWslTotalBytes"));
+            if (total != null && total == 0) {
+                total = null;
             }
-            double rate = MonitoringUtils.toDouble(report.values().get("dockerWslUsageRate"));
-            if (rate <= 0.0 && total > 0L && used > 0L) {
-                rate = (double) used / (double) total;
+            boolean legacyWithoutCapacity = legacy && total == null;
+            Long used = auditByteCount(audit.get("dockerWslUsedBytes"));
+            if (used == null || (legacyWithoutCapacity && used == 0)) {
+                used = auditByteCount(audit.get("dockerWslBytes"));
             }
-            if (total > 0L || used > 0L || rate > 0.0) {
+            if (legacyWithoutCapacity && used != null && used == 0) {
+                used = null;
+            }
+            Double rate = MonitoringUtils.toNullableDouble(audit.get("dockerWslUsageRate"));
+            if (rate != null && (rate < 0 || rate > 1 || (legacy && rate == 0 && (total == null || used == null)))) {
+                rate = null;
+            }
+            if (total != null && used != null) {
+                if (used > total) {
+                    total = null;
+                    rate = null;
+                } else if (rate == null || (legacy && rate == 0 && used > 0)) {
+                    rate = (double) used / total;
+                }
+            }
+            if (total != null || used != null || rate != null) {
                 return new VolumeStat(total, used, rate, true, "audit-report");
             }
         }
-        // 2) 默认主源：JVM 原生文件系统探测（跨平台、恒可用）
+        // 默认主源：JVM 原生文件系统探测。
         String path = properties.getDataVolumePath();
         if (path == null || path.isBlank()) {
             path = "/";
         }
         java.io.File volume = new java.io.File(path);
         if (!volume.exists()) {
-            return new VolumeStat(0L, 0L, 0.0, false, "data-volume-path-missing");
+            return new VolumeStat(null, null, null, false, "data-volume-path-missing");
         }
         long total = volume.getTotalSpace();
         if (total <= 0L) {
-            return new VolumeStat(0L, 0L, 0.0, false, "data-volume-unreadable");
+            return new VolumeStat(null, null, null, false, "data-volume-unreadable");
         }
         long usable = volume.getUsableSpace();
         long used = Math.max(0L, total - usable);
@@ -568,40 +591,44 @@ public class StorageGovernanceService {
         return new VolumeStat(total, used, rate, true, "filesystem");
     }
 
-    private Map<String, Object> evaluateStorageRisk(UsageSnapshot usage) {
+    private Map<String, Object> evaluateStorageRisk(VolumeStat volume) {
         Map<String, Object> risk = new LinkedHashMap<>();
-        risk.put("enabled", properties.isRiskAlertEnabled());
-
-        VolumeStat volume = probeDataVolume();
-        long usedBytes = volume.usedBytes();
-        long totalBytes = volume.totalBytes();
-        double usageRate = Math.max(0.0, Math.min(volume.usageRate(), 1.0));
+        boolean enabled = properties.isRiskAlertEnabled();
+        risk.put("enabled", enabled);
+        Long usedBytes = volume.usedBytes();
+        Long totalBytes = volume.totalBytes();
+        Double usageRate = volume.usageRate();
 
         double warnRate = Math.max(0.0, properties.getDockerWslWarnRate());
         double criticalRate = Math.max(warnRate, properties.getDockerWslCriticalRate());
         long warnBytes = Math.max(0L, properties.getDockerWslWarnBytes());
         long criticalBytes = Math.max(warnBytes, properties.getDockerWslCriticalBytes());
 
-        // 卷不可探测（路径缺失/不可读）才 UNKNOWN —— 不再因"缺审计文件"而环境性常驻 UNKNOWN。
-        boolean unknown = properties.isRiskAlertEnabled() && !volume.available();
-        boolean critical = properties.isRiskAlertEnabled()
-                && !unknown
-                && ((criticalRate > 0.0 && usageRate >= criticalRate)
-                        || (criticalBytes > 0 && usedBytes >= criticalBytes));
-        boolean warning = properties.isRiskAlertEnabled()
-                && !unknown
-                && !critical
-                && ((warnRate > 0.0 && usageRate >= warnRate)
-                        || (warnBytes > 0 && usedBytes >= warnBytes));
+        boolean critical = enabled && ((criticalRate > 0 && usageRate != null && usageRate >= criticalRate)
+                || (criticalBytes > 0 && usedBytes != null && usedBytes >= criticalBytes));
+        boolean warning = enabled && ((warnRate > 0 && usageRate != null && usageRate >= warnRate)
+                || (warnBytes > 0 && usedBytes != null && usedBytes >= warnBytes));
+        boolean unknown = enabled && (!volume.available()
+                || (criticalRate > 0 && usageRate == null) || (criticalBytes > 0 && usedBytes == null));
 
-        String level = unknown ? "UNKNOWN" : (critical ? "CRITICAL" : (warning ? "WARN" : "HEALTHY"));
-        String reason = unknown ? volume.source()
-                : critical ? "data-volume-over-critical-threshold"
-                : (warning ? "data-volume-over-warn-threshold" : "within-threshold");
+        String level = "HEALTHY";
+        String reason = "within-threshold";
+        if (critical) {
+            level = "CRITICAL";
+            reason = "data-volume-over-critical-threshold";
+        } else if (warning) {
+            level = "WARN";
+            reason = "data-volume-over-warn-threshold";
+        } else if (unknown) {
+            level = "UNKNOWN";
+            reason = volume.available() ? "data-volume-usage-incomplete" : volume.source();
+        }
 
-        BigDecimal usageRateScaled = BigDecimal.valueOf(usageRate).setScale(4, RoundingMode.HALF_UP);
+        BigDecimal usageRateScaled = usageRate == null ? null
+                : BigDecimal.valueOf(usageRate).setScale(4, RoundingMode.HALF_UP);
         risk.put("level", level);
         risk.put("reason", reason);
+        // 兼容字段名。READY 表示至少有一项卷读数，与能否判断风险无关。
         risk.put("auditReportStatus", volume.available() ? "READY" : "UNAVAILABLE");
         risk.put("volumeSource", volume.source());
         // 兼容字段：沿用 dockerWsl* 键名供既有前端读取（语义已为「数据卷」）。
@@ -619,40 +646,39 @@ public class StorageGovernanceService {
         return risk;
     }
 
-    private DockerAuditReport readDockerAuditReport() {
+    private Map<String, Object> readDockerAuditReport() {
         String reportPath = properties.getDockerAuditReportPath();
         if (reportPath == null || reportPath.isBlank()) {
-            return new DockerAuditReport(Map.of(), false, "MISSING_PATH", "docker-audit-path-missing");
+            return Map.of();
         }
         Path path = Paths.get(reportPath);
         if (!Files.exists(path)) {
-            return new DockerAuditReport(Map.of(), false, "MISSING_FILE", "docker-audit-report-missing");
+            return Map.of();
         }
-        // \u4E0D\u53EF\u8BFB\u6743\u9650\u662F rootless \u5BB9\u5668\u7684\u9884\u671F\u73AF\u5883\u9650\u5236\uFF08\u5377\u6587\u4EF6 uid \u4E0D\u5339\u914D\uFF09\uFF0C
-        // \u4E0D\u5E94\u6BCF\u5468\u671F\u5237 WARN\uFF1B\u964D DEBUG\uFF0C\u5E76\u7528\u660E\u786E\u72B6\u6001\u7801\u533A\u5206\u300C\u5BA1\u8BA1\u672A\u542F\u7528\u300D\u4E0E\u300C\u771F\u5B9E\u635F\u574F\u300D\u3002
         if (!Files.isReadable(path)) {
+            // 容器可能无法读取宿主侧报告，此时退回文件系统探测。
             log.debug("Docker audit report not readable (rootless env expected): {}", reportPath);
-            return new DockerAuditReport(Map.of(), false, "NOT_READABLE", "docker-audit-not-readable");
+            return Map.of();
         }
         try {
             String content = Files.readString(path);
             if (content == null || content.isBlank()) {
-                return new DockerAuditReport(Map.of(), false, "EMPTY_FILE", "docker-audit-report-empty");
+                return Map.of();
             }
             if (!content.isEmpty() && content.charAt(0) == '\uFEFF') {
                 content = content.substring(1);
             }
             Map<String, Object> parsed = MAPPER.readValue(content,
-                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
-            return new DockerAuditReport(parsed == null ? Map.of() : parsed, true, "READY", "ready");
-        } catch (java.nio.file.AccessDeniedException | java.nio.file.NoSuchFileException ex) {
-            // \u6743\u9650/\u6587\u4EF6\u6D88\u5931\uFF1A\u73AF\u5883\u6027\u95EE\u9898\uFF0CDEBUG \u5373\u53EF
+                    new TypeReference<Map<String, Object>>() {});
+            return parsed == null ? Map.of() : parsed;
+        } catch (AccessDeniedException | NoSuchFileException ex) {
+            // 报告可能在读取前被移除，或在权限变化后不可读。
             log.debug("Docker audit report access issue: {}", ex.getMessage());
-            return new DockerAuditReport(Map.of(), false, "NOT_READABLE", "docker-audit-not-readable");
+            return Map.of();
         } catch (Exception ex) {
-            // \u4EC5\u771F\u6B63\u7684\u5185\u5BB9\u635F\u574F / \u89E3\u6790\u5931\u8D25\u624D WARN\uFF08\u8FD9\u624D\u9700\u8981\u4EBA\u4ECB\u5165\uFF09
+            // 读入或解析失败时记录日志，并退回文件系统探测。
             log.warn("Docker audit report parse failed: {}", ex.getMessage());
-            return new DockerAuditReport(Map.of(), false, "UNREADABLE", "docker-audit-report-unreadable");
+            return Map.of();
         }
     }
 
@@ -759,7 +785,7 @@ public class StorageGovernanceService {
                 + UUID.randomUUID().toString().substring(0, 8);
     }
 
-    /** 策略层 → 表与时间列；与 data_retention_policies 的种子一一对应（C-13，由 StorageGovernanceServiceTest 守护）。 */
+    /** 策略层映射到明确的表与时间列；迁移种子须通过真实预览分派验收。 */
     private static final Map<String, LayerTableMapping> MYSQL_LAYERS = Map.of(
             "MYSQL_ALERT_RECORDS", new LayerTableMapping("alert_records", "created_at"),
             "MYSQL_API_AUDIT_LOGS", new LayerTableMapping("api_audit_logs", "created_at"),
@@ -788,23 +814,7 @@ public class StorageGovernanceService {
             Map.entry("CLICKHOUSE_ADS_SOURCE_HEALTH_1M", new LayerTableMapping("ads_source_health_1m", "ts")),
             Map.entry("CLICKHOUSE_ADS_ARBITRAGE_ALERTS", new LayerTableMapping("ads_arbitrage_alerts", "detected_at")));
 
-    private static final java.util.Set<String> LAKEHOUSE_LAYERS =
-            java.util.Set.of("LAKEHOUSE_ODS", "LAKEHOUSE_DWD", "LAKEHOUSE_PARQUET");
-
-    /** 这一层是否有清理目标。 */
-    static boolean cleanable(String layer) {
-        return MYSQL_LAYERS.containsKey(layer) || CLICKHOUSE_LAYERS.containsKey(layer) || LAKEHOUSE_LAYERS.contains(layer);
-    }
-
-    /** 全部有清理目标的层。 */
-    static java.util.Set<String> mappedLayers() {
-        java.util.Set<String> layers = new java.util.TreeSet<>(MYSQL_LAYERS.keySet());
-        layers.addAll(CLICKHOUSE_LAYERS.keySet());
-        layers.addAll(LAKEHOUSE_LAYERS);
-        return layers;
-    }
-
-    /** 启用了却没有清理目标的层是配置错误：任务记失败，不再静默跳过（C-13）。 */
+    /** 启用了却没有清理目标的层是配置错误：任务记失败，不再静默跳过。 */
     private static LayerTableMapping requireMapping(Map<String, LayerTableMapping> layers, String layer) {
         LayerTableMapping mapping = layers.get(layer);
         if (mapping == null) {
@@ -817,18 +827,19 @@ public class StorageGovernanceService {
         return requireMapping(MYSQL_LAYERS, layer);
     }
 
-    private LayerTableMapping clickHouseLayerMapping(String layer) {
-        return requireMapping(CLICKHOUSE_LAYERS, layer);
+    private List<LayerTableMapping> clickHouseLayerMappings(String layer) {
+        LayerTableMapping facts = requireMapping(CLICKHOUSE_LAYERS, layer);
+        // 先删过期事实，再按同一业务时间边界删除确认；不独立配置可能漂移的第二个期限。
+        if (MarketDataTables.FEATURE_FACTS.equals(facts.table())) {
+            return List.of(facts, new LayerTableMapping(MarketDataTables.FEATURE_PUBLICATIONS, "feature_ts"));
+        }
+        if ("ads_model_signal_1m".equals(facts.table())) {
+            return List.of(facts, new LayerTableMapping("ads_model_decision_publication", "decision_ts"));
+        }
+        return List.of(facts);
     }
 
     private record LayerTableMapping(String table, String timeColumn) {
-    }
-
-    private record DockerAuditReport(
-            Map<String, Object> values,
-            boolean available,
-            String status,
-            String reason) {
     }
 
     /**
@@ -836,9 +847,9 @@ public class StorageGovernanceService {
      * {@code audit-report}（Docker 审计 override）、或不可用原因（{@code data-volume-path-missing} 等）。
      */
     private record VolumeStat(
-            long totalBytes,
-            long usedBytes,
-            double usageRate,
+            Long totalBytes,
+            Long usedBytes,
+            Double usageRate,
             boolean available,
             String source) {
     }
@@ -851,9 +862,13 @@ public class StorageGovernanceService {
     }
 
     private record UsageSnapshot(Long mysqlBytes, Long clickhouseBytes, Long kafkaBytes, Long lakehouseBytes,
-            Long dockerWslBytes) {
+            VolumeStat volume) {
+        Long dockerWslBytes() {
+            return volume.usedBytes();
+        }
+
         long totalBytes() {
-            return java.util.stream.Stream.of(mysqlBytes, clickhouseBytes, kafkaBytes, lakehouseBytes)
+            return Stream.of(mysqlBytes, clickhouseBytes, kafkaBytes, lakehouseBytes)
                     .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
         }
 

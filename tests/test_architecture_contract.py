@@ -69,78 +69,17 @@ def test_docs_use_semantic_directories_instead_of_phase_diaries():
 
     assert not phase_docs
     for path in (
+        "AGENTS.md",
         "docs/README.md",
+        "docs/git-workflow.md",
         "docs/architecture/system-overview.md",
-        "docs/development/setup-and-handoff.md",
-        "docs/development/ai-codebase-handoff.md",
         "docs/development/standards.md",
-        "docs/plans/roadmap.md",
-        "docs/plans/implementation-evidence-ledger.md",
-        "docs/plans/b10-backtest-paper-trading-design.md",
-        "docs/reviews/engineering-review-2026-07-30.md",
+        "docs/frontend-rebuild/01-目标与原则.md",
+        "docs/backend-review/06-全面审查.md",
+        "docs/backend-review/07-可靠性优化推进.md",
+        "docs/backend-review/08-可靠性整改交接.md",
     ):
         assert (ROOT / path).is_file(), path
-
-
-def test_ai_handoff_requires_current_code_reconstruction_and_preserves_safety_boundaries():
-    handoff = read("docs/development/ai-codebase-handoff.md")
-
-    for required in (
-        "当前源码与可执行契约永远优先于本文",
-        "git status --porcelain=v2 --branch",
-        "IMPLEMENTED_OFFLINE",
-        "RUNTIME_PENDING",
-        "Python Sidecar 是 Agent 权威",
-        "不自动晋升模型",
-        "不切 reader",
-        "Test-K8sStageReadiness.ps1",
-        "Test-K8sProductionReadiness.ps1",
-        "git add -A",
-        "document/",
-    ):
-        assert required in handoff, required
-
-    assert "development/ai-codebase-handoff.md" in read("docs/README.md")
-    assert "docs/development/ai-codebase-handoff.md" in read("Readme.md")
-
-
-def test_implemented_offline_roadmap_items_have_complete_evidence_packages():
-    """离线完成声明必须可追溯到设计、验收、扩展审查和真实运行边界。"""
-    ledger = read("docs/plans/implementation-evidence-ledger.md")
-    required_sections = (
-        "范围和非目标",
-        "当前事实与研究设计",
-        "失败模式、权限与数据/API 合同",
-        "RED → 实现 → GREEN",
-        "扩展审查",
-        "运行时后续",
-    )
-    packages = ledger.split("\n## ")[1:]
-    implemented_packages = [
-        package for package in packages if "**状态**：`IMPLEMENTED_OFFLINE" in package
-    ]
-
-    assert implemented_packages, (
-        "实施证据台账必须至少包含一个 IMPLEMENTED_OFFLINE 实施包"
-    )
-    for package in implemented_packages:
-        title, _, body = package.partition("\n")
-        missing = [
-            section for section in required_sections if f"**{section}**" not in body
-        ]
-        assert not missing, f"{title} 缺少实施证据字段: {', '.join(missing)}"
-        assert "`RUNTIME_PENDING`" in body, f"{title} 必须明确真实运行边界"
-
-
-def test_roadmap_and_review_link_to_implementation_evidence_ledger():
-    roadmap = read("docs/plans/roadmap.md")
-    review = read("docs/reviews/planning-implementation-review-2026-07-30.md")
-
-    assert "implementation-evidence-ledger.md" in roadmap
-    assert "implementation-evidence-ledger.md" in review
-    assert "b10-backtest-paper-trading-design.md" in read(
-        "docs/plans/implementation-evidence-ledger.md"
-    )
 
 
 def test_root_readme_describes_current_runtime_shape():
@@ -151,7 +90,7 @@ def test_root_readme_describes_current_runtime_shape():
         "Python Agent Sidecar",
         "Flink",
         "ClickHouse",
-        "Vue3",
+        "React 19 + TypeScript 7",
     ]
     missing = [term for term in required_terms if term not in readme]
 
@@ -229,9 +168,9 @@ def test_signal_outcome_schema_exposes_mae_fact_column():
         "crypto-api-service/src/main/java/com/crypto/api/repository/FeatureModelRepository.java"
     )
 
-    assert "max_adverse_excursion_bps Decimal(12, 4)" in ddl
-    assert "ALTER TABLE ads_signal_outcome_eval_1m" in ddl
-    assert "ADD COLUMN IF NOT EXISTS max_adverse_excursion_bps Decimal(12, 4)" in ddl
+    start = ddl.index("CREATE TABLE IF NOT EXISTS ads_signal_outcome_eval_1m (")
+    end = ddl.index("ENGINE =", start)
+    assert "max_adverse_excursion_bps Decimal(12, 4)" in ddl[start:end]
     assert '"max_adverse_excursion_bps"' in release_gate
     assert "max_adverse_excursion_bps" in repository
 
@@ -302,11 +241,11 @@ def test_decision_trace_event_read_model_normalizes_existing_kpi_events():
         "crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java"
     )
 
-    assert "CREATE OR REPLACE VIEW ads_decision_trace_event" in ddl
+    assert "CREATE VIEW IF NOT EXISTS ads_decision_trace_event" in ddl
     assert "cog_kpi_event" in ddl
     assert "UNION ALL" in ddl
-    assert "FROM ads_model_signal_1m model_signal" in ddl
-    assert "FROM ads_signal_outcome_eval_1m model_outcome" in ddl
+    assert "FROM ads_model_signal_1m AS model_signal FINAL" in ddl
+    assert "FROM ads_signal_outcome_eval_1m AS model_outcome FINAL" in ddl
     assert "'MODEL_SIGNAL'" in ddl
     assert "'model_signal'" in ddl
     assert "'model_signal_outcome'" in ddl
@@ -413,17 +352,17 @@ def test_decision_quality_fact_view_aggregates_trace_events_by_decision_trace_id
         "crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java"
     )
 
-    assert "CREATE OR REPLACE VIEW ads_decision_quality_fact" in ddl
-    trace_view_index = ddl.index("CREATE OR REPLACE VIEW ads_decision_trace_event")
+    assert "CREATE VIEW IF NOT EXISTS ads_decision_quality_fact" in ddl
+    trace_view_index = ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_trace_event")
     fixed_horizon_view_index = ddl.index(
-        "CREATE OR REPLACE VIEW ads_paper_trading_fixed_horizon_outcome_1m"
+        "CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m"
     )
-    fact_view_index = ddl.index("CREATE OR REPLACE VIEW ads_decision_quality_fact")
+    fact_view_index = ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_fact")
     assert trace_view_index < fixed_horizon_view_index < fact_view_index
     assert "FROM ads_decision_trace_event" in ddl
     assert "SELECT * FROM ads_decision_trace_event" not in ddl
     for expression in [
-        "SELECT\n        event_time,\n        event_type,\n        decision_trace_id",
+        "SELECT\n        event_time,\n        event_type,\n        tenant_id,\n        decision_trace_id",
         "outcome_evaluated_at_ms\n    FROM ads_decision_trace_event",
         "'paper_trading_fixed_horizon_outcome' AS event_type",
         "'PAPER_TRADING' AS decision_source",
@@ -432,7 +371,7 @@ def test_decision_quality_fact_view_aggregates_trace_events_by_decision_trace_id
         "toInt64(toUnixTimestamp(evaluated_at) * 1000) AS outcome_evaluated_at_ms",
     ]:
         assert expression in ddl
-    assert "GROUP BY decision_trace_id" in ddl
+    assert "GROUP BY tenant_id, decision_trace_id" in ddl
     assert "tuple(event_time, source_decision_trigger_ts_ms)" in ddl
     for expression in [
         "argMaxIf(source_decision_source, tuple(event_time, source_decision_trigger_ts_ms), source_decision_source != '') AS decision_source",
@@ -518,13 +457,8 @@ def test_decision_quality_fact_view_aggregates_trace_events_by_decision_trace_id
     assert '"ads_decision_quality_fact"' in release_gate
 
 
-def test_decision_quality_read_models_are_recreated_for_existing_volumes():
-    """已有 volume 上的视图定义随 schema 刷新。
-
-    C-12：此前用「先按依赖倒序 DROP VIEW、再 CREATE VIEW IF NOT EXISTS」实现，重启期间视图短暂缺失，原断言
-    断言的正是这种先删后建；现改为 CREATE OR REPLACE VIEW 原地替换，同样刷新旧定义且视图不会缺失。
-    断言改为：没有 DROP VIEW，四个视图都用 CREATE OR REPLACE，并按依赖顺序创建。
-    """
+def test_decision_quality_read_models_initialize_in_dependency_order():
+    """空库初始化必须先建被依赖的视图。"""
     ddl = read("docker/clickhouse/init/schema-00-layered.sql")
 
     create_view_order = [
@@ -536,10 +470,9 @@ def test_decision_quality_read_models_are_recreated_for_existing_volumes():
 
     for view in create_view_order:
         assert f"DROP VIEW IF EXISTS {view}" not in ddl
-        assert f"CREATE VIEW IF NOT EXISTS {view}" not in ddl
-        assert f"CREATE OR REPLACE VIEW {view} AS" in ddl
+        assert f"CREATE VIEW IF NOT EXISTS {view} AS" in ddl
     create_indexes = [
-        ddl.index(f"CREATE OR REPLACE VIEW {view}") for view in create_view_order
+        ddl.index(f"CREATE VIEW IF NOT EXISTS {view}") for view in create_view_order
     ]
     assert create_indexes == sorted(create_indexes)
 
@@ -550,14 +483,15 @@ def test_decision_quality_horizon_fact_preserves_each_outcome_window():
         "crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java"
     )
 
-    assert "CREATE OR REPLACE VIEW ads_decision_quality_horizon_fact" in ddl
+    assert "CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact" in ddl
     horizon_view = ddl[
-        ddl.index("CREATE OR REPLACE VIEW ads_decision_quality_horizon_fact") :
+        ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact") :
     ]
     assert "FROM ads_decision_quality_fact base" in horizon_view
     assert "FROM ads_decision_trace_event" in horizon_view
     assert "FROM ads_paper_trading_fixed_horizon_outcome_1m" in horizon_view
-    assert "GROUP BY decision_trace_id, source_outcome_horizon_minutes" in horizon_view
+    assert "GROUP BY tenant_id, decision_trace_id, source_outcome_horizon_minutes" in horizon_view
+    assert "outcome.tenant_id = base.tenant_id" in horizon_view
     assert "outcome.decision_trace_id = base.decision_trace_id" in horizon_view
     assert "WHERE base.has_suggestion" in horizon_view
     assert '"ads_decision_quality_horizon_fact"' in release_gate
@@ -612,6 +546,7 @@ def test_cross_module_redis_market_and_health_keys_use_common_contract():
         '"monitor:kafka:messages_per_second"',
         '"monitor:kafka:last_message_time"',
         '"monitor:kafka:topic:',
+        '"kafka:producer-observation:',
         '"monitor:flink:records_processed"',
         '"monitor:flink:subtask:',
         '"monitor:clickhouse:records_written"',
@@ -680,15 +615,14 @@ def test_cross_module_redis_market_values_use_explicit_string_contract():
     collector_monitor = read(
         "crypto-collector/src/main/java/com/crypto/collector/service/CollectorMonitorDaemon.java"
     )
-    flink_monitor = read(
-        "crypto-api-service/src/main/java/com/crypto/api/service/FlinkMonitorService.java"
+    kafka_observer = read(
+        "crypto-api-service/src/main/java/com/crypto/api/service/KafkaTopicMonitorService.java"
     )
     assert "RedisTemplate<String, Object>" not in collector_service
     assert "RedisTemplate<String, Object>" not in collector_monitor
     assert "StringRedisTemplate" in collector_service
     assert "StringRedisTemplate" in collector_monitor
-    assert "RedisScanSupport.scanValues" in flink_monitor
-    assert 'FLINK_SUBTASK_MONITOR_PREFIX + "*:last_update"' in flink_monitor
+    assert "StringRedisTemplate" in kafka_observer
 
     source_roots = [
         ROOT / "crypto-api-service" / "src" / "main" / "java",
@@ -719,7 +653,7 @@ def test_decision_quality_fact_avoids_clickhouse_aggregate_alias_collision():
     assert "tuple(event_time, source_decision_trigger_ts_ms)" in ddl
     assert (
         "tuple(event_time, decision_trigger_ts_ms)"
-        not in ddl[ddl.index("CREATE OR REPLACE VIEW ads_decision_quality_fact") :]
+        not in ddl[ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_fact") :]
     )
 
 
@@ -729,10 +663,11 @@ def test_paper_trading_fixed_horizon_outcome_view_replays_one_minute_klines():
         "crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java"
     )
 
-    assert "CREATE OR REPLACE VIEW ads_paper_trading_fixed_horizon_outcome_1m" in ddl
+    assert "CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m" in ddl
     assert "FROM ads_decision_trace_event" in ddl
-    assert "INNER JOIN dws_kline_1m entry" in ddl
-    assert "INNER JOIN dws_kline_1m exit" in ddl
+    assert "FROM dws_kline_1m FINAL" in ddl
+    assert "INNER JOIN canonical_bars entry" in ddl
+    assert "INNER JOIN canonical_bars exit" in ddl
     assert "entry.open_time = toDateTime(intDiv(signal.last_bar_ts_ms, 1000))" in ddl
     assert "exit.open_time = entry.open_time + INTERVAL 1 MINUTE" in ddl
     assert "signal.feed_mode = 'REALTIME'" in ddl

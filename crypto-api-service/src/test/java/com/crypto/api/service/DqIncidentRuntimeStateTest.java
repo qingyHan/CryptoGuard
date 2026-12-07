@@ -13,43 +13,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DqIncidentRuntimeStateTest {
 
     @Test
-    void shouldPublishCommittedStateAsSingleRuntimeSnapshot() {
+    void publishingAnIncidentPreservesPendingManualExpiryAuditContext() {
         DqIncidentMonitorService.DqIncidentSnapshot initialSnapshot = incidentSnapshot("STARTING", 1_000L);
-        DqIncidentMonitorService.DqRemediationPlan initialPlan = remediationPlan(false, "NONE");
         DqIncidentMonitorService.DqManualOverrideSnapshot initialOverride =
                 DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("not-configured");
-        DqIncidentMonitorService.DqIncidentAcknowledgement initialAcknowledgement =
-                DqIncidentMonitorService.DqIncidentAcknowledgement.inactive("not-acknowledged");
         DqIncidentRuntimeState runtimeState = new DqIncidentRuntimeState(
                 initialSnapshot,
-                initialPlan,
-                initialOverride,
-                initialAcknowledgement);
+                initialOverride);
 
         DqIncidentMonitorService.DqIncidentSnapshot committedSnapshot = incidentSnapshot("ALERT", 2_000L);
-        DqIncidentMonitorService.DqRemediationPlan committedPlan =
-                remediationPlan(true, "PAUSE_EXCHANGE_AND_REDUCE_LOAD");
         DqIncidentMonitorService.DqManualOverrideSnapshot committedOverride = manualOverride(true, 2_000L);
-        DqIncidentMonitorService.DqIncidentAcknowledgement committedAcknowledgement = acknowledgement(true, 2_000L);
-        runtimeState.publishCommittedState(
-                committedSnapshot,
-                committedPlan,
-                committedOverride,
-                committedAcknowledgement);
+        runtimeState.observeManualOverrideForAudit(committedOverride);
+        runtimeState.publishSnapshot(committedSnapshot);
 
         assertEquals(committedSnapshot, runtimeState.currentSnapshot());
-        assertEquals(committedPlan, runtimeState.currentRemediationPlan());
-        assertEquals(committedOverride, runtimeState.currentManualOverride());
-        assertEquals(committedAcknowledgement, runtimeState.currentAcknowledgement());
+        assertEquals(committedOverride, runtimeState.previousManualOverrideForAudit());
     }
 
     @Test
     void shouldOnlyConsumeBroadcastCooldownAfterSuccessfulMark() {
         DqIncidentRuntimeState runtimeState = new DqIncidentRuntimeState(
                 incidentSnapshot("PASS", 1_000L),
-                remediationPlan(false, "NONE"),
-                DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("not-configured"),
-                DqIncidentMonitorService.DqIncidentAcknowledgement.inactive("not-acknowledged"));
+                DqIncidentMonitorService.DqManualOverrideSnapshot.inactive("not-configured"));
         DqIncidentMonitorService.DqIncidentSnapshot alert = incidentSnapshot("ALERT", 10_000L);
         DqIncidentMonitorService.DqIncidentSnapshot sameAlertInsideCooldown = incidentSnapshot("ALERT", 20_000L);
 
@@ -94,26 +79,6 @@ class DqIncidentRuntimeStateTest {
                 updatedAt);
     }
 
-    private static DqIncidentMonitorService.DqRemediationPlan remediationPlan(boolean active, String action) {
-        return new DqIncidentMonitorService.DqRemediationPlan(
-                active,
-                action,
-                active ? "EXCHANGE" : "NONE",
-                active ? "ALERT" : "PASS",
-                active ? "OKX" : "",
-                active ? List.of("BTC-USDT") : List.of(),
-                active,
-                active,
-                active ? "manualOverride=" + action : "stable",
-                active ? "dq incident active" : "stable",
-                active ? 23L : 0L,
-                active ? "LOW_DQ_SCORE" : "",
-                300_000L,
-                1_000L,
-                301_000L,
-                active ? List.of(Map.of("std_symbol", "BTC-USDT")) : List.of());
-    }
-
     private static DqIncidentMonitorService.DqManualOverrideSnapshot manualOverride(boolean active, long updatedAt) {
         return new DqIncidentMonitorService.DqManualOverrideSnapshot(
                 active,
@@ -130,15 +95,4 @@ class DqIncidentRuntimeStateTest {
                 active ? updatedAt + 300_000L : 0L);
     }
 
-    private static DqIncidentMonitorService.DqIncidentAcknowledgement acknowledgement(boolean active, long updatedAt) {
-        return new DqIncidentMonitorService.DqIncidentAcknowledgement(
-                active,
-                "ops-amy",
-                active ? "acknowledged" : "not-acknowledged",
-                "INC-42",
-                active ? "ALERT" : "",
-                active ? "source degraded" : "",
-                updatedAt,
-                active ? updatedAt + 300_000L : 0L);
-    }
 }

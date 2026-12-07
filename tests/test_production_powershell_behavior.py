@@ -34,8 +34,6 @@ REQUIRED_ENV = {
     "LLM_PRIMARY_BASE_URL": "https://llm.test.invalid/v1",
     "LLM_PRIMARY_MODEL": "test-model",
     "LLM_PRIMARY_API_KEY": "llm-provider-key-2026",
-    "MYSQL_MIGRATION_USER": "crypto_migrator",
-    "MYSQL_MIGRATION_PASSWORD": "mysql-migration-password-2026",
     "ALERT_WEBHOOK_ENABLED": "false",
     "ALERT_EMAIL_ENABLED": "false",
     "ALERT_TELEGRAM_ENABLED": "false",
@@ -311,7 +309,7 @@ def test_secret_materializer_bootstraps_before_workloads_exist(tmp_path: Path):
     applied, state, _ = _run(tmp_path, initial, "-Apply", "-RestartWorkloads")
 
     assert applied.returncode == 0, applied.stderr
-    assert set(state["secrets"]) == {"crypto-secrets", "crypto-migration-secrets"}
+    assert set(state["secrets"]) == {"crypto-secrets"}
     assert state["rollouts"] == []
     assert "no Secret-consuming Deployments exist yet" in applied.stdout
 
@@ -508,16 +506,13 @@ def test_token_rotation_ignores_unrelated_enabled_alert_configuration(tmp_path: 
     )
 
 
-def test_secret_materializer_preflights_both_secret_owners_before_writing(
+def test_secret_materializer_rejects_foreign_secret_owner_before_writing(
     tmp_path: Path,
 ):
     created, state, _ = _run(tmp_path, _state(), "-Apply", "-RestartWorkloads")
     assert created.returncode == 0, created.stderr
     app_version = state["secrets"]["crypto-secrets"]["metadata"]["resourceVersion"]
-    migration_version = state["secrets"]["crypto-migration-secrets"]["metadata"][
-        "resourceVersion"
-    ]
-    state["secrets"]["crypto-migration-secrets"]["metadata"]["labels"][
+    state["secrets"]["crypto-secrets"]["metadata"]["labels"][
         "app.kubernetes.io/managed-by"
     ] = "Helm"
 
@@ -527,10 +522,6 @@ def test_secret_materializer_preflights_both_secret_owners_before_writing(
     assert "not owned by crypto-secret-materializer" in rejected.stderr
     assert (
         state["secrets"]["crypto-secrets"]["metadata"]["resourceVersion"] == app_version
-    )
-    assert (
-        state["secrets"]["crypto-migration-secrets"]["metadata"]["resourceVersion"]
-        == migration_version
     )
 
 
@@ -773,7 +764,6 @@ def test_secret_materializer_limits_takeover_to_paused_argo_resources(tmp_path: 
     }
     takeover_state["secrets"] = {
         "crypto-secrets": application_secret,
-        "crypto-migration-secrets": _legacy_argo_secret("crypto-migration-secrets"),
     }
     taken_over, state, _ = _run(
         tmp_path,
@@ -894,10 +884,6 @@ def test_secret_materializer_dry_run_reconcile_retain_clear_and_read_failure(
     app_values = _decoded(state["secrets"]["crypto-secrets"])
     assert app_values["MYSQL_PASSWORD"] == REQUIRED_ENV["MYSQL_APP_PASSWORD"]
     assert "COGNITION_CASELIB_DATASOURCE_PASSWORD" not in app_values
-    assert set(_decoded(state["secrets"]["crypto-migration-secrets"])) == {
-        "MYSQL_MIGRATION_USER",
-        "MYSQL_MIGRATION_PASSWORD",
-    }
     assert all(value not in applied.stdout for value in REQUIRED_ENV.values())
     assert {
         entry["resource"] for entry in state["rollouts"] if entry["action"] == "status"

@@ -120,14 +120,8 @@ public final class CognitionRouteOwnership {
         javaOnly(policies, "/api/cognition/sandbox/share");
         javaOnly(policies, "/api/cognition/sandbox/gallery");
         javaOnly(policies, "/api/cognition/sandbox/gallery/{id}/like");
-        javaFallback(policies,
-                "/api/cognition/diagnose",
-                "/api/cognition/dq/diagnose",
-                "Python 诊断不可用或返回越界词汇时使用 Java 确定性规则");
-        javaFallback(policies,
-                "/api/cognition/ops/diagnose",
-                "/api/cognition/ops/diagnose",
-                "Python 诊断不可用或返回无效结构时使用 Java 运行证据规则");
+        pythonPrimary(policies, "/api/cognition/diagnose", "/api/cognition/dq/diagnose");
+        pythonPrimary(policies, "/api/cognition/ops/diagnose", "/api/cognition/ops/diagnose");
         javaOnly(policies, "/api/cognition/scaling/suggestions");
         return Map.copyOf(policies);
     }

@@ -4,12 +4,12 @@
  * only and refuses any other timeframe (FR-24), so they are not asked for.
  */
 
-/** The timeframes the backend's model writes signals for; the first is the default. */
-export const SIGNAL_TIMEFRAMES = ['1m', '5m', '15m', '1h'] as const
-export type SignalTimeframe = (typeof SIGNAL_TIMEFRAMES)[number]
+import contract from '../../../../../crypto-api-service/src/main/resources/contracts/model-timeframes.json' with { type: 'json' }
 
-export const servesSignals = (timeframe: string): timeframe is SignalTimeframe =>
-  SIGNAL_TIMEFRAMES.some((each) => each === timeframe)
+export const SIGNAL_TIMEFRAMES: readonly string[] = contract.timeframes
+export const DEFAULT_SIGNAL_TIMEFRAME = contract.defaultRead
+
+export const servesSignals = (timeframe: string): boolean => SIGNAL_TIMEFRAMES.includes(timeframe)
 
 export interface Signal {
   /** When the signal was given (epoch ms). */

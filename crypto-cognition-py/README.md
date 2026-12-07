@@ -6,7 +6,8 @@ Agent、Prompt、LLM Gateway、Why/CEP 生成、受约束诊断与报告叙事�
 Java 只负责认证并透传服务端派生的用户身份。
 
 K线证据门禁要求有限正OHLC、正确高低价关系、非负成交量、Java合同的UTC `open_time`、
-无重复开盘时刻且不晚于带偏移的 `retrievedAt`。来源已声明且计数一致的空集合仍是空结果，
+明确支持的 `interval` 和无重复开盘时刻。按开盘时间加周期计算的排他结束时刻须不晚于带偏移的
+`retrievedAt`。来源已声明且计数一致的空集合仍是空结果，
 不改成工具失败；其他不合格K线以失败原因替代，原价格不进入模型观察文本或动态视图。
 这不证明窗口连续、当前新鲜、来源质量合格或历史可见时刻正确；这些资格与逐主张校验仍需补齐。
 
@@ -60,10 +61,10 @@ Windows 使用 `py -3.12 -m venv .venv` 创建环境，并以
 `py -3.12 -m crypto_cognition_sidecar` 启动；启动入口固定为单 worker，避免
 Windows 事件循环和会话连接池被多进程重复初始化。
 
-依赖只在 `pyproject.toml` 声明：`project.dependencies` 是运行时依赖，`dev` extra 是测试与静态检查依赖；
-`uv.lock` 是由该声明生成并提交的传递依赖与哈希锁，更新依赖后必须重新锁定并运行完整门禁。
-Dockerfile 使用 `uv sync --frozen --no-dev --no-editable` 构建可复制运行的 Sidecar 镜像；根目录 `docker/` 与
-`docker-compose.yml` 负责整个平台的运行编排，两者不是重复配置。
+`pyproject.toml` 声明依赖，`uv.lock` 固定传递依赖与制品哈希。更新依赖后须重新锁定并运行完整门禁。
+开发和 CI 使用 `dev` extra 安装测试工具和预编译 Psycopg。省略 extra 直接安装时，
+Psycopg 的 Python 实现需要宿主机提供 libpq。生产 Dockerfile 使用锁定的 `postgres-native` extra 编译 Psycopg，
+与 LZ4 一同链接镜像中的系统库。根目录 `docker/` 与 `docker-compose.yml` 负责整个平台的运行编排。
 
 根目录 `.env.example` 是 Compose/平台部署的输入，Compose 会把 `LLM_PRIMARY_*` 等平台变量映射为
 Sidecar 进程内的 `COGNITION_LLM_*`；本目录 `.env.example` 只用于脱离 Compose 单独启动 Sidecar，
@@ -103,3 +104,7 @@ scope 和有限有效期；Python 只采信签名中的 `userId`，不采信请�
 调用必须有超时和有限重试，非幂等请求不得由传输层盲目重试。
 
 模型兼容客户端关闭 SDK 内置重试，由项目客户端统一执行 `llm_max_retries + 1` 次以内的尝试（每个 provider）。主备降级另计一次 provider 选择；显式 `SECONDARY_ONLY` 成功不标记主模型失败。此次数上限不是整次调查的耗时或费用保证。
+
+### PostgreSQL 初始化
+
+Compose 在 PostgreSQL 空卷上执行 [案例库](../docker/postgres/init/case-library-schema.sql) 和 [会话库](../docker/postgres/init/chat-session-schema.sql) 的当前定义。使用外部 PostgreSQL 时，在启动侧车前将两份初始化 SQL 应用到目标空库，并向侧车账号授予会话表的读写权限。侧车启动只验证会话定义。

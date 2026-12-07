@@ -1,17 +1,21 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.dto.AuditHistory;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.JsonUtil;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
+import java.util.Objects;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,6 +23,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
+import com.crypto.api.dto.ModelOutcomePriceBasis;
 
 /**
  * 模型门控监控服务。
@@ -38,23 +43,10 @@ public class ModelGateMonitorService {
     private final ModelVersionRegistry modelVersionRegistry;
     private final StringRedisTemplate redisTemplate;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
+    private final ModelProperties.Gate gate;
+    private final Clock clock;
 
     private final AtomicReference<Map<String, ModelGateSnapshot>> latestSnapshots = new AtomicReference<>(Map.of());
-
-    @Value("${crypto.model.gate.refreshEnabled:true}")
-    private boolean refreshEnabled;
-
-    @Value("${crypto.model.gate.refreshIntervalMs:300000}")
-    private long refreshIntervalMs;
-
-    @Value("${crypto.model.gate.lookbackHours:72}")
-    private int gateLookbackHours;
-
-    @Value("${crypto.model.gate.scorecardLimit:12}")
-    private int gateScorecardLimit;
-
-    @Value("${crypto.model.gate.auditLimit:50}")
-    private int gateAuditLimit;
 
     @Autowired
     public ModelGateMonitorService(AnalysisService analysisService,
@@ -63,26 +55,27 @@ public class ModelGateMonitorService {
             ModelVersionRegistry modelVersionRegistry,
             StringRedisTemplate redisTemplate,
             ScheduledJobCoordinator scheduledJobCoordinator) {
+        this(analysisService, recommendationService, modelProperties, modelVersionRegistry,
+                redisTemplate, scheduledJobCoordinator, Clock.systemUTC());
+    }
+
+    ModelGateMonitorService(AnalysisService analysisService,
+            ModelOutcomeRecommendationService recommendationService, ModelProperties modelProperties,
+            ModelVersionRegistry modelVersionRegistry, StringRedisTemplate redisTemplate,
+            ScheduledJobCoordinator scheduledJobCoordinator, Clock clock) {
         this.analysisService = analysisService;
         this.recommendationService = recommendationService;
         this.modelProperties = modelProperties;
-        this.modelVersionRegistry = modelVersionRegistry == null ? new ModelVersionRegistry(modelProperties) : modelVersionRegistry;
+        this.modelVersionRegistry = Objects.requireNonNull(modelVersionRegistry);
         this.redisTemplate = redisTemplate;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
-    }
-
-    public ModelGateMonitorService(AnalysisService analysisService,
-            ModelOutcomeRecommendationService recommendationService,
-            ModelProperties modelProperties,
-            StringRedisTemplate redisTemplate,
-            ScheduledJobCoordinator scheduledJobCoordinator) {
-        this(analysisService, recommendationService, modelProperties,
-                new ModelVersionRegistry(modelProperties), redisTemplate, scheduledJobCoordinator);
+        this.gate = Objects.requireNonNull(modelProperties.getGate());
+        this.clock = Objects.requireNonNull(clock);
     }
 
     @Scheduled(fixedRateString = "${crypto.model.gate.refreshIntervalMs:300000}")
     public void refresh() {
-        if (!refreshEnabled || !modelProperties.isEnabled()) {
+        if (!gate.isRefreshEnabled() || !modelProperties.isEnabled()) {
             return;
         }
         scheduledJobCoordinator.run(JOB_NAME, this::refreshInternal);
@@ -94,8 +87,8 @@ public class ModelGateMonitorService {
             latestSnapshots.set(Map.of());
             return;
         }
-        int recentHours = sanitizeRecentHours(gateLookbackHours);
-        int scorecardLimit = sanitizeScorecardLimit(gateScorecardLimit);
+        int recentHours = sanitizeRecentHours(gate.getLookbackHours());
+        int scorecardLimit = sanitizeScorecardLimit(gate.getScorecardLimit());
         Map<String, ModelGateSnapshot> nextSnapshots = new LinkedHashMap<>();
         Map<String, ModelGateSnapshot> previousSnapshots = latestSnapshots.get();
         for (String symbol : symbols) {
@@ -107,8 +100,8 @@ public class ModelGateMonitorService {
             redisTemplate.opsForValue().set(
                     RedisKeys.buildModelGateCurrentKey(symbol),
                     JsonUtil.toJson(snapshot.toMap()),
-                    Math.max(5L, refreshIntervalMs / 1000L * 4L),
-                    TimeUnit.SECONDS);
+                    gate.getRefreshIntervalMs(),
+                    TimeUnit.MILLISECONDS);
             persistAuditIfNeeded(previousSnapshots.get(symbol), snapshot);
         }
         latestSnapshots.set(Map.copyOf(nextSnapshots));
@@ -121,11 +114,16 @@ public class ModelGateMonitorService {
         }
         Map<String, ModelGateSnapshot> snapshots = latestSnapshots.get();
         ModelGateSnapshot cached = snapshots.get(symbol);
-        if (cached != null && cached.recentHours() == sanitizeRecentHours(recentHours)
+        if (cached != null && cacheIsCurrent(cached) && cached.recentHours() == sanitizeRecentHours(recentHours)
                 && hasCurrentVersion(cached)) {
             return cached;
         }
-        return evaluateGate(symbol, sanitizeRecentHours(recentHours), sanitizeScorecardLimit(gateScorecardLimit));
+        return evaluateGate(symbol, sanitizeRecentHours(recentHours), sanitizeScorecardLimit(gate.getScorecardLimit()));
+    }
+
+    private boolean cacheIsCurrent(ModelGateSnapshot snapshot) {
+        long ageMs = clock.millis() - snapshot.updatedAt();
+        return ageMs >= 0L && ageMs < gate.getRefreshIntervalMs();
     }
 
     private boolean hasCurrentVersion(ModelGateSnapshot snapshot) {
@@ -133,41 +131,52 @@ public class ModelGateMonitorService {
         if (best.isEmpty()) {
             return true;
         }
-        return com.crypto.api.dto.ModelOutcomePriceBasis.NEXT_OPEN.name().equals(stringValue(best.get("price_basis")))
+        return ModelOutcomePriceBasis.NEXT_OPEN.name().equals(stringValue(best.get("price_basis")))
                 && modelVersionRegistry.modelVersion(stringValue(best.get("model_name")))
                 .equals(stringValue(best.get("model_version")))
                 && modelVersionRegistry.featureVersion(stringValue(best.get("timeframe")))
                 .equals(stringValue(best.get("feature_version")));
     }
 
-    public List<Map<String, Object>> getRecentGateAudits(String symbol, int limit) {
-        int safeLimit = Math.max(1, Math.min(limit, Math.max(1, gateAuditLimit)));
+    public AuditHistory<Map<String, Object>> getRecentGateAudits(String symbol, int limit) {
+        int retainedLimit = gate.getAuditLimit();
+        int safeLimit = Math.max(1, Math.min(limit, retainedLimit));
         String safeSymbol = symbol == null ? "" : symbol.trim();
+        List<String> rows;
         try {
-            ListOperations<String, String> listOperations = redisTemplate.opsForList();
-            List<String> rows = listOperations.range(RedisKeys.MODEL_GATE_AUDIT, 0, safeLimit * 4L);
-            if (rows == null || rows.isEmpty()) {
-                return List.of();
+            rows = redisTemplate.opsForList().range(RedisKeys.MODEL_GATE_AUDIT, 0, retainedLimit - 1L);
+        } catch (DataAccessException ex) {
+            log.warn("Read model gate audit history failed: type={}", ex.getClass().getSimpleName());
+            return AuditHistory.unavailable();
+        }
+        if (rows == null) {
+            return AuditHistory.unavailable();
+        }
+
+        List<Map<String, Object>> results = new ArrayList<>();
+        int malformedRows = 0;
+        for (String row : rows) {
+            Map<String, Object> audit = decodeGateAudit(row);
+            if (audit == null || !(audit.get("symbol") instanceof String rowSymbol) || rowSymbol.isBlank()) {
+                malformedRows++;
+                continue;
             }
-            List<Map<String, Object>> results = new ArrayList<>();
-            for (String row : rows) {
-                Map<String, Object> map = toMap(row);
-                if (map.isEmpty()) {
-                    continue;
-                }
-                String rowSymbol = stringValue(map.get("symbol"));
-                if (!safeSymbol.isBlank() && !safeSymbol.equalsIgnoreCase(rowSymbol)) {
-                    continue;
-                }
-                results.add(map);
-                if (results.size() >= safeLimit) {
-                    break;
-                }
+            if (results.size() < safeLimit && (safeSymbol.isBlank() || safeSymbol.equalsIgnoreCase(rowSymbol.trim()))) {
+                results.add(audit);
             }
-            return results;
-        } catch (Exception ex) {
-            log.warn("Read model gate audit history failed: {}", ex.getMessage());
-            return List.of();
+        }
+        if (malformedRows > 0) {
+            log.warn("Read model gate audit history with {} malformed rows", malformedRows);
+            return AuditHistory.incomplete(results);
+        }
+        return AuditHistory.observed(results);
+    }
+
+    private static Map<String, Object> decodeGateAudit(String json) {
+        try {
+            return JsonUtil.fromJsonOrThrow(json, new TypeReference<>() {});
+        } catch (IllegalArgumentException ex) {
+            return null;
         }
     }
 
@@ -191,7 +200,7 @@ public class ModelGateMonitorService {
                 symbol == null ? "" : symbol.trim(),
                 safeRecentHours,
                 ready,
-                System.currentTimeMillis(),
+                clock.millis(),
                 registry,
                 champion,
                 challenger,
@@ -321,10 +330,10 @@ public class ModelGateMonitorService {
         }
 
         long sampleCount = toLong(best.get("sample_count"));
-        // 无样本时命中率与平均收益未知，不以 0 代替（FR-05）。
+        // 无样本时命中率与平均收益未知，不以 0 代替。
         Double hitRate = sampleCount > 0 ? toDouble(best.get("hit_rate")) : null;
         Double avgAlignedReturnBps = sampleCount > 0 ? toDouble(best.get("avg_aligned_return_bps")) : null;
-        long updatedAt = System.currentTimeMillis();
+        long updatedAt = clock.millis();
 
         return new ModelGateSnapshot(
                 symbol,
@@ -485,7 +494,7 @@ public class ModelGateMonitorService {
         try {
             ListOperations<String, String> listOperations = redisTemplate.opsForList();
             listOperations.leftPush(RedisKeys.MODEL_GATE_AUDIT, JsonUtil.toJson(payload));
-            listOperations.trim(RedisKeys.MODEL_GATE_AUDIT, 0, Math.max(0, gateAuditLimit - 1));
+            listOperations.trim(RedisKeys.MODEL_GATE_AUDIT, 0, gate.getAuditLimit() - 1);
             redisTemplate.expire(RedisKeys.MODEL_GATE_AUDIT, 7, TimeUnit.DAYS);
         } catch (Exception ex) {
             log.warn("Persist model gate audit failed: {}", ex.getMessage());
@@ -519,11 +528,11 @@ public class ModelGateMonitorService {
     }
 
     private int sanitizeRecentHours(int recentHours) {
-        return Math.max(24, Math.min(recentHours <= 0 ? gateLookbackHours : recentHours, 24 * 30));
+        return Math.max(24, Math.min(recentHours <= 0 ? gate.getLookbackHours() : recentHours, 24 * 30));
     }
 
     private int sanitizeScorecardLimit(int limit) {
-        return Math.max(1, Math.min(limit <= 0 ? gateScorecardLimit : limit, 24));
+        return Math.max(1, Math.min(limit <= 0 ? gate.getScorecardLimit() : limit, 24));
     }
 
     private double sanitizeCanaryRatio() {

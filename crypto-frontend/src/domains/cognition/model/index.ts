@@ -29,7 +29,7 @@ export {
   type ViewKind,
 } from './views'
 export { toolText, type AgentReply, type AnswerView } from './reply'
-export { refusalText, TurnFailure, type ChatTurn, type TurnFailureKind } from './turn'
+export { refusalText, TURN_DEADLINE_EXCEEDED, TurnFailure, type ChatTurn, type TurnFailureKind } from './turn'
 export {
   auditExtraOf,
   feedbackBodyOf,

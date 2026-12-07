@@ -1,14 +1,13 @@
 package com.crypto.api.service.kpi;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.cognition.logging.CognitionKpiResponse;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /** 查询 Agent 对话与告警简报质量指标。 */
-@Slf4j
 @Component
 public class AgentExperienceKpiQuery {
 
@@ -21,15 +20,15 @@ public class AgentExperienceKpiQuery {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
     }
 
-    public CognitionKpiResponse queryAgentChat() {
-        return queryAgentChatKpi();
+    public CognitionKpiResponse queryAgentChat(long tenantId) {
+        return queryAgentChatKpi(tenantId);
     }
 
-    public CognitionKpiResponse queryAlertBrief() {
-        return queryAlertBriefKpi();
+    public CognitionKpiResponse queryAlertBrief(long tenantId) {
+        return queryAlertBriefKpi(tenantId);
     }
 
-    private CognitionKpiResponse queryAgentChatKpi() {
+    private CognitionKpiResponse queryAgentChatKpi(long tenantId) {
         String sql = "SELECT " +
                 "    countIf(event_type = 'agent_chat_response') as agent_chat_count, " +
                 "    countIf(event_type = 'agent_chat_response' AND JSONExtractBool(extra_json, 'grounded')) " +
@@ -70,9 +69,9 @@ public class AgentExperienceKpiQuery {
                 "      AND JSONExtractString(extra_json, 'feedback') = 'ADOPTED') + " +
                 "      countIf(event_type = 'agent_chat_feedback' " +
                 "      AND JSONExtractString(extra_json, 'feedback') = 'IGNORED'))) as agent_adoption_rate " +
-                "  FROM cog_kpi_event "
-                        + "WHERE (event_type = 'agent_chat_response' AND event_origin = 'SERVER') "
-                        + "OR (event_type = 'agent_chat_feedback' AND event_origin = 'CLIENT')";
+                "  FROM cog_kpi_event WHERE tenant_id = ? AND ("
+                        + "(event_type = 'agent_chat_response' AND event_origin = 'SERVER') "
+                        + "OR (event_type = 'agent_chat_feedback' AND event_origin = 'CLIENT'))";
 
         try {
             return clickHouseJdbcTemplate.query(sql, rs -> {
@@ -94,15 +93,13 @@ public class AgentExperienceKpiQuery {
                             .build();
                 }
                 return emptyCognitionKpi();
-            });
-        } catch (Exception e) {
-            log.info("从 ClickHouse 查询 Agent Chat KPI 指标失败，保留反馈 KPI 并将 Agent 指标降级为 0: reason={}",
-                    exceptionType(e));
-            return emptyCognitionKpi();
+            }, tenantId);
+        } catch (RuntimeException failure) {
+            throw new ClickHouseQueryException("queryAgentChatKpi", failure);
         }
     }
 
-    private CognitionKpiResponse queryAlertBriefKpi() {
+    private CognitionKpiResponse queryAlertBriefKpi(long tenantId) {
         String sql = "SELECT " +
                 "    countIf(event_type = 'alert_brief_generated') as alert_brief_count, " +
                 "    countIf(event_type = 'alert_brief_generated' " +
@@ -113,8 +110,8 @@ public class AgentExperienceKpiQuery {
                 "        AND JSONExtractBool(extra_json, 'hasProvenanceWarning'))) / " +
                 "      countIf(event_type = 'alert_brief_generated')) " +
                 "      as alert_brief_provenance_warning_rate " +
-                "  FROM cog_kpi_event "
-                        + "WHERE event_type = 'alert_brief_generated' "
+                "  FROM cog_kpi_event WHERE tenant_id = ? "
+                        + "AND event_type = 'alert_brief_generated' "
                         + "AND event_origin = 'SERVER'";
 
         try {
@@ -129,11 +126,9 @@ public class AgentExperienceKpiQuery {
                             .build();
                 }
                 return emptyCognitionKpi();
-            });
-        } catch (Exception e) {
-            log.info("从 ClickHouse 查询告警简报 provenance KPI 失败，保留其他 KPI 并将简报 provenance 指标降级为 0: reason={}",
-                    exceptionType(e));
-            return emptyCognitionKpi();
+            }, tenantId);
+        } catch (RuntimeException failure) {
+            throw new ClickHouseQueryException("queryAlertBriefKpi", failure);
         }
     }
 
@@ -159,7 +154,4 @@ public class AgentExperienceKpiQuery {
                 .build();
     }
 
-    private static String exceptionType(Throwable failure) {
-        return failure == null ? "UnknownFailure" : failure.getClass().getSimpleName();
-    }
 }

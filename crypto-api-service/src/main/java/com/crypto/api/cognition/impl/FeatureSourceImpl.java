@@ -1,18 +1,13 @@
 package com.crypto.api.cognition.impl;
 
+import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.FeatureSource;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -26,13 +21,10 @@ import java.util.Map;
 @Service
 public class FeatureSourceImpl implements FeatureSource {
 
-    private static final DateTimeFormatter CLICKHOUSE_DATETIME_FORMATTER =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private final FeatureModelRepository featureModelRepository;
 
-    private final JdbcTemplate clickHouseJdbcTemplate;
-
-    public FeatureSourceImpl(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
-        this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+    public FeatureSourceImpl(FeatureModelRepository featureModelRepository) {
+        this.featureModelRepository = featureModelRepository;
     }
 
     /**
@@ -56,49 +48,6 @@ public class FeatureSourceImpl implements FeatureSource {
             return Collections.emptyMap();
         }
 
-        String timeStr = toClickHouseDateTime(triggerTime);
-        log.debug("开始抓取特征快照：交易对={}, 截止时间={}", symbol, timeStr);
-
-        String sql = "SELECT rsi, macd, vol, macd_ratio, realized_volatility_20, trend, " +
-                "feature_version, ts, timeframe, closed_at, available_at, feature_spec_digest " +
-                "FROM ads_feature_snapshot_1m FINAL " +
-                "WHERE std_symbol = ? " +
-                "  AND ts <= toDateTime(?) " +
-                "ORDER BY ts DESC, updated_at DESC, timeframe, feature_version DESC LIMIT 1";
-
-        List<Map<String, Object>> rows = clickHouseJdbcTemplate.query(
-                sql,
-                (rs, rowNum) -> {
-                    Map<String, Object> map = new HashMap<>();
-                    map.put("rsi", rs.getBigDecimal("rsi"));
-                    map.put("macd", rs.getBigDecimal("macd"));
-                    map.put("vol", rs.getBigDecimal("vol"));
-                    map.put("macd_ratio", rs.getBigDecimal("macd_ratio"));
-                    map.put("realized_volatility_20", rs.getBigDecimal("realized_volatility_20"));
-                    map.put("trend", rs.getString("trend"));
-                    map.put("feature_version", rs.getString("feature_version"));
-                    map.put("ts", com.crypto.api.support.JdbcTimes.utcDateTime(rs, "ts"));
-                    map.put("timeframe", rs.getString("timeframe"));
-                    map.put("closed_at", com.crypto.api.support.JdbcTimes.utcDateTime(rs, "closed_at"));
-                    map.put("available_at", com.crypto.api.support.JdbcTimes.utcDateTime(rs, "available_at"));
-                    map.put("feature_spec_digest", rs.getString("feature_spec_digest"));
-                    return map;
-                },
-                symbol,
-                timeStr
-        );
-
-        if (rows.isEmpty()) {
-            log.info("未抓取到特征快照：交易对={}, 截止时间={}", symbol, timeStr);
-            return Collections.emptyMap();
-        }
-
-        Map<String, Object> result = rows.get(0);
-        log.info("成功抓取特征快照：交易对={}, ts={}, rsi={}", symbol, result.get("ts"), result.get("rsi"));
-        return result;
-    }
-
-    private String toClickHouseDateTime(LocalDateTime value) {
-        return value.truncatedTo(ChronoUnit.SECONDS).format(CLICKHOUSE_DATETIME_FORMATTER);
+        return featureModelRepository.queryFeatureSnapshotAt(symbol, triggerTime);
     }
 }

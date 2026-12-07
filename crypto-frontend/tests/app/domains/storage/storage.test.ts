@@ -131,6 +131,28 @@ describe('storage · overview and risk', () => {
     expect(riskFrom({ level: 'SEVERE' }, undefined)).toMatchObject({ level: 'unknown', auditStatus: 'UNKNOWN' })
   })
 
+  it('keeps measured zero and unknown fields in an incomplete audit reading', () => {
+    const fields = {
+      enabled: true,
+      level: 'UNKNOWN',
+      reason: 'data-volume-usage-incomplete',
+      auditReportStatus: 'READY',
+      volumeUsedBytes: 0,
+      volumeTotalBytes: null,
+    }
+    const risk = riskFrom(fields, undefined)
+    expect(risk).toMatchObject({
+      level: 'unknown',
+      auditStatus: 'READY',
+      usedBytes: 0,
+      totalBytes: undefined,
+      usageRate: undefined,
+    })
+    expect(riskDescription(risk)).toBe('已采集部分数据卷读数，当前信息不足以判断存储风险。')
+    expect(riskFrom({ ...fields, auditReportStatus: 'UNAVAILABLE' }, 5).usedBytes).toBeUndefined()
+    expect(riskFrom({ ...fields, level: 'SEVERE' }, 5).usedBytes).toBeUndefined()
+  })
+
   it('a critical volume keeps its usage and thresholds, held to 0–1; its words warn that the disk is not the project [E-G7-27]', () => {
     const risk = riskFrom(
       {

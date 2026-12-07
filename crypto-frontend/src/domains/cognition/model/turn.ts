@@ -5,6 +5,8 @@
 
 import type { StreamEvent } from './stream-protocol'
 
+export const TURN_DEADLINE_EXCEEDED = 'cognition_deadline_exceeded'
+
 /** One turn as the conversation asks for it. */
 /** What the conversation is about, sent with each turn (FR-02): where it was opened, the alert, the evidence. */
 interface TurnContext {

@@ -6,59 +6,69 @@ $ErrorActionPreference = "Stop"
 
 function Convert-SizeToBytes {
     param([string]$SizeText)
-    if ([string]::IsNullOrWhiteSpace($SizeText)) { return 0L }
-    $normalized = $SizeText.Trim()
-    $match = [regex]::Match($normalized, '([\d\.]+)\s*([KMGTP]?B)')
-    if (-not $match.Success) { return 0L }
-    $value = [double]$match.Groups[1].Value
-    $unit = $match.Groups[2].Value.ToUpper()
-    switch ($unit) {
-        "KB" { return [long]($value * 1KB) }
-        "MB" { return [long]($value * 1MB) }
-        "GB" { return [long]($value * 1GB) }
-        "TB" { return [long]($value * 1TB) }
-        default { return [long]$value }
+    $match = [regex]::Match($SizeText.Trim(), '^([0-9]+(?:\.[0-9]+)?)\s*([KMGTP]?B)$', 'IgnoreCase')
+    if (-not $match.Success) { return $null }
+    try {
+        $value = [decimal]::Parse($match.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
+        switch ($match.Groups[2].Value.ToUpperInvariant()) {
+            "KB" { return [long]($value * 1KB) }
+            "MB" { return [long]($value * 1MB) }
+            "GB" { return [long]($value * 1GB) }
+            "TB" { return [long]($value * 1TB) }
+            "PB" { return [long]($value * 1PB) }
+            default { return [long]$value }
+        }
+    } catch {
+        return $null
     }
 }
 
 function Get-DockerSystemDfSummary {
-    $raw = docker system df --format '{{json .}}' 2>$null
-    if (-not $raw) {
-        return @{
-            imagesBytes = 0
-            containersBytes = 0
-            volumesBytes = 0
-            buildCacheBytes = 0
+    $summary = @{
+        imagesBytes = $null
+        containersBytes = $null
+        volumesBytes = $null
+        buildCacheBytes = $null
+        estimatedUsedBytes = $null
+    }
+    $fields = @{
+        "Images" = "imagesBytes"
+        "Containers" = "containersBytes"
+        "Local Volumes" = "volumesBytes"
+        "Build Cache" = "buildCacheBytes"
+    }
+    try {
+        $raw = docker system df --format '{{json .}}' 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $raw) { return $summary }
+        $rows = $raw | ForEach-Object { $_ | ConvertFrom-Json }
+        $seen = @{}
+        foreach ($row in $rows) {
+            $field = $fields[[string]$row.Type]
+            if ($null -eq $field) { continue }
+            if ($seen.ContainsKey($field)) {
+                $summary[$field] = $null
+                continue
+            }
+            $seen[$field] = $true
+            $summary[$field] = Convert-SizeToBytes ([string]$row.Size)
         }
-    }
-    $rows = $raw | ForEach-Object { $_ | ConvertFrom-Json }
-    $imagesBytes = 0L
-    $containersBytes = 0L
-    $volumesBytes = 0L
-    $buildCacheBytes = 0L
-    foreach ($row in $rows) {
-        $type = [string]$row.Type
-        $sizeBytes = Convert-SizeToBytes([string]$row.Size)
-        switch ($type) {
-            "Images" { $imagesBytes = $sizeBytes }
-            "Containers" { $containersBytes = $sizeBytes }
-            "Local Volumes" { $volumesBytes = $sizeBytes }
-            "Build Cache" { $buildCacheBytes = $sizeBytes }
+        if (@($rows).Count -eq $fields.Count -and
+            $null -ne $summary.imagesBytes -and $null -ne $summary.containersBytes -and
+            $null -ne $summary.volumesBytes -and $null -ne $summary.buildCacheBytes) {
+            $summary.estimatedUsedBytes = [long]([decimal]$summary.imagesBytes + $summary.containersBytes +
+                $summary.volumesBytes + $summary.buildCacheBytes)
         }
+    } catch {
+        return $summary
     }
-    return @{
-        imagesBytes = $imagesBytes
-        containersBytes = $containersBytes
-        volumesBytes = $volumesBytes
-        buildCacheBytes = $buildCacheBytes
-    }
+    return $summary
 }
 
 function Get-DockerWslUsage {
     $result = @{
-        dockerWslUsedBytes = 0L
-        dockerWslTotalBytes = 0L
-        dockerWslUsageRate = 0.0
+        dockerWslUsedBytes = $null
+        dockerWslTotalBytes = $null
+        dockerWslUsageRate = $null
     }
 
     function Try-ParseDfLine {
@@ -74,7 +84,7 @@ function Get-DockerWslUsage {
         $total = [long]$match.Groups[1].Value
         $used = [long]$match.Groups[2].Value
         $usePercent = [long]$match.Groups[3].Value
-        if ($total -le 0 -or $used -lt 0) {
+        if ($total -le 0 -or $used -gt $total -or $usePercent -gt 100) {
             return $null
         }
         return @{
@@ -90,11 +100,11 @@ function Get-DockerWslUsage {
             [string]$Path
         )
         try {
-            $dfLine = wsl.exe -d $Distro -- sh -lc "df -B1 $Path 2>/dev/null | tail -1" 2>$null
-            if (-not $dfLine) {
+            $dfOutput = wsl.exe -d $Distro -- df -P -B1 $Path 2>$null
+            if ($LASTEXITCODE -ne 0 -or -not $dfOutput) {
                 return $null
             }
-            return Try-ParseDfLine -Line ($dfLine | Out-String)
+            return Try-ParseDfLine -Line ($dfOutput | Select-Object -Last 1)
         } catch {
             return $null
         }
@@ -103,7 +113,10 @@ function Get-DockerWslUsage {
     try {
         $availableDistros = @()
         try {
-            $availableDistros = wsl.exe -l -q 2>$null | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+            $listedDistros = wsl.exe -l -q 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $availableDistros = @($listedDistros | ForEach-Object { ($_ -replace '\x00', '').Trim() } | Where-Object { $_ })
+            }
         } catch {
             $availableDistros = @()
         }
@@ -114,7 +127,7 @@ function Get-DockerWslUsage {
             }
             foreach ($path in @("/var/lib/docker", "/mnt/wsl/docker-desktop-data/data/docker")) {
                 $usage = Try-GetDistroUsage -Distro $distro -Path $path
-                if ($usage -ne $null -and [long]$usage.used -gt 0) {
+                if ($null -ne $usage) {
                     $result.dockerWslUsedBytes = [long]$usage.used
                     $result.dockerWslTotalBytes = [long]$usage.total
                     $result.dockerWslUsageRate = [double]$usage.usageRate
@@ -144,14 +157,15 @@ function Get-DockerWslUsage {
     } catch {
     }
     foreach ($path in $candidatePaths) {
-        if (-not [string]::IsNullOrWhiteSpace($path) -and (Test-Path $path)) {
-            $size = (Get-Item $path).Length
-            if ($size -gt 0) {
-                $result.dockerWslUsedBytes = [long]$size
-                $result.dockerWslTotalBytes = 0L
-                $result.dockerWslUsageRate = 0.0
+        if ([string]::IsNullOrWhiteSpace($path)) { continue }
+        try {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+            $file = Get-Item -LiteralPath $path
+            if ($file.Length -gt 0) {
+                $result.dockerWslUsedBytes = [long]$file.Length
                 return $result
             }
+        } catch {
         }
     }
     return $result
@@ -159,21 +173,20 @@ function Get-DockerWslUsage {
 
 function Get-KafkaVolumeBytes {
     $volumePath = "\\wsl$\docker-desktop-data\data\docker\volumes"
-    if (-not (Test-Path $volumePath)) {
-        return 0L
-    }
-    $targets = Get-ChildItem -Path $volumePath -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -like "*kafka*" -or $_.Name -like "*kraft*" }
-    $total = 0L
-    foreach ($dir in $targets) {
-        try {
-            $size = (Get-ChildItem -Path $dir.FullName -Recurse -File -ErrorAction SilentlyContinue |
-                Measure-Object -Property Length -Sum).Sum
-            if ($size) { $total += [long]$size }
-        } catch {
+    try {
+        $targets = Get-ChildItem -LiteralPath $volumePath -Directory -Force |
+            Where-Object { $_.Name -like "*kafka*" -or $_.Name -like "*kraft*" }
+        if (-not $targets) { return $null }
+        $total = 0L
+        foreach ($dir in $targets) {
+            Get-ChildItem -LiteralPath $dir.FullName -Recurse -File -Force | ForEach-Object {
+                $total = [long]($total + $_.Length)
+            }
         }
+        return $total
+    } catch {
+        return $null
     }
-    return $total
 }
 
 $outputDir = Split-Path -Path $OutputPath -Parent
@@ -183,29 +196,19 @@ if (-not [string]::IsNullOrWhiteSpace($outputDir) -and -not (Test-Path $outputDi
 
 $dfSummary = Get-DockerSystemDfSummary
 $dockerWslUsage = Get-DockerWslUsage
-$dockerWslBytes = [long]$dockerWslUsage.dockerWslUsedBytes
+$dockerWslBytes = $dockerWslUsage.dockerWslUsedBytes
 $kafkaBytes = Get-KafkaVolumeBytes
-if ([long]$dockerWslBytes -le 0) {
-    $estimatedTotal = [long]$dfSummary.imagesBytes + [long]$dfSummary.containersBytes + [long]$dfSummary.volumesBytes + [long]$dfSummary.buildCacheBytes
-    if ($estimatedTotal -gt 0) {
-        $dockerWslBytes = $estimatedTotal
-        if ([long]$dockerWslUsage.dockerWslUsedBytes -le 0) {
-            $dockerWslUsage.dockerWslUsedBytes = $dockerWslBytes
-        }
-        if ([long]$dockerWslUsage.dockerWslTotalBytes -le 0) {
-            # 总容量未知，不再伪造 100% 占用率
-            $dockerWslUsage.dockerWslTotalBytes = 0L
-            $dockerWslUsage.dockerWslUsageRate = 0.0
-        }
-    }
+if ($null -eq $dockerWslBytes) {
+    $dockerWslBytes = $dfSummary.estimatedUsedBytes
 }
 
 $report = [ordered]@{
+    schemaVersion = 2
     ts = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
     dockerWslBytes = $dockerWslBytes
-    dockerWslUsedBytes = [long]$dockerWslUsage.dockerWslUsedBytes
-    dockerWslTotalBytes = [long]$dockerWslUsage.dockerWslTotalBytes
-    dockerWslUsageRate = [double]$dockerWslUsage.dockerWslUsageRate
+    dockerWslUsedBytes = $dockerWslBytes
+    dockerWslTotalBytes = $dockerWslUsage.dockerWslTotalBytes
+    dockerWslUsageRate = $dockerWslUsage.dockerWslUsageRate
     kafkaBytes = $kafkaBytes
     imagesBytes = $dfSummary.imagesBytes
     containersBytes = $dfSummary.containersBytes

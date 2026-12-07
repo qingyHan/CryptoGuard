@@ -17,8 +17,12 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.authentication.InternalAuthenticationServiceException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -41,6 +45,8 @@ class AuthServiceTest {
     private RefreshTokenMapper refreshTokenMapper;
     private JwtTokenProvider jwtTokenProvider;
     private PasswordEncoder passwordEncoder;
+    private JwtRevocationService revocation;
+    private PlatformTransactionManager transactionManager;
 
     private AuthService authService;
 
@@ -54,9 +60,12 @@ class AuthServiceTest {
         refreshTokenMapper = mock(RefreshTokenMapper.class);
         jwtTokenProvider = mock(JwtTokenProvider.class);
         passwordEncoder = mock(PasswordEncoder.class);
+        revocation = mock(JwtRevocationService.class);
+        transactionManager = mock(PlatformTransactionManager.class);
+        when(transactionManager.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
 
         authService = new AuthService(authManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
-                refreshTokenMapper, jwtTokenProvider, passwordEncoder);
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation, transactionManager);
     }
 
     // =========== login() ===========
@@ -93,7 +102,7 @@ class AuthServiceTest {
         when(jwtTokenProvider.createRefreshToken(any())).thenReturn("refresh-token");
         when(jwtTokenProvider.getExpiration(anyString())).thenReturn(LocalDateTime.now().plusDays(7));
         when(jwtTokenProvider.getAccessTokenTtlSeconds()).thenReturn(86400L);
-        when(refreshTokenMapper.insert(any())).thenReturn(1);
+        when(refreshTokenMapper.insert((RefreshToken) any())).thenReturn(1);
 
         AuthTokenResponse response = authService.login(req);
 
@@ -135,7 +144,7 @@ class AuthServiceTest {
         user.setPasswordHash("plaintext123");
         when(userMapper.selectOne(any())).thenReturn(user);
         assertThrows(BadCredentialsException.class, () -> authService.login(req));
-        verify(userMapper, never()).updateById(any());
+        verify(userMapper, never()).updateById((User) any());
     }
 
     @Test
@@ -216,6 +225,7 @@ class AuthServiceTest {
         when(jwtTokenProvider.createRefreshToken(any())).thenReturn(newToken);
         when(jwtTokenProvider.getExpiration(newToken)).thenReturn(LocalDateTime.now().plusDays(7));
         when(jwtTokenProvider.getAccessTokenTtlSeconds()).thenReturn(3600L);
+        when(refreshTokenMapper.insert((RefreshToken) any())).thenReturn(1);
 
         AuthTokenResponse response = authService.refresh(oldToken);
 
@@ -227,6 +237,9 @@ class AuthServiceTest {
         verify(refreshTokenMapper).insert(tokenCaptor.capture());
         assertNotEquals(newToken, tokenCaptor.getValue().getToken());
         assertEquals(64, tokenCaptor.getValue().getToken().length());
+        verify(revocation).requireAvailable();
+        verify(revocation, never()).revoke(any(), any());
+        verify(transactionManager).commit(any());
     }
 
     @Test
@@ -246,7 +259,7 @@ class AuthServiceTest {
     void login_revocationStoreDown_issuesNoTokens() {
         JwtRevocationService revocation = mock(JwtRevocationService.class);
         AuthService service = new AuthService(authManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
-                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation);
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation, transactionManager);
         LoginRequest req = new LoginRequest();
         req.setUsername("admin");
         req.setPassword("pass123");
@@ -256,14 +269,14 @@ class AuthServiceTest {
 
         assertThrows(RevocationStoreUnavailableException.class, () -> service.login(req));
         verify(jwtTokenProvider, never()).createAccessToken(any());
-        verify(refreshTokenMapper, never()).insert(any());
+        verify(refreshTokenMapper, never()).insert((RefreshToken) any());
     }
 
     @Test
     void login_wrongPassword_staysUnauthorizedEvenWhenStoreIsDown() {
         JwtRevocationService revocation = mock(JwtRevocationService.class);
         AuthService service = new AuthService(authManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
-                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation);
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation, transactionManager);
         LoginRequest req = new LoginRequest();
         req.setUsername("admin");
         req.setPassword("wrong");
@@ -277,7 +290,7 @@ class AuthServiceTest {
     void refresh_revocationStoreDown_keepsTheOldRefreshTokenUsable() {
         JwtRevocationService revocation = mock(JwtRevocationService.class);
         AuthService service = new AuthService(authManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
-                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation);
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation, transactionManager);
         String oldToken = "old-refresh-token";
         when(jwtTokenProvider.validateToken(oldToken)).thenReturn(true);
         when(jwtTokenProvider.getTokenType(oldToken)).thenReturn(JwtTokenProvider.TOKEN_TYPE_REFRESH);
@@ -306,7 +319,7 @@ class AuthServiceTest {
         }
         JwtRevocationService revocation = mock(JwtRevocationService.class);
         AuthService service = new AuthService(authManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
-                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation);
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation, transactionManager);
         when(jwtTokenProvider.validateToken(anyString())).thenReturn(true);
         when(jwtTokenProvider.getJti(anyString())).thenReturn("jti-1");
         when(jwtTokenProvider.getExpiration(anyString())).thenReturn(LocalDateTime.now().plusHours(1));
@@ -324,7 +337,7 @@ class AuthServiceTest {
         initRefreshTokenTableInfo();
         JwtRevocationService revocation = mock(JwtRevocationService.class);
         AuthService service = new AuthService(authManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
-                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation);
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation, transactionManager);
         when(jwtTokenProvider.getRefreshTokenTtlSeconds()).thenReturn(604_800L);
 
         service.logoutAll(42L);
@@ -339,7 +352,7 @@ class AuthServiceTest {
         initRefreshTokenTableInfo();
         JwtRevocationService revocation = mock(JwtRevocationService.class);
         AuthService service = new AuthService(authManager, userMapper, roleMapper, userRoleMapper, tenantMapper,
-                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation);
+                refreshTokenMapper, jwtTokenProvider, passwordEncoder, revocation, transactionManager);
         when(jwtTokenProvider.getRefreshTokenTtlSeconds()).thenReturn(604_800L);
         doThrow(new RevocationStoreUnavailableException("redis down", null))
                 .when(revocation).revokeAllForUser(any(), any(), any());
@@ -349,13 +362,60 @@ class AuthServiceTest {
     }
 
     @Test
-    void logoutAndLogoutAllMustNotHoldDatabaseTransactionsAcrossRedisRevocation() throws Exception {
-        assertNull(AuthService.class.getMethod("logout", String.class)
-                .getAnnotation(org.springframework.transaction.annotation.Transactional.class));
-        assertNull(AuthService.class.getMethod("logout", String.class, String.class)
-                .getAnnotation(org.springframework.transaction.annotation.Transactional.class));
-        assertNull(AuthService.class.getMethod("logoutAll", Long.class)
-                .getAnnotation(org.springframework.transaction.annotation.Transactional.class));
+    void refresh_lostRotation_returnsNoTokensAndRollsBack() {
+        prepareRefresh();
+        when(refreshTokenMapper.update(isNull(), any())).thenReturn(0);
+        assertThrows(BadCredentialsException.class, () -> authService.refresh("old"));
+        verify(refreshTokenMapper, never()).insert((RefreshToken) any());
+        verify(transactionManager).rollback(any());
+        verify(transactionManager, never()).commit(any());
+    }
+
+    @Test
+    void refresh_replacementNotPersisted_rollsBackOldRevocation() {
+        prepareRefresh();
+        when(refreshTokenMapper.update(isNull(), any())).thenReturn(1);
+        when(refreshTokenMapper.insert((RefreshToken) any())).thenReturn(0);
+        assertThrows(IllegalStateException.class, () -> authService.refresh("old"));
+        verify(transactionManager).rollback(any());
+        verify(transactionManager, never()).commit(any());
+    }
+
+    @Test
+    void refresh_ownerMismatch_doesNotIssueTokensOrAccessRedis() {
+        prepareRefresh();
+        when(jwtTokenProvider.getUserId("old")).thenReturn(99L);
+        assertThrows(BadCredentialsException.class, () -> authService.refresh("old"));
+        verifyNoInteractions(revocation);
+        verify(refreshTokenMapper, never()).update(isNull(), any());
+        verify(jwtTokenProvider, never()).createAccessToken(any());
+    }
+
+    private void prepareRefresh() {
+        when(jwtTokenProvider.validateToken("old")).thenReturn(true);
+        when(jwtTokenProvider.getTokenType("old")).thenReturn(JwtTokenProvider.TOKEN_TYPE_REFRESH);
+        when(jwtTokenProvider.getUserId("old")).thenReturn(1L);
+        when(refreshTokenMapper.selectOne(any())).thenReturn(RefreshToken.builder()
+                .id(10L).userId(1L).revoked(0).build());
+        when(userMapper.selectById(1L)).thenReturn(buildUser(1L, "admin"));
+        when(roleMapper.selectRolesByUserId(1L)).thenReturn(List.of());
+        when(jwtTokenProvider.createAccessToken(any())).thenReturn("access");
+        when(jwtTokenProvider.createRefreshToken(any())).thenReturn("replacement");
+        when(jwtTokenProvider.getExpiration("replacement")).thenReturn(LocalDateTime.now().plusDays(7));
+    }
+
+    @Test
+    void login_providerFailureKeepsItsFailureTypeAndDoesNotIssueTokens() {
+        var request = new LoginRequest();
+        request.setUsername("synthetic-user");
+        request.setPassword("synthetic-pass");
+        for (RuntimeException failure : List.of(
+                new InternalAuthenticationServiceException("synthetic private provider failure"),
+                new DataAccessResourceFailureException("synthetic private database failure"))) {
+            doThrow(failure).when(authManager).authenticate(any());
+            assertSame(failure, assertThrows(RuntimeException.class, () -> authService.login(request)));
+        }
+        verifyNoInteractions(userMapper, roleMapper, refreshTokenMapper, jwtTokenProvider, revocation);
     }
 
     private static void initRefreshTokenTableInfo() {

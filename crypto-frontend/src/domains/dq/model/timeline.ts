@@ -7,6 +7,7 @@ import { booleanIn, countIn, momentIn, textIn, textsIn, type Fields } from '@/sh
 
 import { exchangeName, stateText, triggerText } from './codes'
 import { reasonText } from './reason'
+import { measuresFrom, measureText } from './remediation'
 
 export type TimelineKind = 'lifecycle' | 'remediation' | 'manual' | 'acknowledgement'
 
@@ -52,7 +53,7 @@ const unique = (lines: readonly string[]): string[] => [...new Set(lines)]
 
 /** Where a plan applies: an exchange (or all of them) and how widely. */
 const placeText = (exchange: string | undefined, scope: string | undefined): string =>
-  `${exchange === undefined ? '全局' : exchangeName(exchange)} / ${stateText(scope ?? 'NONE')}`
+  `${scope === 'MULTIPLE' ? '分项范围' : exchange === undefined ? '全局' : exchangeName(exchange)} / ${stateText(scope ?? 'NONE')}`
 
 function lifecycleEntry(fields: Fields, index: number): TimelineEntry {
   const lifecycle = textIn(fields, 'lifecycleStatus')
@@ -85,7 +86,7 @@ function remediationEntry(fields: Fields, index: number): TimelineEntry {
     `来源：${triggerText(textIn(fields, 'triggerType'))}`,
     ...(hasPrevious
       ? [
-          `前态：${stateText(previousAction ?? 'NONE')} / ${previousExchange === undefined ? '全局' : exchangeName(previousExchange)} → ${stateText(action ?? 'NONE')} / ${exchange === undefined ? '全局' : exchangeName(exchange)}`,
+          `前态：${stateText(previousAction ?? 'NONE')} / ${textIn(fields, 'previousScope') === 'MULTIPLE' ? '分项范围' : previousExchange === undefined ? '全局' : exchangeName(previousExchange)} → ${stateText(action ?? 'NONE')} / ${textIn(fields, 'scope') === 'MULTIPLE' ? '分项范围' : exchange === undefined ? '全局' : exchangeName(exchange)}`,
         ]
       : []),
     ...(expired
@@ -98,6 +99,26 @@ function remediationEntry(fields: Fields, index: number): TimelineEntry {
       ? '整所暂停'
       : `抑制 ${String(countIn(fields, 'suppressedSymbolCount') ?? suppressed)} 对`,
   ]
+  for (const [key, label] of [
+    ['previousMeasures', '前态措施'],
+    ['measures', '本次措施'],
+  ] as const) {
+    if (!(key in fields)) continue
+    try {
+      const measures = measuresFrom(fields[key])
+      lines.push(
+        ...(measures.length === 0
+          ? [`${label}：无`]
+          : measures.map(
+              (measure) =>
+                `${label}：${measureText(measure)}；发出 ${new Date(measure.issuedAt).toISOString()}；计划到期 ${new Date(measure.expireAt).toISOString()}`,
+            )),
+      )
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error
+      lines.push(`${label}：记录无效，无法确认范围与期限`)
+    }
+  }
   return {
     key: `remediation-${String(index)}`,
     kind: 'remediation',

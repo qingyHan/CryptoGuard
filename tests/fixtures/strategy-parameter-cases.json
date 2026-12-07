@@ -1,0 +1,200 @@
+{
+  "contractVersion": "strategy-parameters-v1",
+  "cases": [
+    {
+      "id": "price-min",
+      "type": "PRICE_SPIKE",
+      "parameters": {
+        "threshold": 0.1,
+        "timeWindow": 1
+      },
+      "errors": []
+    },
+    {
+      "id": "price-fraction",
+      "type": "PRICE_SPIKE",
+      "parameters": {
+        "threshold": 1.25,
+        "timeWindow": 60
+      },
+      "errors": []
+    },
+    {
+      "id": "drop-fraction",
+      "type": "PRICE_DROP",
+      "parameters": {
+        "threshold": 0.15,
+        "timeWindow": 1440
+      },
+      "errors": []
+    },
+    {
+      "id": "price-max",
+      "type": "PRICE_DROP",
+      "parameters": {
+        "threshold": 50,
+        "timeWindow": 1440
+      },
+      "errors": []
+    },
+    {
+      "id": "volume-fraction",
+      "type": "VOLUME_ANOMALY",
+      "parameters": {
+        "multiplier": 1.25,
+        "baseWindow": 24
+      },
+      "errors": []
+    },
+    {
+      "id": "old-volume-max",
+      "type": "VOLUME_ALERT",
+      "parameters": {
+        "multiplier": 10,
+        "baseWindow": 168
+      },
+      "errors": []
+    },
+    {
+      "id": "whale-fraction",
+      "type": "WHALE_TRADE",
+      "parameters": {
+        "minAmount": 10000.5
+      },
+      "errors": []
+    },
+    {
+      "id": "old-whale-fraction",
+      "type": "WHALE_ALERT",
+      "parameters": {
+        "minAmount": 10000.5
+      },
+      "errors": []
+    },
+    {
+      "id": "whale-max",
+      "type": "WHALE_TRADE",
+      "parameters": {
+        "minAmount": 10000000
+      },
+      "errors": []
+    },
+    {
+      "id": "exact-whole-text",
+      "type": "PRICE_SPIKE",
+      "parameters": {
+        "threshold": "2.125",
+        "timeWindow": "1e1"
+      },
+      "errors": []
+    },
+    {
+      "id": "fractional-minute",
+      "type": "PRICE_SPIKE",
+      "parameters": {
+        "threshold": 5,
+        "timeWindow": 1.5
+      },
+      "errors": [
+        {
+          "field": "parameters.timeWindow",
+          "code": "NOT_INTEGER"
+        }
+      ]
+    },
+    {
+      "id": "near-whole-minute",
+      "type": "PRICE_SPIKE",
+      "parameters": {
+        "threshold": 5,
+        "timeWindow": 1.0000000001
+      },
+      "errors": [
+        {
+          "field": "parameters.timeWindow",
+          "code": "NOT_INTEGER"
+        }
+      ]
+    },
+    {
+      "id": "over-price",
+      "type": "PRICE_DROP",
+      "parameters": {
+        "threshold": 50.1,
+        "timeWindow": 60
+      },
+      "errors": [
+        {
+          "field": "parameters.threshold",
+          "code": "OUT_OF_RANGE"
+        }
+      ]
+    },
+    {
+      "id": "under-price",
+      "type": "PRICE_SPIKE",
+      "parameters": {
+        "threshold": 0.09,
+        "timeWindow": 60
+      },
+      "errors": [
+        {
+          "field": "parameters.threshold",
+          "code": "OUT_OF_RANGE"
+        }
+      ]
+    },
+    {
+      "id": "invalid-volume",
+      "type": "VOLUME_ANOMALY",
+      "parameters": {
+        "multiplier": "oops",
+        "baseWindow": 24
+      },
+      "errors": [
+        {
+          "field": "parameters.multiplier",
+          "code": "NOT_A_NUMBER"
+        }
+      ]
+    },
+    {
+      "id": "over-baseline",
+      "type": "VOLUME_ANOMALY",
+      "parameters": {
+        "multiplier": 3,
+        "baseWindow": 169
+      },
+      "errors": [
+        {
+          "field": "parameters.baseWindow",
+          "code": "OUT_OF_RANGE"
+        }
+      ]
+    },
+    {
+      "id": "missing-amount",
+      "type": "WHALE_TRADE",
+      "parameters": {},
+      "errors": [
+        {
+          "field": "parameters.minAmount",
+          "code": "REQUIRED"
+        }
+      ]
+    },
+    {
+      "id": "under-amount",
+      "type": "WHALE_TRADE",
+      "parameters": {
+        "minAmount": 9999.5
+      },
+      "errors": [
+        {
+          "field": "parameters.minAmount",
+          "code": "OUT_OF_RANGE"
+        }
+      ]
+    }
+  ]
+}

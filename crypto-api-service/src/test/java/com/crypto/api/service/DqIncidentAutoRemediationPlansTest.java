@@ -1,15 +1,27 @@
 package com.crypto.api.service;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DqIncidentAutoRemediationPlansTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"UNKNOWN", "STARTING"})
+    void pendingEvidenceNeverCreatesANewDeadlineFromResidualScoreFields(String status) {
+        var pending = snapshot(status, 1L, 5L, 0.0d, "OKX");
+        assertFalse(DqIncidentAutoRemediationPlans.shouldQueryImpactedSymbols(pending, true, 0.35d));
+        assertFalse(DqIncidentAutoRemediationPlans.buildAutoPlan(pending, List.of(), true,
+                300_000L, 3, 0.35d, 10_000L).active());
+    }
 
     @Test
     void shouldNotQueryImpactedSymbolsWhenIncidentHasNoPressure() {
@@ -65,6 +77,20 @@ class DqIncidentAutoRemediationPlansTest {
     }
 
     @Test
+    void measuredZeroTriggersLowScoreSuppressionWhileMissingScoreRemainsUnknown() {
+        var missing = snapshot("PASS", 2L, 5L, null, "OKX");
+        var zero = snapshot("PASS", 2L, 5L, 0.0d, "OKX");
+        assertFalse(DqIncidentAutoRemediationPlans.shouldQueryImpactedSymbols(missing, true, 0.35d));
+        assertTrue(DqIncidentAutoRemediationPlans.shouldQueryImpactedSymbols(zero, true, 0.35d));
+        var plan = DqIncidentAutoRemediationPlans.buildAutoPlan(zero,
+                List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 2L)), true, 300_000L, 3, 0.35d, 10_000L);
+        assertTrue(plan.active());
+        assertEquals(true, DqIncidentGapReportPayloads.autoSuppressionState(zero, plan, true, 0.35d, 60_000L).get("scoreTriggered"));
+        assertEquals(0.0d, DqIncidentGapReportPayloads.autoSuppressionState(zero, plan, true, 0.35d, 60_000L).get("minRejectedDqScore"));
+        assertNull(DqIncidentGapReportPayloads.autoSuppressionState(missing, plan, true, 0.35d, 60_000L).get("minRejectedDqScore"));
+    }
+
+    @Test
     void shouldPauseExchangeWhenAlertHasEnoughImpactedSymbols() {
         DqIncidentMonitorService.DqIncidentSnapshot snapshot = snapshot(
                 "ALERT",
@@ -87,7 +113,7 @@ class DqIncidentAutoRemediationPlansTest {
 
         assertTrue(plan.active());
         assertEquals("PAUSE_EXCHANGE_AND_REDUCE_LOAD", plan.action());
-        assertEquals("EXCHANGE", plan.scope());
+        assertEquals("MULTIPLE", plan.scope());
         assertTrue(plan.forceLoadShedding());
         assertTrue(plan.pauseExchange());
         assertEquals(List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"), plan.suppressedSymbols());
@@ -115,19 +141,20 @@ class DqIncidentAutoRemediationPlansTest {
                 false);
 
         assertTrue(plan.active());
-        assertEquals("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS", plan.action());
+        assertEquals("REDUCE_LOAD", plan.action());
         assertTrue(plan.forceLoadShedding());
         assertFalse(plan.pauseExchange());
         assertEquals(List.of(), plan.suppressedSymbols());
         assertEquals(List.of(), plan.impactedSymbols());
-        assertTrue(plan.reason().contains("impactedSymbols=unavailable"));
+        assertEquals(DqRemediationEvidence.Targets.UNAVAILABLE, plan.evidence().targets());
+        assertTrue(plan.evidence().pending());
     }
 
     private static DqIncidentMonitorService.DqIncidentSnapshot snapshot(
             String status,
             long recentQuarantinedEvents,
             long warningThreshold,
-            double minRejectedDqScore,
+            Double minRejectedDqScore,
             String topExchange) {
         return new DqIncidentMonitorService.DqIncidentSnapshot(
                 status,

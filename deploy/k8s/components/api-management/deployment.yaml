@@ -1,0 +1,25 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crypto-api
+spec:
+  template:
+    spec:
+      containers:
+        - name: crypto-api
+          ports:
+            - name: management
+              containerPort: 9095
+          env:
+            - name: MANAGEMENT_SERVER_PORT
+              value: "9095"
+            - name: MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE
+              value: health,info,prometheus
+            - name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ADD_ADDITIONAL_PATHS
+              value: "true"
+          readinessProbe:
+            httpGet:
+              path: /readyz
+          livenessProbe:
+            httpGet:
+              path: /livez

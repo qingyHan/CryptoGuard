@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import {
   categoryText,
@@ -24,7 +24,7 @@ import { lagText, LINE_TONE, throughputText } from './format'
 const SCALES = [0.25, 0.5, 0.75, 1, 1.25, 1.5] as const
 const TONES: readonly StatusTone[] = ['ok', 'idle', 'warning', 'high', 'critical', 'unknown']
 
-const markerId = (tone: StatusTone): string => `lineage-arrow-${tone}`
+const boundedScale = (scale: number): number => Math.min(1, Math.max(0.25, Math.floor(scale * 100) / 100))
 
 /** How visible a link is: on the selected chain it stands out, off it it fades; idle links stay faint. */
 function edgeOpacity(
@@ -43,6 +43,8 @@ export interface LineageCanvasProps {
   edges: readonly LineageEdge[]
   address: LineageAddress
   onSelect: (key: string | undefined) => void
+  expanded?: boolean
+  onToggleExpanded: () => void
 }
 
 /**
@@ -51,10 +53,33 @@ export interface LineageCanvasProps {
  * links' protocols, and the rest fades. Filters fade what does not match, leaving every node in place.
  * The drawing scales by its own size (not CSS zoom), and scrolls in its frame.
  */
-export function LineageCanvas({ nodes, edges, address, onSelect }: LineageCanvasProps): React.JSX.Element {
+export function LineageCanvas({
+  nodes,
+  edges,
+  address,
+  onSelect,
+  expanded = false,
+  onToggleExpanded,
+}: LineageCanvasProps): React.JSX.Element {
   const frame = useRef<HTMLElement>(null)
-  const [scale, setScale] = useState(1)
+  const [manualScale, setScale] = useState<number>()
+  const [fitScale, setFitScale] = useState(1)
   const layout = layoutOf(nodes, edges)
+  const scale = manualScale ?? fitScale
+  const id = useId()
+  const markerId = (tone: StatusTone): string => `${id}-lineage-arrow-${tone}`
+  const { width, height } = layout
+  useEffect(() => {
+    const element = frame.current
+    if (!expanded || element === null) return undefined
+    const observer = new ResizeObserver(() => {
+      setFitScale(boundedScale(Math.min(element.clientWidth / width, element.clientHeight / height)))
+    })
+    observer.observe(element)
+    return () => {
+      observer.disconnect()
+    }
+  }, [expanded, width, height])
   const selected = address.node
   const impact = selected === undefined ? undefined : impactOf(selected, edges)
   const inChain = (key: string): boolean =>
@@ -67,13 +92,13 @@ export function LineageCanvas({ nodes, edges, address, onSelect }: LineageCanvas
     if (next !== undefined) setScale(next)
   }
   const fit = (): void => {
-    const width = frame.current?.clientWidth ?? layout.width
-    setScale(Math.min(1, Math.max(0.25, Math.floor((width / layout.width) * 100) / 100)))
+    const availableWidth = frame.current?.clientWidth ?? layout.width
+    setScale(boundedScale(availableWidth / layout.width))
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className={`flex min-w-0 flex-col gap-2 ${expanded ? 'min-h-0 flex-1' : ''}`}>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <Button
           size="sm"
           variant="ghost"
@@ -122,17 +147,31 @@ export function LineageCanvas({ nodes, edges, address, onSelect }: LineageCanvas
             清除选中
           </Button>
         )}
+        {expanded && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setScale(undefined)
+            }}
+          >
+            适应屏幕
+          </Button>
+        )}
+        <Button size="sm" variant="secondary" className="ml-auto" onClick={onToggleExpanded}>
+          {expanded ? '退出全屏' : '全屏展开'}
+        </Button>
       </div>
       <figure
         ref={frame}
         aria-label="数据血缘拓扑图"
-        className="m-0 max-h-[70vh] overflow-auto rounded-panel border border-rule bg-ink-0"
+        className={`m-0 overflow-auto rounded-panel border border-rule bg-ink-0 ${expanded ? 'min-h-0 flex-1' : 'max-h-[70vh]'}`}
       >
         <svg
           width={layout.width * scale}
           height={layout.height * scale}
           viewBox={`0 0 ${String(layout.width)} ${String(layout.height)}`}
-          className="block"
+          className="mx-auto block"
         >
           <defs>
             {TONES.map((tone) => (

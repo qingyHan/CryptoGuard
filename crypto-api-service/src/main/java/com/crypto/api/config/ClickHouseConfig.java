@@ -1,5 +1,9 @@
 package com.crypto.api.config;
 
+import com.crypto.api.cognition.outbound.ClickHouseReportArchive;
+import com.crypto.api.repository.ClickHouseMonitoringTrends;
+import com.crypto.api.repository.QuoteReferenceRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import lombok.Getter;
@@ -10,6 +14,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import javax.sql.DataSource;
+import java.time.Duration;
 
 /**
  * ClickHouse数据源配置
@@ -26,11 +31,18 @@ import javax.sql.DataSource;
 @ConfigurationProperties(prefix = "clickhouse-config")
 public class ClickHouseConfig {
 
+    private static final int MIN_POOL_TIMEOUT_MS = 250;
+    private static final int MAX_QUOTE_REFERENCE_TIMEOUT_MS = 1_000;
+    private static final int MAX_QUOTE_REFERENCE_CONCURRENCY = 2;
+    private static final Duration MAX_MONITORING_TREND_TIMEOUT = Duration.ofSeconds(10);
+
     private String url = "jdbc:clickhouse://localhost:8123/crypto_db?serverTimezone=UTC";
     private String username = "default";
     private String password = "";
     private String driverClassName = "com.clickhouse.jdbc.ClickHouseDriver";
     private PoolConfig pool = new PoolConfig();
+    private QuoteReferenceConfig quoteReference = new QuoteReferenceConfig();
+    private MonitoringTrendConfig monitoringTrend = new MonitoringTrendConfig();
 
     @Getter
     @Setter
@@ -40,6 +52,22 @@ public class ClickHouseConfig {
         private long connectionTimeout = 30000L;
         private long idleTimeout = 600000L;
         private long maxLifetime = 1800000L;
+    }
+
+    @Getter
+    @Setter
+    public static class QuoteReferenceConfig {
+        private int timeoutMs = 750;
+        private int maxConcurrency = MAX_QUOTE_REFERENCE_CONCURRENCY;
+    }
+
+    @Getter
+    @Setter
+    public static class MonitoringTrendConfig {
+        private Duration timeout = Duration.ofSeconds(5);
+        private Duration acquireTimeout = Duration.ofSeconds(1);
+        private Duration socketTimeout = Duration.ofSeconds(2);
+        private int maxConcurrency = 4;
     }
 
     /**
@@ -52,11 +80,7 @@ public class ClickHouseConfig {
      */
     @Bean(name = "clickHouseDataSource")
     public DataSource clickHouseDataSource() {
-        HikariConfig config = new HikariConfig();
-        config.setJdbcUrl(url);
-        config.setUsername(username);
-        config.setPassword(password);
-        config.setDriverClassName(driverClassName);
+        HikariConfig config = connectionConfig();
 
         // 连接池配置
         config.setMaximumPoolSize(pool.getMaximumPoolSize());
@@ -97,5 +121,78 @@ public class ClickHouseConfig {
         jdbcTemplate.setFetchSize(1000);
         log.info("ClickHouse JdbcTemplate配置完成 (queryTimeout=30s, fetchSize=1000)");
         return jdbcTemplate;
+    }
+
+    // 交互式读取池的瞬时饱和由请求边界处理，不参与实例就绪检查。
+    @Bean(autowireCandidate = false)
+    public HikariDataSource clickHouseMonitoringTrendDataSource() {
+        Duration timeout = monitoringTrend.getTimeout();
+        Duration acquire = monitoringTrend.getAcquireTimeout();
+        Duration socket = monitoringTrend.getSocketTimeout();
+        if (acquire.toMillis() < MIN_POOL_TIMEOUT_MS || socket.toMillis() < MIN_POOL_TIMEOUT_MS
+                || acquire.plus(socket).compareTo(timeout) >= 0 || timeout.compareTo(MAX_MONITORING_TREND_TIMEOUT) > 0
+                || monitoringTrend.getMaxConcurrency() < 1) {
+            throw new IllegalArgumentException("监控趋势连接与套接字超时至少为 250ms，总和须小于请求期限，"
+                    + "请求期限最多为 10s，并发须为正数");
+        }
+        HikariConfig config = connectionConfig();
+        config.setPoolName("ClickHouseMonitoringTrendPool");
+        config.setMaximumPoolSize(monitoringTrend.getMaxConcurrency());
+        config.setMinimumIdle(0);
+        config.setInitializationFailTimeout(-1L);
+        config.setConnectionTimeout(acquire.toMillis());
+        config.setValidationTimeout(acquire.toMillis());
+        config.addDataSourceProperty("connect_timeout", Math.toIntExact(acquire.toMillis()));
+        config.addDataSourceProperty("socket_timeout", Math.toIntExact(socket.toMillis()));
+        config.addDataSourceProperty("retry", 0);
+        config.addDataSourceProperty("failover", 0);
+        return new HikariDataSource(config);
+    }
+
+    @Bean
+    public ClickHouseMonitoringTrends clickHouseMonitoringTrends() {
+        HikariDataSource dataSource = clickHouseMonitoringTrendDataSource();
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        Duration queryBudget = monitoringTrend.getTimeout().minus(monitoringTrend.getAcquireTimeout());
+        jdbc.setQueryTimeout(Math.toIntExact(Math.ceilDiv(queryBudget.toMillis(), 1_000)));
+        return new ClickHouseMonitoringTrends(jdbc, dataSource.getMaximumPoolSize(), monitoringTrend.getTimeout());
+    }
+
+    @Bean
+    public QuoteReferenceRepository quoteReferenceRepository() {
+        int timeoutMs = quoteReference.getTimeoutMs();
+        int concurrency = quoteReference.getMaxConcurrency();
+        if (timeoutMs < MIN_POOL_TIMEOUT_MS || timeoutMs > MAX_QUOTE_REFERENCE_TIMEOUT_MS) {
+            throw new IllegalArgumentException("clickhouse-config.quote-reference.timeout-ms 必须为 250–1000");
+        }
+        if (concurrency < 1 || concurrency > MAX_QUOTE_REFERENCE_CONCURRENCY) {
+            throw new IllegalArgumentException("clickhouse-config.quote-reference.max-concurrency 必须为 1–2");
+        }
+        HikariConfig config = connectionConfig();
+        config.setPoolName("ClickHouseQuoteReferencePool");
+        config.setMaximumPoolSize(concurrency);
+        config.setMinimumIdle(0);
+        config.setInitializationFailTimeout(-1L);
+        config.setConnectionTimeout(timeoutMs);
+        config.setValidationTimeout(timeoutMs);
+        config.addDataSourceProperty("connect_timeout", timeoutMs);
+        config.addDataSourceProperty("socket_timeout", timeoutMs);
+        config.addDataSourceProperty("retry", 0);
+        config.addDataSourceProperty("failover", 0);
+        return new QuoteReferenceRepository(config, timeoutMs);
+    }
+
+    @Bean
+    public ClickHouseReportArchive clickHouseReportArchive(ObjectMapper mapper) {
+        return new ClickHouseReportArchive(url, username, password, mapper);
+    }
+
+    private HikariConfig connectionConfig() {
+        HikariConfig config = new HikariConfig();
+        config.setJdbcUrl(url);
+        config.setUsername(username);
+        config.setPassword(password);
+        config.setDriverClassName(driverClassName);
+        return config;
     }
 }

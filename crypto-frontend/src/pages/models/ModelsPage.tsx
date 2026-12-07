@@ -122,8 +122,18 @@ function CurrentState({ governance }: { governance: Governance }): React.JSX.Ele
   )
 }
 
+const GATE_HISTORY_TEXT: Readonly<Record<Governance['historyStatus'], string | undefined>> = {
+  AVAILABLE: undefined,
+  PARTIAL: '门控变更历史仅部分可读取',
+  EMPTY: '暂无门控变更记录',
+  UNAVAILABLE: '门控变更历史暂不可用',
+  NOT_APPLICABLE: '当前没有适用的门控变更历史',
+  UNREPORTED: '门控变更历史的读取状态未提供',
+}
+
 function GateView({ governance }: { governance: Governance }): React.JSX.Element {
   const { gate } = governance
+  const historyText = GATE_HISTORY_TEXT[governance.historyStatus]
   return (
     <div className="flex flex-col gap-4">
       <p className="flex flex-wrap items-center gap-2">
@@ -138,6 +148,7 @@ function GateView({ governance }: { governance: Governance }): React.JSX.Element
         样本 {gate.sampleCount ?? UNKNOWN} · 命中率 {shareText(gate.hitRate, 2)} · 方向对齐收益{' '}
         {bpsText(gate.avgAlignedReturnBps)}
       </p>
+      {historyText !== undefined && <p className="text-xs text-text-2">{historyText}</p>}
       {governance.history.length > 0 && (
         <ol aria-label="门控变更历史" className="flex flex-col gap-2 border-l border-rule pl-4">
           {governance.history.map((change, index) => (
@@ -277,6 +288,19 @@ function HashCell({ hash }: { hash: string | undefined }): React.JSX.Element {
   )
 }
 
+function registryAuditSummary({ audits, auditStatus }: Governance['registry']): string {
+  const count = audits.length
+  const rowCount = `${String(count)} 条审计`
+  return {
+    AVAILABLE: rowCount,
+    EMPTY: rowCount,
+    PARTIAL: `已读取 ${rowCount}（仅部分可读取）`,
+    UNAVAILABLE: '审计记录暂不可用',
+    NOT_APPLICABLE: '当前没有适用的物理审计记录',
+    UNREPORTED: count > 0 ? `${rowCount}（读取状态未提供）` : '审计记录的读取状态未提供',
+  }[auditStatus]
+}
+
 function RegistryView({
   governance,
   operator,
@@ -288,6 +312,7 @@ function RegistryView({
   onAction: (transition: Transition) => void
 }): React.JSX.Element {
   const { registry } = governance
+  if (!registry.reported) return <Notice tone="warning">模型 Registry 暂不可用</Notice>
   return (
     <div className="flex flex-col gap-4">
       <p className="flex flex-wrap items-center gap-2 text-sm">
@@ -296,7 +321,7 @@ function RegistryView({
         </Tag>
         <span className="text-text-2">
           {registry.physical === false ? '使用配置兜底（未启用物理 Registry）' : '物理 Registry'} ·{' '}
-          {registry.entries.length} 个模型条目 / {registry.audits.length} 条审计
+          {registry.entries.length} 个模型条目 / {registryAuditSummary(registry)}
         </span>
       </p>
       {registry.reasons.length > 0 && (

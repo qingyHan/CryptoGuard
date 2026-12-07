@@ -2,6 +2,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import { expect, type Page, type Route } from '@playwright/test'
 
 import { test } from './fixtures'
+import { gotoWithTheme, setStoredTheme } from './theme'
 import { fulfillWith, serveWorkspaceShell } from './samples'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -79,11 +80,17 @@ test.describe('storage governance', () => {
   })
 
   test('the panels sit on the raised surface in the dark theme [E-G7-32→M76]', async ({ page }) => {
+    await page.setViewportSize({ width: 1552, height: 835 })
     await serveStoragePage(page)
     await page.goto('/storage-governance')
     await expect(page.getByRole('region', { name: '容量与风险' })).toBeVisible()
+    const usage = await page.getByRole('region', { name: '库表用量' }).boundingBox()
+    const latest = await page.getByRole('region', { name: '最新作业' }).boundingBox()
+    if (usage === null || latest === null) throw new TypeError('Storage panels are missing.')
+    expect(latest.width).toBe(usage.width)
+    expect(latest.y).toBeGreaterThanOrEqual(usage.y + usage.height)
     await page.screenshot({ path: test.info().outputPath('storage-light.png'), fullPage: true })
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
+    await setStoredTheme(page, 'dark')
     const capacity = page.getByRole('region', { name: '容量与风险' })
     await expect(capacity).toBeVisible()
     const colours = await page.evaluate(() => {
@@ -122,8 +129,7 @@ test.describe('storage governance', () => {
       page,
     }) => {
       await serveStoragePage(page, { role: 'ops' })
-      await page.goto('/storage-governance')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/storage-governance', theme)
       await expect(page.getByRole('table', { name: 'ClickHouse 保留策略' })).toBeVisible()
       expect((await axe(page)).violations).toEqual([])
       await page.getByRole('button', { name: '执行清理' }).click()

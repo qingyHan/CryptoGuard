@@ -1,54 +1,86 @@
 package com.crypto.api.service;
 
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
-import com.crypto.api.repository.AlertIngestionReceiptMapper;
-import com.crypto.api.repository.AlertNotificationDeliveryMapper;
-import com.crypto.api.repository.AlertRecordMapper;
-import com.crypto.api.repository.UserMapper;
-import com.crypto.api.repository.LifecycleJobRunMapper;
-import com.crypto.api.repository.DataRetentionPolicyMapper;
-import com.crypto.api.repository.StorageUsageSnapshotMapper;
+import com.crypto.api.config.GlobalExceptionHandler;
+import com.crypto.api.config.NotificationProperties;
+import com.crypto.api.config.StorageGovernanceProperties;
+import com.crypto.api.controller.AlertNotificationController;
+import com.crypto.api.dto.auth.AuthUserProfile;
+import com.crypto.api.entity.AlertNotificationDelivery;
+import com.crypto.api.entity.AlertNotificationRule;
 import com.crypto.api.entity.DataRetentionPolicy;
 import com.crypto.api.entity.LifecycleJobRun;
 import com.crypto.api.entity.StorageUsageSnapshot;
-import com.crypto.api.config.StorageGovernanceProperties;
-import com.crypto.api.entity.AlertNotificationDelivery;
 import com.crypto.api.entity.User;
-import com.crypto.api.repository.UserSymbolPreferenceMapper;
 import com.crypto.api.port.outbound.RealtimeEventPublisher;
+import com.crypto.api.repository.AlertIngestionReceiptMapper;
+import com.crypto.api.repository.AlertNotificationDeliveryMapper;
+import com.crypto.api.repository.AlertNotificationRuleMapper;
+import com.crypto.api.repository.AlertRecordMapper;
+import com.crypto.api.repository.DataRetentionPolicyMapper;
+import com.crypto.api.repository.LifecycleJobRunMapper;
+import com.crypto.api.repository.RoleMapper;
+import com.crypto.api.repository.StorageUsageSnapshotMapper;
+import com.crypto.api.repository.UserMapper;
+import com.crypto.api.repository.UserSymbolPreferenceMapper;
+import com.crypto.api.security.JwtAccessAuthentication;
+import com.crypto.api.security.JwtAuthenticationFilter;
+import com.crypto.api.security.JwtRevocationService;
+import com.crypto.api.security.JwtTokenProvider;
+import com.crypto.api.security.SecurityConfigProperties;
 import com.crypto.api.service.impl.AlertServiceImpl;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
-import org.flywaydb.core.Flyway;
+
+import com.alibaba.druid.pool.DruidDataSource;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
+import com.sun.net.httpserver.HttpServer;
+import com.crypto.api.testfixture.MysqlTestDatabase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.boot.restclient.RestTemplateBuilder;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import java.nio.file.Path;
-import java.util.UUID;
+
+import java.net.InetSocketAddress;
+import java.time.LocalDateTime;
 import java.util.List;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import static org.mockito.AdditionalAnswers.delegatesTo;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.time.LocalDateTime;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import com.alibaba.druid.pool.DruidDataSource;
-import org.springframework.dao.DataAccessResourceFailureException;
+
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** 仅连接调用方显式提供的隔离 MySQL，验证真实事务、JSON 映射和并发领取。 */
 @EnabledIfSystemProperty(named = "test.alert.mysql.url", matches = ".+")
@@ -63,8 +95,7 @@ class AlertDeliveryMysqlIntegrationTest {
             dataSource.setPassword(System.getProperty("test.alert.mysql.password"));
             dataSource.setMaxActive(2);
             dataSource.setMaxWait(1000);
-            Flyway.configure().dataSource(dataSource).locations("filesystem:"
-                    + Path.of("..", "docker", "mysql", "migrations").toAbsolutePath()).load().migrate();
+            MysqlTestDatabase.initializeSchema(dataSource);
             dataSource.setMaxActive(1);
             var config = new MybatisConfiguration();
             config.setMapUnderscoreToCamelCase(true);
@@ -107,8 +138,8 @@ class AlertDeliveryMysqlIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void expiredHttpClaimCannotOverwriteItsSuccessor(boolean successorSucceeds) throws Exception {
+    @CsvSource({"true, ALERT", "false, ALERT", "true, ALERT_DIGEST", "false, ALERT_DIGEST"})
+    void expiredHttpClaimCannotOverwriteItsSuccessor(boolean successorSucceeds, String type) throws Exception {
         var database = deliveryDatabase();
         var deliveries = database.deliveries();
         var manager = database.manager();
@@ -117,6 +148,8 @@ class AlertDeliveryMysqlIntegrationTest {
         var recipients = new AlertNotificationRecipientAccess(users);
         var now = new AtomicReference<>(LocalDateTime.of(2026, 11, 21, 12, 0));
         var row = retryableDelivery(now.get());
+        row.setNotificationType(type);
+        if (AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(type)) row.setDeliveryStatus("PENDING");
         deliveries.insert(row);
         var slow = mock(AlertNotificationChannelClient.class);
         var fast = mock(AlertNotificationChannelClient.class);
@@ -138,15 +171,16 @@ class AlertDeliveryMysqlIntegrationTest {
         var first = new AlertNotificationDispatcher(deliveries, realtime, slow, recipients, manager, now::get, 8);
         var second = new AlertNotificationDispatcher(deliveries, realtime, fast, recipients, manager, now::get, 8);
         try (var pool = Executors.newFixedThreadPool(1)) {
-            var running = pool.submit(() -> first.retryFailedDeliveries(1L, 42L, 1));
+            var running = pool.submit(() -> dispatch(first, row));
             assertTrue(entered.await(10, TimeUnit.SECONDS));
             var claimed = deliveries.selectById(row.getId());
             assertNotNull(claimed.getClaimToken());
             assertEquals(1, claimed.getAttemptCount());
+            assertNull(dispatch(second, row), "未过期的认领不能被第二个执行者重复发送");
             now.set(now.get().plusSeconds(31));
-            second.retryFailedDeliveries(1L, 42L, 1);
+            dispatch(second, row);
             release.countDown();
-            assertEquals(1, running.get(10, TimeUnit.SECONDS).get("skipped"));
+            assertNull(running.get(10, TimeUnit.SECONDS));
         } finally {
             release.countDown();
         }
@@ -155,13 +189,14 @@ class AlertDeliveryMysqlIntegrationTest {
         assertEquals(successorSucceeds ? "NEW_ACCEPTED" : "NEW_FAILED", result.getRoutingReason());
         assertEquals(2, result.getAttemptCount());
         assertNull(result.getClaimToken());
-        verify(slow).sendPayload(any(), any(), eq(row.getIdempotencyKey()));
-        verify(fast).sendPayload(any(), any(), eq(row.getIdempotencyKey()));
+        verify(slow).sendPayload(any(), any(), eq(outboundKey(row)));
+        verify(fast).sendPayload(any(), any(), eq(outboundKey(row)));
         deliveries.deleteById(row.getId());
     }
 
-    @Test
-    void acceptedHttpDeliveryCanBeReclaimedAfterWritebackFailureAndRestart() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"ALERT, 1", "ALERT, 2", "ALERT_DIGEST, 1", "ALERT_DIGEST, 2"})
+    void acceptedHttpDeliveryCanBeReclaimedAfterWritebackFailureAndRestart(String type, int maxAttempts) throws Exception {
         var database = deliveryDatabase();
         var deliveries = database.deliveries();
         var faulty = mock(AlertNotificationDeliveryMapper.class, delegatesTo(deliveries));
@@ -172,44 +207,53 @@ class AlertDeliveryMysqlIntegrationTest {
         }).when(faulty).updateById(any(AlertNotificationDelivery.class));
         var now = new AtomicReference<>(LocalDateTime.of(2026, 11, 21, 12, 0));
         var row = retryableDelivery(now.get());
+        row.setNotificationType(type);
+        if (AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(type)) row.setDeliveryStatus("PENDING");
         deliveries.insert(row);
         var client = mock(AlertNotificationChannelClient.class);
         when(client.sendPayload(any(), any(), any())).thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("ACCEPTED"));
         var recipients = recipientAccess();
         var first = new AlertNotificationDispatcher(faulty, mock(RealtimeEventPublisher.class), client, recipients,
-                database.manager(), now::get, 8);
-        assertEquals(1, first.retryFailedDeliveries(1L, 42L, 1).get("failed"));
+                database.manager(), now::get, maxAttempts);
+        if (AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(type)) {
+            assertThrows(DataAccessResourceFailureException.class, () -> first.dispatchDigest(row.getId()));
+        } else {
+            assertEquals(1, first.retryFailedDeliveries(1L, 42L, 1).get("failed"));
+        }
         var claimed = deliveries.selectById(row.getId());
-        assertEquals("FAILED", claimed.getDeliveryStatus());
+        assertEquals(AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(type) ? "PENDING" : "FAILED", claimed.getDeliveryStatus());
         assertNotNull(claimed.getClaimToken());
         assertEquals(1, claimed.getAttemptCount());
         now.set(now.get().plusSeconds(31));
         var restarted = new AlertNotificationDispatcher(deliveries, mock(RealtimeEventPublisher.class), client, recipients,
-                database.manager(), now::get, 8);
-        assertEquals(1, restarted.retryFailedDeliveries(1L, 42L, 1).get("delivered"));
-        assertEquals(2, deliveries.selectById(row.getId()).getAttemptCount());
+                database.manager(), now::get, maxAttempts);
+        assertEquals(maxAttempts == 1 ? "DEAD_LETTER" : "DELIVERED", dispatch(restarted, row));
+        assertEquals(maxAttempts, deliveries.selectById(row.getId()).getAttemptCount());
         assertNull(deliveries.selectById(row.getId()).getClaimToken());
-        verify(client, times(2)).sendPayload(any(), any(), eq(row.getIdempotencyKey()));
+        assertNull(dispatch(restarted, row), "终态任务不应再次进入外送");
+        verify(client, times(maxAttempts)).sendPayload(any(), any(), eq(outboundKey(row)));
         deliveries.deleteById(row.getId());
     }
 
-    @Test
-    void lostWorkersConsumeAttemptBudgetAndCannotSendAfterItIsExhausted() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"ALERT", "ALERT_DIGEST"})
+    void lostWorkersConsumeAttemptBudgetAndCannotSendAfterItIsExhausted(String type) throws Exception {
         var database = deliveryDatabase();
         var deliveries = database.deliveries();
         var now = new AtomicReference<>(LocalDateTime.of(2026, 11, 21, 12, 0));
         var row = retryableDelivery(now.get());
+        row.setNotificationType(type);
         deliveries.insert(row);
         var client = mock(AlertNotificationChannelClient.class);
         when(client.sendPayload(any(), any(), any())).thenThrow(new AssertionError("synthetic worker loss after claim"));
         var dispatcher = new AlertNotificationDispatcher(deliveries, mock(RealtimeEventPublisher.class), client, recipientAccess(),
                 database.manager(), now::get, 2);
         for (int attempt = 1; attempt <= 2; attempt++) {
-            assertThrows(AssertionError.class, () -> dispatcher.retryFailedDeliveries(1L, 42L, 1));
+            assertThrows(AssertionError.class, () -> dispatch(dispatcher, row));
             assertEquals(attempt, deliveries.selectById(row.getId()).getAttemptCount());
             now.set(now.get().plusSeconds(31));
         }
-        assertEquals(1, dispatcher.retryFailedDeliveries(1L, 42L, 1).get("deadLettered"));
+        assertEquals("DEAD_LETTER", dispatch(dispatcher, row));
         var exhausted = deliveries.selectById(row.getId());
         assertEquals("DEAD_LETTER", exhausted.getDeliveryStatus());
         assertEquals(2, exhausted.getAttemptCount());
@@ -217,6 +261,21 @@ class AlertDeliveryMysqlIntegrationTest {
         assertNull(exhausted.getNextAttemptAt());
         verify(client, times(2)).sendPayload(any(), any(), any());
         deliveries.deleteById(row.getId());
+    }
+
+    private String dispatch(AlertNotificationDispatcher dispatcher, AlertNotificationDelivery row) {
+        if (AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(row.getNotificationType())) {
+            return dispatcher.dispatchDigest(row.getId());
+        }
+        var result = dispatcher.retryFailedDeliveries(1L, 42L, 1);
+        if (Integer.valueOf(1).equals(result.get("delivered"))) return "DELIVERED";
+        if (Integer.valueOf(1).equals(result.get("deadLettered"))) return "DEAD_LETTER";
+        return null;
+    }
+
+    private String outboundKey(AlertNotificationDelivery row) {
+        return row.getIdempotencyKey() + (AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(row.getNotificationType())
+                ? ":t1:u42" : "");
     }
 
     @Test
@@ -267,26 +326,226 @@ class AlertDeliveryMysqlIntegrationTest {
         database.runs().deleteById(run.getId());
     }
 
+    @ParameterizedTest
+    @CsvSource({"ALERT, WEBHOOK", "ALERT_DIGEST, EMAIL"})
+    void dispatchReadsCurrentTenantFromMysqlBeforeSending(String type, String channel) throws Exception {
+        var database = deliveryDatabase();
+        User active = storedRecipient(database.users());
+        User moved = storedRecipient(database.users());
+        var now = LocalDateTime.of(2026, 8, 11, 12, 0);
+        var allowed = queuedFor(active, type, channel, now);
+        var stale = queuedFor(moved, type, channel, now);
+        var received = new ConcurrentLinkedQueue<String>();
+        var receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        receiver.createContext("/deliver", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                received.add(Objects.toString(exchange.getRequestHeaders().getFirst("Idempotency-Key"), ""));
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        try {
+            assertEquals(1, database.deliveries().insert(allowed));
+            assertEquals(1, database.deliveries().insert(stale));
+            assertEquals(stale.getTenantId(), database.users().selectById(moved.getId()).getTenantId());
+            moved.setTenantId(stale.getTenantId() + 1);
+            assertEquals(1, database.users().updateById(moved));
+
+            receiver.start();
+            var properties = new NotificationProperties();
+            properties.channel(channel).setEnabled(true);
+            properties.channel(channel).setUrl("http://127.0.0.1:" + receiver.getAddress().getPort() + "/deliver");
+            var client = new AlertNotificationChannelClient(properties, new RestTemplateBuilder());
+            var dispatcher = new AlertNotificationDispatcher(database.deliveries(), mock(RealtimeEventPublisher.class),
+                    client, new AlertNotificationRecipientAccess(database.users()), database.manager(), () -> now,
+                    properties.getMaxAttempts());
+
+            String allowedKey = allowed.getIdempotencyKey();
+            if (AlertNotificationDelivery.TYPE_ALERT_DIGEST.equals(type)) {
+                dispatcher.dispatchDigest(stale.getId());
+                dispatcher.dispatchDigest(allowed.getId());
+                allowedKey += ":t" + active.getTenantId() + ":u" + active.getId();
+            } else {
+                dispatcher.retryFailedDeliveries(stale.getTenantId(), stale.getUserId(), 1);
+                dispatcher.retryFailedDeliveries(allowed.getTenantId(), allowed.getUserId(), 1);
+            }
+
+            var skipped = database.deliveries().selectById(stale.getId());
+            assertEquals("SKIPPED", skipped.getDeliveryStatus());
+            assertEquals(AlertNotificationRecipientAccess.RECIPIENT_SCOPE_CHANGED, skipped.getRoutingReason());
+            assertEquals(0, skipped.getAttemptCount());
+            assertEquals("DELIVERED", database.deliveries().selectById(allowed.getId()).getDeliveryStatus());
+            assertEquals(List.of(allowedKey), List.copyOf(received));
+        } finally {
+            receiver.stop(0);
+            database.deliveries().delete(new QueryWrapper<AlertNotificationDelivery>()
+                    .in("user_id", List.of(active.getId(), moved.getId())));
+            database.users().deleteById(active.getId());
+            database.users().deleteById(moved.getId());
+        }
+    }
+
+    @Test
+    void notificationHttpReadsAndWritesAreScopedToTheSignedInRecipient() throws Exception {
+        var database = deliveryDatabase();
+        long tenant = 71L;
+        User owner = storedRecipient(database.users(), tenant);
+        User peer = storedRecipient(database.users(), tenant);
+        User foreign = storedRecipient(database.users(), tenant + 1);
+        var userIds = List.of(owner.getId(), peer.getId(), foreign.getId());
+        var now = LocalDateTime.of(2026, 8, 11, 12, 0);
+        String channel = AlertNotificationRoutingService.CHANNEL_IN_APP_WEBSOCKET;
+        String type = AlertNotificationDelivery.TYPE_ALERT;
+        var owned = queuedFor(owner, type, channel, now);
+        var peerDelivery = queuedFor(peer, type, channel, now);
+        var foreignDelivery = queuedFor(foreign, type, channel, now);
+        var previousTenant = queuedFor(owner, type, channel, now);
+        // 账户迁移前入队的通知仍记录原租户。
+        previousTenant.setTenantId(foreign.getTenantId());
+        var sharedRule = AlertNotificationRule.builder().tenantId(tenant).name("scope-" + UUID.randomUUID())
+                .channel("WEBHOOK").build();
+
+        var security = new SecurityConfigProperties();
+        security.getJwt().setSecret(UUID.randomUUID().toString());
+        var tokens = new JwtTokenProvider(security);
+        var jwt = new JwtAuthenticationFilter(new JwtAccessAuthentication(
+                tokens, mock(JwtRevocationService.class), database.users(), database.roles()));
+        var publisher = mock(RealtimeEventPublisher.class);
+        when(publisher.pushToUser(eq(tenant), eq(owner.getId().longValue()), any())).thenReturn(true);
+        var channels = mock(AlertNotificationChannelClient.class);
+        var dispatcher = new AlertNotificationDispatcher(database.deliveries(), publisher, channels,
+                new AlertNotificationRecipientAccess(database.users()), database.manager(), () -> now, 3);
+        var routing = new AlertNotificationRoutingService(database.deliveries(), database.rules(),
+                database.preferences(), database.users(), dispatcher, channels, () -> now);
+        var http = MockMvcBuilders.standaloneSetup(new AlertNotificationController(routing))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .addFilters(new SecurityContextHolderFilter(new RequestAttributeSecurityContextRepository()), jwt)
+                .build();
+        String ownerToken = bearer(tokens, owner);
+        String peerToken = bearer(tokens, peer);
+        String foreignToken = bearer(tokens, foreign);
+        String path = "/api/alerts/notifications";
+        try {
+            for (var row : List.of(owned, peerDelivery, foreignDelivery, previousTenant)) {
+                assertEquals(1, database.deliveries().insert(row));
+            }
+            assertEquals(1, database.rules().insert(sharedRule));
+            http.perform(post(path + "/rules").header(HttpHeaders.AUTHORIZATION, ownerToken)
+                    .contentType(MediaType.APPLICATION_JSON).content("""
+                            {"name":"personal","channel":"WEBHOOK"}
+                            """))
+                    .andExpect(status().isOk());
+            var ownerRule = database.rules().selectOne(new QueryWrapper<AlertNotificationRule>()
+                    .eq("tenant_id", tenant).eq("user_id", owner.getId()).eq("name", "personal"));
+            assertNotNull(ownerRule);
+            http.perform(get(path + "/overview").header(HttpHeaders.AUTHORIZATION, ownerToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.deliveries[*].idempotencyKey", containsInAnyOrder(owned.getIdempotencyKey())))
+                    .andExpect(jsonPath("$.data.rules[*].name", containsInAnyOrder("personal", sharedRule.getName())));
+            http.perform(get(path + "/overview").header(HttpHeaders.AUTHORIZATION, peerToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.deliveries[*].idempotencyKey", containsInAnyOrder(peerDelivery.getIdempotencyKey())));
+            http.perform(get(path + "/overview").header(HttpHeaders.AUTHORIZATION, foreignToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.deliveries[*].idempotencyKey", containsInAnyOrder(foreignDelivery.getIdempotencyKey())));
+            http.perform(get(path + "/rules").header(HttpHeaders.AUTHORIZATION, peerToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[*].name", containsInAnyOrder(sharedRule.getName())));
+            http.perform(get(path + "/rules").header(HttpHeaders.AUTHORIZATION, foreignToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").isEmpty());
+
+            http.perform(post(path + "/retry-failed").header(HttpHeaders.AUTHORIZATION, ownerToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.scanned").value(1))
+                    .andExpect(jsonPath("$.data.delivered").value(1));
+            verify(publisher).pushToUser(eq(tenant), eq(owner.getId().longValue()), any());
+            verifyNoMoreInteractions(publisher);
+            for (var row : List.of(peerDelivery, foreignDelivery, previousTenant)) {
+                var untouched = database.deliveries().selectById(row.getId());
+                assertEquals("FAILED", untouched.getDeliveryStatus());
+                assertEquals(0, untouched.getAttemptCount());
+            }
+
+            String updateRule = "{\"id\":" + ownerRule.getId() + ",\"name\":\"renamed\",\"channel\":\"WEBHOOK\"}";
+            for (String outsider : List.of(peerToken, foreignToken)) {
+                http.perform(put(path + "/{id}/read", owned.getId()).header(HttpHeaders.AUTHORIZATION, outsider))
+                        .andExpect(status().isNotFound());
+                http.perform(post(path + "/rules").header(HttpHeaders.AUTHORIZATION, outsider)
+                        .contentType(MediaType.APPLICATION_JSON).content(updateRule))
+                        .andExpect(status().isForbidden());
+                http.perform(delete(path + "/rules/{id}", ownerRule.getId())
+                        .header(HttpHeaders.AUTHORIZATION, outsider)).andExpect(status().isNotFound());
+            }
+            assertEquals("DELIVERED", database.deliveries().selectById(owned.getId()).getDeliveryStatus());
+            assertEquals("personal", database.rules().selectById(ownerRule.getId()).getName());
+            http.perform(put(path + "/{id}/read", owned.getId()).header(HttpHeaders.AUTHORIZATION, ownerToken))
+                    .andExpect(status().isOk());
+            assertEquals("READ", database.deliveries().selectById(owned.getId()).getDeliveryStatus());
+            http.perform(post(path + "/rules").header(HttpHeaders.AUTHORIZATION, ownerToken)
+                    .contentType(MediaType.APPLICATION_JSON).content(updateRule))
+                    .andExpect(status().isOk());
+            assertEquals("renamed", database.rules().selectById(ownerRule.getId()).getName());
+            http.perform(delete(path + "/rules/{id}", ownerRule.getId()).header(HttpHeaders.AUTHORIZATION, ownerToken))
+                    .andExpect(status().isOk());
+            assertNull(database.rules().selectById(ownerRule.getId()));
+        } finally {
+            database.deliveries().delete(new QueryWrapper<AlertNotificationDelivery>().in("user_id", userIds));
+            database.rules().delete(new QueryWrapper<AlertNotificationRule>().in("user_id", userIds)
+                    .or().eq("name", sharedRule.getName()));
+            userIds.forEach(database.users()::deleteById);
+        }
+    }
+
+    private static String bearer(JwtTokenProvider tokens, User user) {
+        return "Bearer " + tokens.createAccessToken(AuthUserProfile.builder().userId(user.getId())
+                .tenantId(user.getTenantId()).username(user.getUsername()).roles(List.of("ROLE_USER")).build());
+    }
+
+    private static User storedRecipient(UserMapper users) {
+        return storedRecipient(users, 1L);
+    }
+
+    private static User storedRecipient(UserMapper users, long tenantId) {
+        var account = User.builder().tenantId(tenantId).username("dispatch-scope-" + UUID.randomUUID())
+                .passwordHash("no-login-test-fixture").status(1).build();
+        assertEquals(1, users.insert(account));
+        return account;
+    }
+
+    private static AlertNotificationDelivery queuedFor(User account, String type, String channel, LocalDateTime now) {
+        return AlertNotificationDelivery.builder().tenantId(account.getTenantId()).userId(account.getId())
+                .username(account.getUsername()).notificationType(type).channel(channel).deliveryStatus("FAILED")
+                .payloadJson("{\"message\":\"synthetic\"}").idempotencyKey("scope-" + UUID.randomUUID())
+                .attemptCount(0).createdAt(now).updatedAt(now).build();
+    }
+
     private record DeliveryDatabase(AlertNotificationDeliveryMapper deliveries, DataSourceTransactionManager manager,
-            LifecycleJobRunMapper runs, StorageUsageSnapshotMapper snapshots) {}
+            LifecycleJobRunMapper runs, StorageUsageSnapshotMapper snapshots, UserMapper users,
+            AlertNotificationRuleMapper rules, UserSymbolPreferenceMapper preferences, RoleMapper roles) {}
 
     private DeliveryDatabase deliveryDatabase() throws Exception {
         var dataSource = new DriverManagerDataSource(System.getProperty("test.alert.mysql.url"),
                 System.getProperty("test.alert.mysql.user", "root"), System.getProperty("test.alert.mysql.password"));
-        Flyway.configure().dataSource(dataSource).locations("filesystem:"
-                + Path.of("..", "docker", "mysql", "migrations").toAbsolutePath()).load().migrate();
+        MysqlTestDatabase.initializeSchema(dataSource);
         var config = new MybatisConfiguration();
         config.setMapUnderscoreToCamelCase(true);
         config.setCacheEnabled(false);
         config.addMapper(AlertNotificationDeliveryMapper.class);
+        config.addMapper(AlertNotificationRuleMapper.class);
+        config.addMapper(UserSymbolPreferenceMapper.class);
+        config.addMapper(RoleMapper.class);
         config.addMapper(LifecycleJobRunMapper.class);
         config.addMapper(StorageUsageSnapshotMapper.class);
+        config.addMapper(UserMapper.class);
         var factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(dataSource);
         factory.setConfiguration(config);
         var session = new SqlSessionTemplate(factory.getObject());
         return new DeliveryDatabase(session.getMapper(AlertNotificationDeliveryMapper.class), new DataSourceTransactionManager(dataSource),
-                session.getMapper(LifecycleJobRunMapper.class), session.getMapper(StorageUsageSnapshotMapper.class));
+                session.getMapper(LifecycleJobRunMapper.class), session.getMapper(StorageUsageSnapshotMapper.class),
+                session.getMapper(UserMapper.class), session.getMapper(AlertNotificationRuleMapper.class),
+                session.getMapper(UserSymbolPreferenceMapper.class), session.getMapper(RoleMapper.class));
     }
 
     private AlertNotificationRecipientAccess recipientAccess() {
@@ -309,8 +568,7 @@ class AlertDeliveryMysqlIntegrationTest {
         DriverManagerDataSource dataSource = new DriverManagerDataSource(url,
                 System.getProperty("test.alert.mysql.user", "root"),
                 System.getProperty("test.alert.mysql.password"));
-        Flyway.configure().dataSource(dataSource).locations("filesystem:"
-                + Path.of("..", "docker", "mysql", "migrations").toAbsolutePath()).load().migrate();
+        MysqlTestDatabase.initializeSchema(dataSource);
         MybatisConfiguration config = new MybatisConfiguration();
         config.setMapUnderscoreToCamelCase(true);
         config.setCacheEnabled(false);

@@ -14,7 +14,7 @@
 
 | 脚本 | 实际职责 | 关键输入/边界 |
 |---|---|---|
-| `Run-LocalAcceptanceGate.ps1` | 编排离线模块门禁，可选调用运行门禁 | `Skip*` 控制范围；运行门禁默认不启用 |
+| `Run-LocalAcceptanceGate.ps1` | 编排离线模块门禁，可选调用运行门禁 | `Skip*` 控制范围，前端端到端阶段调用 `npm run test:e2e`，运行门禁由 `-EnableRuntimeGate` 显式开启 |
 | `Run-LocalRuntimeGate.ps1` | 读取已启动环境的监控/ReleaseGate 并输出报告 | 支持 token 或管理员登录；不负责完整冷启动 |
 | `Run-FaultInjectionDrill.ps1` | 重启/暂停 Kafka、ClickHouse、Redis 后观察恢复 | `Scenarios`、`FaultDurationSec`；需要容器权限和认证 API |
 | `Run-DqAutonomyDrill.ps1` | 下发 DQ 人工处置并观察 collector 合规与释放 | `Exchange`、`SuppressedSymbols`、认证信息 |
@@ -36,8 +36,8 @@
 ## Stage 环境边界
 
 `deploy/k8s/overlays/stage` 是生产相似性模板，不再继承 base 中的开发 Secret、`ENV=dev`、本地数据库、
-`crypto.local` 或 mutable image tag。它固定启用生产 Spring profile、删除两个内置 Secret、要求独立
-OCI digest、显式 stage MySQL JDBC/Flyway TLS endpoint、受限且 network-aligned 的 MySQL egress CIDR、真实 ingress host 和
+`crypto.local` 或 mutable image tag。它固定启用生产 Spring profile、排除内置开发 Secret、要求独立
+OCI digest、显式 stage MySQL JDBC TLS endpoint、受限且与网络配置一致的 MySQL egress CIDR、真实入口 host 和
 RWX StorageClass。CI 使用固定版本 kubectl 对真实 stage overlay 执行 Kustomize render、替换无敏感占位
 值，并通过仓库内最小本地 discovery API 执行 client dry-run；该 discovery stub 只为 kubectl 提供离线
 GVK/REST mapping，不是 Kubernetes admission、RBAC 或目标集群证据。目标 stage 集群的真实 CIDR、DNS、
@@ -48,14 +48,57 @@ StorageClass、Secret controller、admission 和镜像拉取仍必须另行验�
 
 ## 生产 GitOps 发布边界
 
-`deploy/k8s/overlays/prod` 是发布输入模板，不是 Argo CD 可以直接消费的部署源。生产镜像必须分别提供
+API 的 Kafka 消费组和进程内 STOMP broker 按单实例运行。API Deployment 使用单副本和 `Recreate`，API HPA 的上下限均为 1。从滚动更新切换时，清单同时清除旧的 `spec.strategy.rollingUpdate`。发布模板更新时，Kubernetes 先终止旧版本 Pod，再创建新实例。客户端按既有策略重连，断开期间的实时帧可能遗漏。日常发布及计划重启应更新 Deployment 的 Pod 模板，Pod 手动删除走不同的替换流程。 [Kubernetes Deployment 更新策略](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#recreate-deployment)
+
+API 发布镜像从干净的源码提交构建。仓库 CI 分别验证 `api-runtime`、`model-training-runtime` 的修订信息，并为默认 `api-runtime` 生成双架构整镜像扫描证据。外部制品流水线在登记 stage/prod 镜像前，对候选本身执行发布核验。例如在源码 checkout 根目录：
+
+```bash
+set -euo pipefail
+revision=$(git rev-parse --verify HEAD)
+test -z "$(git status --porcelain)"
+python3 tools/quality/bootstrap_mybatis_backport.py
+mvn clean package -pl crypto-api-service -am "-Dbuild.revision=$revision"
+evidence=$(mktemp -d)
+archive="$evidence/api-runtime.oci.tar"
+docker buildx build --target api-runtime --build-arg "BUILD_REVISION=$revision" \
+  --platform linux/amd64,linux/arm64 --provenance=mode=min \
+  -f crypto-api-service/Dockerfile --metadata-file "$evidence/buildx.json" \
+  --output "type=oci,dest=$archive" -t "crypto-api:$revision" .
+release_digest=$(jq -er '."containerimage.digest"' "$evidence/buildx.json")
+docker image load --platform linux/amd64 --input "$archive"
+bash tools/quality/verify_api_image_revision.sh "$revision" "crypto-api:$revision"
+raw_status=0
+jars=(crypto-api-service/target/crypto-api-service-*.jar)
+test "${#jars[@]}" -eq 1
+python3 tools/quality/scan_api_oci.py "$archive" "$evidence/scan" "$GRYPE_BIN" \
+  --source-jar "${jars[0]}" --source-revision "$revision" \
+  --release-index-digest "$release_digest" || raw_status=$?
+printf '%s\n' "$raw_status" > "$evidence/raw-policy-exit.txt"
+case "$raw_status" in
+  0) ;;
+  1) python3 tools/quality/verify_api_oci_applicability.py "$archive" \
+       "$evidence/scan/summary.json" "$BYTE_EVIDENCE" "$APPROVED_REVIEW" \
+       --approved-review-sha256 "$PROTECTED_REVIEW_SHA256" --release-index-digest "$release_digest" \
+       --release-receipt "$evidence/scan/release-receipt.json" ;;
+  *) exit "$raw_status" ;;
+esac
+```
+
+`GRYPE_BIN` 指向按 CI 固定校验值获取的扫描器。扫描覆盖 amd64、arm64 的合并文件系统和全部层，保留原始报告、CycloneDX 和原始退出码。原始判据有阻断时，发布审批人核对该归档实际交付内容，独立提供 `BYTE_EVIDENCE`、`APPROVED_REVIEW` 及受保护审批记录中的 `PROTECTED_REVIEW_SHA256`。每条裁定绑定平台清单、扫描范围和原始命中记录摘要，换候选或换报告均须重新审核。CI 的证据生成步骤只保留原始阻断结果，发布登记须通过上面的判断。
+
+审核 JSON 记录 `archiveSha256`、`indexDigest`（归档布局）、`releaseIndexDigest`、`jarSha256`、`rawScanSummarySha256`、`evidenceSha256`、`policySha256` 和 `decisions`。每项裁定记录原始摘要中的 `manifest`、`scope`、`id`、`name`（在裁定中填入 `package`）、`version`、`type`、`recordSha256`，以及 `status`、`reason` 和 `reference`。仅在实际交付证据支持时标记 `not_affected`。适用性核验器验证受保护批准的文件字节和扫描归属，技术判断来自发布审批人的制品复核。
+
+部署登记使用经过核验的 `release_digest`。镜像标签和 JAR 构建修订与干净 checkout 的完整 Git SHA 一致，实际启动容器的平台清单、JAR 和 Actuator 返回值须与同一归档对应。OCI 归档布局摘要与待登记发布索引摘要分别保存。JAR 源码提交与下述发布 bundle 的 Git tag 提交各自记录。对单独发布的训练变体，另提供其实际发布制品及验收回执。
+
+原始扫描通过或精确适用性裁定通过后，验收工具生成 `release-receipt.json`。发布审批人核对对应的扫描、启动和实际制品，将回执的 SHA-256 从独立受保护的审批记录提供给完整生产门禁。完整门禁通过 `-ApiOciReleaseReceipt` 和 `-ApiOciReleaseReceiptSha256` 接收回执与批准值，也可使用 `CRYPTO_API_OCI_RELEASE_RECEIPT` 和 `CRYPTO_API_OCI_RELEASE_RECEIPT_SHA256`。只有回执字节与批准值一致、回执中的发布索引精确等于 `CRYPTO_API_IMAGE_DIGEST` 时才继续生成 Argo Application。`-MaterializeOnly` 仍仅进行离线物化和客户端校验。
+
+`deploy/k8s/overlays/prod` 是发布输入模板，不是 Argo CD 可以直接消费的部署源。有状态依赖由目标环境先初始化。MySQL、ClickHouse 和 PostgreSQL 使用仓库的当前初始化 SQL。生产镜像必须分别提供
 `sha256:<64 hex>` digest；不得以共享 tag、`latest` 或短 Git revision 代替。发布过程固定为：
 
 1. 在无集群写入的环境运行 `Test-K8sProductionReadiness.ps1 -MaterializeOnly`，生成
    `deploy/releases/prod/manifests.yaml`。脚本会替换全部非敏感环境值、拒绝未解析 token、拒绝任何
    `Secret` 资源、校验所有镜像与其目标 workload 的 digest 对应关系、校验 Deployment 副本位于完整
-   HPA 集合的边界内，并强制执行 `kubectl apply --dry-run=client`。API 的 `MYSQL_JDBC_URL` 与迁移器的
-   `FLYWAY_URL` 必须同时使用 `sslMode=VERIFY_IDENTITY` 且指向相同 host、port、database；外部 MySQL
+   HPA 集合的边界内，并强制执行 `kubectl apply --dry-run=client`。API 的 `MYSQL_JDBC_URL` 必须使用 `sslMode=VERIFY_IDENTITY`。外部 MySQL
    还必须提供非 `/0`、octet/prefix 合法且 host bits 为零的 network-aligned
    `MYSQL_EGRESS_CIDR`。`CRYPTO_INGRESS_HOST` 必须是非占位的生产 DNS
    主机名，`MODEL_ARTIFACTS_RWX_STORAGE_CLASS` 必须明确指向目标环境已批准的 RWX StorageClass。
@@ -63,11 +106,11 @@ StorageClass、Secret controller、admission 和镜像拉取仍必须另行验�
    bundle；写后再次核对字节哈希。
 2. 审阅并提交该 bundle，在远端创建符合 `refs/tags/crypto-prod-v<semver>` 的专用生产发布 tag。
    获得该 tag 指向的完整 40 位提交 SHA 后，不带 `-MaterializeOnly` 重新运行，同时显式提供
-   `CRYPTO_GIT_RELEASE_REF` 与 `CRYPTO_GIT_REVISION`。完整门禁会解析轻量或 annotated tag 的最终 commit，
+   `CRYPTO_GIT_RELEASE_REF`、`CRYPTO_GIT_REVISION` 和已获批准的 API OCI 回执及摘要。完整门禁会解析轻量或 annotated tag 的最终 commit，
    要求它与 SHA 完全一致，并用 `git show <sha>:deploy/releases/prod/manifests.yaml` 与刚验证的 render
    做逐字节语义比较，只有一致时才在 `deploy/reports` 产生可应用的 Argo `Application`；Argo 固定读取
    `deploy/releases/prod`，不会读取带 token 的 overlay。普通分支或任意远端 ref 不能授权生产发布。
-3. `crypto-secrets` 与 `crypto-migration-secrets` 不进入 bundle。仓库内经过离线契约验证的生产 Secret
+3. `crypto-secrets` 不进入 bundle。仓库内经过离线契约验证的生产 Secret
    协调入口只有 `Set-K8sProductionSecrets.ps1`。组织若改用 External Secrets/SOPS，必须由该单一控制器同时实现
    本节的逐键职责、三阶段 overlap、CAS/fencing、API/Sidecar awaited rollout 与退役窗口，并在目标集群另行提供
    等价运行证据；仓库不会把“控制器已写 Secret”误当作“Pod 已刷新”。未具备这套外部协调证据时，生产轮换仅支持
@@ -143,6 +186,33 @@ Stage/production bundles do not deploy stateful platform services. Their overlay
 `*_EGRESS_CIDR` values; readiness rejects inherited local service names and opens only the fixed service ports
 (ClickHouse HTTPS 8443, Redis TLS 6380, Kafka TLS 9093, PostgreSQL TLS 5432). Credentials remain Secret-managed and are
 never embedded in these endpoint values.
+
+Before rolling out stage or production, provision a `crypto-postgres-trust` ConfigMap in the release namespace with an
+approved public PostgreSQL CA bundle under `ca.crt`. Only CA certificates belong in this ConfigMap. The server
+certificate must identify the configured PostgreSQL DNS hostname and chain to this bundle. The API and sidecar require
+the projected CA file and verify the hostname. The release bundle references the ConfigMap without creating it. For CA rotation, publish an overlap
+bundle, restart both workloads, verify connections to the new issuer, then retire the old CA and restart both workloads.
+
+## SEC-05 目标环境网络暴露验收
+
+记录验证时间、目标环境及已部署修订。Compose 记录宿主机和容器运行时，Kubernetes 记录集群、命名空间和发布修订。
+列出验收覆盖的域名、接口或入口地址、启用的 IPv4/IPv6 地址族，以及每个入口预期监听的协议、端口和允许的来源。
+端口以目标实际配置为准，包括自定义宿主端口、转发和负载均衡映射。
+
+- **Compose** 从目标运行态核对 Nginx 和各服务的实际宿主机绑定。独立来源只应能访问部署方案明确公开的 Nginx 入口。
+  API、侧车、存储及运维等仅限回环的发布端口须保持外部不可达。只供本机使用时，Nginx 也须保持外部不可达，
+  可在宿主机回环地址验证服务就绪。
+- **Kubernetes** 核对目标 Gateway 的地址和实际负载均衡监听及后端映射。标准 Gateway 的 HTTP 监听器重定向至 HTTPS，
+  实际外部端口按目标入口映射验证。API、侧车、存储和 API 管理端口应依照部署方案保持私有，
+  并核对是否存在额外公网监听或转发。集群内的 NetworkPolicy 验收另见 [网关平台说明](k8s/platform/README.md)。
+- **有效配置与访问对照** 保留目标运行态的监听清单、生效的宿主机或节点防火墙规则、转发或 NAT 规则，
+  以及适用的云防火墙和负载均衡监听、访问规则及后端映射。由获授权的独立来源验证实际允许的入口能到达预期服务、
+  预期私有端口无法建立连接。没有公开入口时，使用该环境允许的本地或私网正向访问作为对照。
+  记录来源、目标地址和端口、地址族、时间、TCP 连接结果和 HTTP 状态（如有）。收到 HTTP 401、403 或 404 时，
+  将到响应端的 TCP 连接记为可达，并记录响应来自哪一层。
+
+Compose 渲染、隔离 Docker 运行和 Kubernetes 客户端校验可作为前置证据。
+SEC-05 的目标环境验收以该环境生效的配置及访问对照为准。
 
 ## 推荐验证顺序
 

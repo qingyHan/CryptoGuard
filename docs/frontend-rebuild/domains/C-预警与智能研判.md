@@ -213,6 +213,8 @@
 后端 ChatRequest 校验（`crypto-api-service/.../CognitionController.java:300-320`）：`sessionId` 与 `requestId` **必填**、长度 8–64、正则 `^[A-Za-z0-9][A-Za-z0-9._:-]*$`；`message` 必填；`mode` 仅 `agent|facts_only`（默认 agent，前端从不发送）；`symbol` 缺省 `BTC-USDT`。因此**会话 ID 由客户端生成**：新会话用 `session-<uuid>`（`ChatPanel.vue:614`），`requestId` 为 `crypto.randomUUID()` 或 `chat-<ts>-<rand>`（`:345-348`）。流接口错误状态映射：400/404/409/422/429 透传，其余 → 503；带 `X-Cognition-Error`（如 `chat_turn_in_progress`、`chat_session_turn_in_progress`、`chat_request_id_conflict`）与 `Retry-After`（`CognitionController.java:380-438`）。同一用户活动流并发超限 → 429（`:387-390`）。
 
 **SSE 流协议（v1，前后端对照确认）**
+
+**有意变更 D36（REV-89）。** React 调查有一个 120 秒本地截止，流式请求和必要的 JSON 回退带发送时的剩余等待 `maxWaitMs`，保留原问题及 requestId。收到服务端明确的 `cognition_deadline_exceeded` 后结束本轮。服务仍可在其他预响应 5xx 时按原规则回退一次。服务端已接受后的超时由流式终态表达，页面显示本轮达到等待时限。
 - 帧格式：`event: <type>\ndata: <JSON 信封>\n\n`；信封 `{version:1, sequence:<从 1 递增整数>, event:<与 event 行一致>, payload:{...}}`；单帧上限 64 KiB；空闲每 15s 发送注释心跳 `: heartbeat`（`crypto-cognition-py/.../routes/agent.py:412-424,625-639`）。前端：去 `\r`，按 `\n\n` 切帧，多行 `data:` 以 `\n` 拼接后 JSON.parse；仅注释/空白帧忽略（`utils/cognitionStreamProtocol.js:24-55`）。
 - 事件类型（封闭集合，前端 `STREAM_EVENT_TYPES`）：`accepted, session, stage, step, tool_status, evidence, delta, final, completed, failed, cancelled, error, done`（`cognitionStreamProtocol.js:1-15`）。
 - 后端真实发送顺序与 payload：
@@ -552,6 +554,10 @@
 <!-- 域 2/3 完成 -->
 
 ## 覆盖自检
+
+### 2026-12-01 · REV-56 后端联动修正
+
+简报历史统计新增独立资格：AVAILABLE、EMPTY、UNAVAILABLE、NOT_APPLICABLE；未提供有效资格的载荷为 UNKNOWN。只有 AVAILABLE 且样本数、命中率、收益全部有效时显示数字，真实零保留；不再展示未获资格或相互矛盾的部分数字。详情与追因报告均披露简报生成时的统计状态，查询失败不当作无样本。原“30 分钟平均收益”明确为“30 分钟方向对齐收益”，并说明是跨模型/特征版本的同方向 1m 历史回标样本、未扣执行成本。C-A7-35、C-W7-11 的有效值与只读建议保留，增加资格边界与失败呈现测试。该变更按后端影响前端的持续授权实施，不更新视觉基线；验收状态见 12 收尾记录。
 
 已完整阅读（相对 `crypto-frontend/`）：
 - Alerts：`src/views/Alerts.vue`、`src/features/alerts/AlertsWorkspace.vue`、`src/features/alerts/AlertsWorkspace.test.js`、`src/features/alerts/components/AlertsManagementCard.vue`、`AlertsStatsBar.vue`、`AlertsDetailDialog.vue`、`AlertNotificationRoutingPanel.vue`、`AlertsSectionComponents.test.js`、`AlertNotificationRoutingPanel.test.js`、`src/composables/useAlertPresentation.js`、`src/api/alert.js`、`src/api/alert.test.js`、`src/api/alertResponse.test.js`、`src/contracts/alert.js`。

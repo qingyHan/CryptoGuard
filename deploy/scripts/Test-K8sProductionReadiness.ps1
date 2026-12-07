@@ -5,17 +5,16 @@ param(
     [string]$OutputDir = "deploy/reports",
     [string]$ImageRegistry = "",
     [string]$ApiImageDigest = "",
+    [string]$ApiOciReleaseReceipt = "",
+    [string]$ApiOciReleaseReceiptSha256 = "",
     [string]$CollectorImageDigest = "",
     [string]$FrontendImageDigest = "",
     [string]$CognitionPyImageDigest = "",
-    [string]$MysqlMigratorImageDigest = "",
     [string]$GitRepoUrl = "",
     [string]$GitRevision = "",
     [string]$GitReleaseRef = "",
     [string]$MysqlJdbcUrl = "",
-    [string]$FlywayUrl = "",
     [string]$MysqlEgressCidr = "",
-    [string]$MysqlMigrationUser = "",
     [string]$MysqlMigrationDefiner = "",
     [string]$ClickHouseHost = "",
     [string]$ClickHouseEgressCidr = "",
@@ -109,6 +108,66 @@ function Test-ImageDigest {
     )
     if ($Value -notmatch "^sha256:[0-9a-f]{64}$") {
         Add-Failure -Failures $Failures -Message "$Name must be a lowercase sha256 digest"
+    }
+}
+
+function Read-ApprovedApiOciReceipt {
+    param(
+        [string]$Path,
+        [string]$ApprovedSha256,
+        [string]$ReleaseDigest,
+        [System.Collections.Generic.List[string]]$Failures
+    )
+    if ([string]::IsNullOrWhiteSpace($Path) -or $ApprovedSha256 -cnotmatch "\A[0-9a-f]{64}\z") {
+        Add-Failure -Failures $Failures -Message "Full release requires an API OCI receipt and its independently approved SHA-256"
+        return
+    }
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes((Resolve-RepoPath -Path $Path))
+        $receiptHash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+        if ($receiptHash -cne $ApprovedSha256) {
+            Add-Failure -Failures $Failures -Message "API OCI receipt does not match the approved SHA-256"
+            return
+        }
+        $receipt = [System.Text.UTF8Encoding]::new($false, $true).GetString($bytes) |
+            ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+    } catch {
+        Add-Failure -Failures $Failures -Message "API OCI receipt is unreadable or invalid JSON"
+        return
+    }
+    if ($receipt -isnot [System.Collections.IDictionary] -or
+        $receipt["schema"] -cne "cryptoguard.api-oci-release.v1" -or $receipt["status"] -cne "passed" -or
+        $receipt["mode"] -cnotin @("raw-clean", "artifact-review") -or
+        $receipt["sourceRevision"] -cnotmatch "\A[0-9a-f]{40}\z" -or
+        $receipt["jarSha256"] -cnotmatch "\A[0-9a-f]{64}\z" -or
+        $receipt["archiveSha256"] -cnotmatch "\A[0-9a-f]{64}\z" -or
+        $receipt["rawScanSummarySha256"] -cnotmatch "\A[0-9a-f]{64}\z") {
+        Add-Failure -Failures $Failures -Message "API OCI receipt is incomplete or does not record release approval"
+        return
+    }
+    foreach ($field in @("schema", "status", "mode", "sourceRevision", "jarSha256", "archiveSha256", "rawScanSummarySha256", "releaseIndexDigest")) {
+        if ($receipt[$field] -isnot [string]) {
+            Add-Failure -Failures $Failures -Message "API OCI receipt has a non-string $field"
+            return
+        }
+    }
+    if ($receipt["releaseIndexDigest"] -cne $ReleaseDigest) {
+        Add-Failure -Failures $Failures -Message "API OCI receipt release index digest must match CRYPTO_API_IMAGE_DIGEST"
+        return
+    }
+    $blockers = $receipt["rawBlockingMatches"]
+    if (($blockers -isnot [int] -and $blockers -isnot [long]) -or
+        ($receipt["mode"] -ceq "raw-clean" -and ($blockers -ne 0 -or $receipt.Contains("reviewSha256"))) -or
+        ($receipt["mode"] -ceq "artifact-review" -and ($blockers -le 0 -or
+                $receipt["reviewSha256"] -isnot [string] -or $receipt["reviewSha256"] -cnotmatch "\A[0-9a-f]{64}\z"))) {
+        Add-Failure -Failures $Failures -Message "API OCI receipt mode does not match the recorded raw scan and review"
+        return
+    }
+    return [ordered]@{
+        sha256 = $receiptHash
+        releaseIndexDigest = $receipt["releaseIndexDigest"]
+        sourceRevision = $receipt["sourceRevision"]
+        mode = $receipt["mode"]
     }
 }
 
@@ -279,24 +338,7 @@ function Test-BoundedIpv4Cidr {
     return ($address % $blockSize) -eq 0
 }
 
-function Get-MysqlJdbcEndpoint {
-    param([string]$Value)
-    $match = [regex]::Match(
-        $Value,
-        "(?i)^jdbc:mysql://(?<host>[^/:?#]+)(?::(?<port>[0-9]+))?/(?<database>[^/?#]+)"
-    )
-    if (-not $match.Success) {
-        return ""
-    }
-    $port = if ([string]::IsNullOrWhiteSpace($match.Groups["port"].Value)) {
-        "3306"
-    } else {
-        $match.Groups["port"].Value
-    }
-    return "$($match.Groups['host'].Value.ToLowerInvariant())|$port|$($match.Groups['database'].Value)"
-}
-
-function Get-MaskedFlywayUrl {
+function Get-MaskedMysqlJdbcUrl {
     param([string]$Value)
     if ([string]::IsNullOrWhiteSpace($Value)) {
         return ""
@@ -305,46 +347,40 @@ function Get-MaskedFlywayUrl {
     return $maskedValue -replace "(?i)(jdbc:mysql://)[^/@]+@", '$1***@'
 }
 
-function Get-RegexValue {
-    param(
-        [string]$Text,
-        [string]$Pattern
-    )
-    $match = [regex]::Match($Text, $Pattern, [System.Text.RegularExpressions.RegexOptions]::Singleline)
-    if ($match.Success -and $match.Groups.Count -gt 1) {
-        return $match.Groups[1].Value.Trim()
-    }
-    return ""
-}
-
 function Get-ManifestDocument {
     param(
-        [string[]]$Documents,
+        [object[]]$Documents,
         [string]$Kind,
         [string]$Name,
         [System.Collections.Generic.List[string]]$Failures
     )
     $matches = @($Documents | Where-Object {
-        (Get-RegexValue -Text $_ -Pattern "(?m)^kind:\s*([^\r\n#]+)") -ceq $Kind -and
-        (Get-RegexValue -Text $_ -Pattern "(?m)^metadata:\s*\r?\n\s+name:\s*([^\r\n#]+)") -ceq $Name
+        $_["kind"] -ceq $Kind -and $_["metadata"]?["name"] -ceq $Name
     })
     if ($matches.Count -ne 1) {
         Add-Failure -Failures $Failures -Message "rendered manifest must contain exactly one $Kind/$Name"
-        return ""
+        return $null
     }
     return $matches[0]
 }
 
-function Get-ContainerImage {
-    param(
-        [string]$Document,
-        [string]$ContainerName
-    )
-    if ([string]::IsNullOrWhiteSpace($Document)) {
-        return ""
+function Get-ManifestImageCount {
+    param($Value)
+
+    $count = 0
+    if ($Value -is [System.Collections.IDictionary]) {
+        foreach ($key in $Value.Keys) {
+            if ($key -ceq "image") {
+                $count++
+            }
+            $count += Get-ManifestImageCount -Value $Value[$key]
+        }
+    } elseif ($Value -is [System.Collections.IList]) {
+        foreach ($item in $Value) {
+            $count += Get-ManifestImageCount -Value $item
+        }
     }
-    $escapedName = [regex]::Escape($ContainerName)
-    return Get-RegexValue -Text $Document -Pattern "(?m)^\s*-\s+name:\s*$escapedName\s*\r?\n\s+image:\s*([^\s#]+)"
+    return $count
 }
 
 function Get-TextSha256 {
@@ -366,14 +402,11 @@ $resolved = [ordered]@{
     CollectorImageDigest = Resolve-ReadinessValue -Primary $CollectorImageDigest -EnvName "CRYPTO_COLLECTOR_IMAGE_DIGEST"
     FrontendImageDigest = Resolve-ReadinessValue -Primary $FrontendImageDigest -EnvName "CRYPTO_FRONTEND_IMAGE_DIGEST"
     CognitionPyImageDigest = Resolve-ReadinessValue -Primary $CognitionPyImageDigest -EnvName "CRYPTO_COGNITION_PY_IMAGE_DIGEST"
-    MysqlMigratorImageDigest = Resolve-ReadinessValue -Primary $MysqlMigratorImageDigest -EnvName "CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST"
     GitRepoUrl = Resolve-ReadinessValue -Primary $GitRepoUrl -EnvName "CRYPTO_GIT_REPO_URL"
     GitRevision = Resolve-ReadinessValue -Primary $GitRevision -EnvName "CRYPTO_GIT_REVISION"
     GitReleaseRef = Resolve-ReadinessValue -Primary $GitReleaseRef -EnvName "CRYPTO_GIT_RELEASE_REF"
     MysqlJdbcUrl = Resolve-ReadinessValue -Primary $MysqlJdbcUrl -EnvName "MYSQL_JDBC_URL"
-    FlywayUrl = Resolve-ReadinessValue -Primary $FlywayUrl -EnvName "FLYWAY_URL"
     MysqlEgressCidr = Resolve-ReadinessValue -Primary $MysqlEgressCidr -EnvName "MYSQL_EGRESS_CIDR"
-    MysqlMigrationUser = Resolve-ReadinessValue -Primary $MysqlMigrationUser -EnvName "MYSQL_MIGRATION_USER"
     MysqlMigrationDefiner = Resolve-ReadinessValue -Primary $MysqlMigrationDefiner -EnvName "MYSQL_MIGRATION_DEFINER"
     ClickHouseHost = Resolve-ReadinessValue -Primary $ClickHouseHost -EnvName "CLICKHOUSE_HOST"
     ClickHouseEgressCidr = Resolve-ReadinessValue -Primary $ClickHouseEgressCidr -EnvName "CLICKHOUSE_EGRESS_CIDR"
@@ -415,26 +448,12 @@ Test-ImageDigest -Name "CRYPTO_API_IMAGE_DIGEST" -Value $resolved.ApiImageDigest
 Test-ImageDigest -Name "CRYPTO_COLLECTOR_IMAGE_DIGEST" -Value $resolved.CollectorImageDigest -Failures $failures
 Test-ImageDigest -Name "CRYPTO_FRONTEND_IMAGE_DIGEST" -Value $resolved.FrontendImageDigest -Failures $failures
 Test-ImageDigest -Name "CRYPTO_COGNITION_PY_IMAGE_DIGEST" -Value $resolved.CognitionPyImageDigest -Failures $failures
-Test-ImageDigest -Name "CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST" -Value $resolved.MysqlMigratorImageDigest -Failures $failures
 Test-MysqlJdbcUrl -Name "MYSQL_JDBC_URL" -Value $resolved.MysqlJdbcUrl -Failures $failures
-Test-MysqlJdbcUrl -Name "FLYWAY_URL" -Value $resolved.FlywayUrl -Failures $failures
-$apiMysqlEndpoint = Get-MysqlJdbcEndpoint -Value $resolved.MysqlJdbcUrl
-$flywayMysqlEndpoint = Get-MysqlJdbcEndpoint -Value $resolved.FlywayUrl
-if ([string]::IsNullOrWhiteSpace($apiMysqlEndpoint) -or
-    $apiMysqlEndpoint -cne $flywayMysqlEndpoint) {
-    Add-Failure -Failures $failures -Message "MYSQL_JDBC_URL and FLYWAY_URL must target the same host, port, and database"
-}
 if (-not (Test-BoundedIpv4Cidr -Value $resolved.MysqlEgressCidr)) {
     Add-Failure -Failures $failures -Message "MYSQL_EGRESS_CIDR must be an explicit network-aligned IPv4 CIDR between /16 and /32"
 }
-if ($resolved.MysqlMigrationUser -notmatch "^[A-Za-z0-9_]{1,32}$" -or
-    $resolved.MysqlMigrationUser -eq "crypto_app" -or
-    $resolved.MysqlMigrationUser -eq "root") {
-    Add-Failure -Failures $failures -Message "MYSQL_MIGRATION_USER must be a dedicated valid MySQL user name"
-}
-if ($resolved.MysqlMigrationDefiner -notmatch "^[A-Za-z0-9_]{1,32}@[A-Za-z0-9_.:%-]{1,255}$" -or
-    -not $resolved.MysqlMigrationDefiner.StartsWith("$($resolved.MysqlMigrationUser)@", [System.StringComparison]::OrdinalIgnoreCase)) {
-    Add-Failure -Failures $failures -Message "MYSQL_MIGRATION_DEFINER must contain MYSQL_MIGRATION_USER and its managed MySQL account host"
+if ($resolved.MysqlMigrationDefiner -notmatch "^(?!root@|crypto_app@)[A-Za-z0-9_]{1,32}@[A-Za-z0-9_.:%-]{1,255}$") {
+    Add-Failure -Failures $failures -Message "MYSQL_MIGRATION_DEFINER must identify a dedicated MySQL schema owner"
 }
 Test-ExternalDnsHost -Name "CLICKHOUSE_HOST" -Value $resolved.ClickHouseHost -Failures $failures
 Test-ExternalDnsHost -Name "REDIS_HOST" -Value $resolved.RedisHost -Failures $failures
@@ -488,7 +507,12 @@ if ($bundleRepoPath.StartsWith("../") -or $bundleRepoPath -ne "deploy/releases/p
     Add-Failure -Failures $failures -Message "BundlePath must resolve to deploy/releases/prod/manifests.yaml inside the repository"
 }
 
+$approvedApiOciReceipt = $null
 if (-not $MaterializeOnly) {
+    $receiptPath = Resolve-ReadinessValue -Primary $ApiOciReleaseReceipt -EnvName "CRYPTO_API_OCI_RELEASE_RECEIPT"
+    $receiptPin = Resolve-ReadinessValue -Primary $ApiOciReleaseReceiptSha256 -EnvName "CRYPTO_API_OCI_RELEASE_RECEIPT_SHA256"
+    $approvedApiOciReceipt = Read-ApprovedApiOciReceipt -Path $receiptPath -ApprovedSha256 $receiptPin `
+        -ReleaseDigest $resolved.ApiImageDigest -Failures $failures
     Test-SingleLineValue -Name "CRYPTO_GIT_REPO_URL" -Value $resolved.GitRepoUrl -Failures $failures
     if ([string]::IsNullOrWhiteSpace($resolved.GitRepoUrl) -or $resolved.GitRepoUrl -notmatch "^https://") {
         Add-Failure -Failures $failures -Message "CRYPTO_GIT_REPO_URL must be a production https URL"
@@ -522,9 +546,7 @@ if ((Test-Path $OverlayPath) -and $failures.Count -eq 0) {
             '${CRYPTO_COLLECTOR_IMAGE_DIGEST}' = $resolved.CollectorImageDigest
             '${CRYPTO_FRONTEND_IMAGE_DIGEST}' = $resolved.FrontendImageDigest
             '${CRYPTO_COGNITION_PY_IMAGE_DIGEST}' = $resolved.CognitionPyImageDigest
-            '${CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST}' = $resolved.MysqlMigratorImageDigest
             '${MYSQL_JDBC_URL}' = $resolved.MysqlJdbcUrl
-            '${FLYWAY_URL}' = $resolved.FlywayUrl
             '${MYSQL_EGRESS_CIDR}' = $resolved.MysqlEgressCidr
             '${MYSQL_MIGRATION_DEFINER}' = $resolved.MysqlMigrationDefiner
             '${CLICKHOUSE_HOST}' = $resolved.ClickHouseHost
@@ -559,171 +581,192 @@ if ((Test-Path $OverlayPath) -and $failures.Count -eq 0) {
             Add-Failure -Failures $failures -Message "rendered manifest contains mutable/example image or URL"
         }
 
-        $documents = @($rendered -split "(?m)^---\s*$")
-        foreach ($doc in $documents) {
-            if ($doc -match "(?m)^kind:\s*Secret\s*$") {
-                Add-Failure -Failures $failures -Message "rendered manifest must not contain Secret resources"
-            }
+        if ($rendered -match "(?m)^kind:\s*Secret\s*$") {
+            Add-Failure -Failures $failures -Message "rendered manifest must not contain Secret resources"
         }
 
-        $deploymentReplicas = [ordered]@{}
-        foreach ($deploymentName in @(
-            "crypto-api",
-            "crypto-collector",
-            "crypto-frontend",
-            "crypto-cognition-py"
-        )) {
-            $deploymentDocument = Get-ManifestDocument `
-                -Documents $documents `
-                -Kind "Deployment" `
-                -Name $deploymentName `
-                -Failures $failures
-            if (-not [string]::IsNullOrWhiteSpace($deploymentDocument)) {
-                $replicas = Get-RegexValue -Text $deploymentDocument -Pattern "(?m)^\s*replicas:\s*(\d+)"
-                if ([string]::IsNullOrWhiteSpace($replicas)) {
-                    Add-Failure -Failures $failures -Message "Deployment/$deploymentName missing replicas"
-                } else {
-                    $deploymentReplicas[$deploymentName] = [int]$replicas
-                }
-            }
-        }
-
-        $expectedHpas = [ordered]@{
-            "crypto-api-hpa" = "crypto-api"
-            "crypto-collector-hpa" = "crypto-collector"
-            "crypto-frontend-hpa" = "crypto-frontend"
-        }
-        $renderedHpaNames = @($documents | Where-Object {
-            (Get-RegexValue -Text $_ -Pattern "(?m)^kind:\s*([^\r\n#]+)") -ceq "HorizontalPodAutoscaler"
-        } | ForEach-Object {
-            Get-RegexValue -Text $_ -Pattern "(?m)^metadata:\s*\r?\n\s+name:\s*([^\r\n#]+)"
-        })
-        $actualHpaSet = (@($renderedHpaNames | Sort-Object) -join "`n")
-        $requiredHpaSet = (@($expectedHpas.Keys | Sort-Object) -join "`n")
-        if ($actualHpaSet -cne $requiredHpaSet) {
-            Add-Failure -Failures $failures -Message "rendered manifest HPA set differs from the required production set"
-        }
-        foreach ($hpaName in $expectedHpas.Keys) {
-            $hpaDocument = Get-ManifestDocument `
-                -Documents $documents `
-                -Kind "HorizontalPodAutoscaler" `
-                -Name $hpaName `
-                -Failures $failures
-            if ([string]::IsNullOrWhiteSpace($hpaDocument)) {
-                continue
-            }
-            $targetName = Get-RegexValue -Text $hpaDocument -Pattern "(?m)^\s*scaleTargetRef:\s*\r?\n(?:\s+[^\r\n]+\r?\n)*?\s+name:\s*([^\r\n#]+)"
-            $min = Get-RegexValue -Text $hpaDocument -Pattern "(?m)^\s*minReplicas:\s*(\d+)"
-            $max = Get-RegexValue -Text $hpaDocument -Pattern "(?m)^\s*maxReplicas:\s*(\d+)"
-            $expectedTarget = $expectedHpas[$hpaName]
-            if ($targetName -cne $expectedTarget) {
-                Add-Failure -Failures $failures -Message "HPA $hpaName must target Deployment/$expectedTarget"
-            }
-            if ([string]::IsNullOrWhiteSpace($min) -or [string]::IsNullOrWhiteSpace($max)) {
-                Add-Failure -Failures $failures -Message "HPA $hpaName missing min/max replicas"
-            } elseif ([int]$max -lt [int]$min) {
-                Add-Failure -Failures $failures -Message "HPA $hpaName maxReplicas < minReplicas"
-            } elseif ($deploymentReplicas.Contains($expectedTarget)) {
-                $replicas = [int]$deploymentReplicas[$expectedTarget]
-                if ($replicas -lt [int]$min -or $replicas -gt [int]$max) {
-                    Add-Failure -Failures $failures -Message "Deployment/$expectedTarget replicas must be within HPA $hpaName bounds"
-                }
-            }
-        }
-
-        $expectedImages = @(
-            [ordered]@{ Kind = "Deployment"; Name = "crypto-api"; Container = "crypto-api"; Image = "$($resolved.ImageRegistry)/crypto-api@$($resolved.ApiImageDigest)" },
-            [ordered]@{ Kind = "Deployment"; Name = "crypto-collector"; Container = "crypto-collector"; Image = "$($resolved.ImageRegistry)/crypto-collector@$($resolved.CollectorImageDigest)" },
-            [ordered]@{ Kind = "Deployment"; Name = "crypto-frontend"; Container = "crypto-frontend"; Image = "$($resolved.ImageRegistry)/crypto-frontend@$($resolved.FrontendImageDigest)" },
-            [ordered]@{ Kind = "Deployment"; Name = "crypto-cognition-py"; Container = "crypto-cognition-py"; Image = "$($resolved.ImageRegistry)/crypto-cognition-py@$($resolved.CognitionPyImageDigest)" },
-            [ordered]@{ Kind = "Job"; Name = "crypto-mysql-migrator"; Container = "migrator"; Image = "$($resolved.ImageRegistry)/crypto-mysql-migrator@$($resolved.MysqlMigratorImageDigest)" }
-        )
-        foreach ($expectedImage in $expectedImages) {
-            $resourceDocument = Get-ManifestDocument `
-                -Documents $documents `
-                -Kind $expectedImage.Kind `
-                -Name $expectedImage.Name `
-                -Failures $failures
-            $actualImage = Get-ContainerImage `
-                -Document $resourceDocument `
-                -ContainerName $expectedImage.Container
-            if ($actualImage -cne $expectedImage.Image) {
-                Add-Failure -Failures $failures -Message "$($expectedImage.Kind)/$($expectedImage.Name) container $($expectedImage.Container) must use its assigned immutable image"
-            }
-        }
-        $imageMatches = [regex]::Matches($rendered, "(?m)^\s*image:\s*([^\s#]+)\s*$")
-        if ($imageMatches.Count -ne $expectedImages.Count) {
-            Add-Failure -Failures $failures -Message "rendered manifest image set differs from the required production workload set"
-        }
-
-        $tmpManifest = [System.IO.Path]::GetTempFileName()
-        try {
-            [System.IO.File]::WriteAllText($tmpManifest, $rendered, [System.Text.UTF8Encoding]::new($false))
-            $dryRun = & kubectl apply --dry-run=client --validate=strict -f $tmpManifest 2>&1
-            $dryRunExitCode = $LASTEXITCODE
-            $dryRunOutput = ($dryRun -join [Environment]::NewLine)
-            if ($dryRunExitCode -ne 0) {
-                Add-Failure -Failures $failures -Message "kubectl client dry-run failed"
-            }
-        } catch {
-            $dryRunExitCode = 1
-            $dryRunOutput = $_.Exception.Message
-            Add-Failure -Failures $failures -Message "kubectl client dry-run failed"
-        } finally {
-            Remove-Item -LiteralPath $tmpManifest -ErrorAction SilentlyContinue
-        }
-
+        $documents = @()
         if ($failures.Count -eq 0) {
-            $renderedBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($rendered)
-            $bundleSha256 = Get-TextSha256 -Text $rendered
-
-            if ($MaterializeOnly) {
-                $bundleDirectory = Split-Path -Parent $BundlePath
-                if (-not (Test-Path $bundleDirectory)) {
-                    New-Item -ItemType Directory -Path $bundleDirectory -Force | Out-Null
-                }
-                $lockPath = "$BundlePath.lock"
-                $tempBundlePath = "$BundlePath.$runId.tmp"
-                $lockStream = $null
-                try {
-                    $lockStream = [System.IO.File]::Open(
-                        $lockPath,
-                        [System.IO.FileMode]::OpenOrCreate,
-                        [System.IO.FileAccess]::ReadWrite,
-                        [System.IO.FileShare]::None
+            $tmpManifest = [System.IO.Path]::GetTempFileName()
+            try {
+                [System.IO.File]::WriteAllText($tmpManifest, $rendered, [System.Text.UTF8Encoding]::new($false))
+                $dryRun = & kubectl apply --dry-run=client --validate=strict -o json -f $tmpManifest 2>&1
+                $dryRunExitCode = $LASTEXITCODE
+                if ($dryRunExitCode -ne 0) {
+                    $dryRunOutput = ($dryRun -join [Environment]::NewLine)
+                    Add-Failure -Failures $failures -Message "kubectl client dry-run failed"
+                } else {
+                    $json = ($dryRun | Where-Object { $_ -is [string] }) -join "`n"
+                    $validated = ConvertFrom-Json -InputObject $json -AsHashtable
+                    $documents = @(
+                        if ($validated["kind"] -ceq "List") { $validated["items"] } else { $validated }
                     )
-                    [System.IO.File]::WriteAllBytes($tempBundlePath, $renderedBytes)
-                    $persistedTemp = [System.IO.File]::ReadAllText(
-                        $tempBundlePath,
+                    $dryRunOutput = "kubectl client dry-run accepted $($documents.Count) resources"
+                }
+            } catch {
+                $dryRunExitCode = 1
+                $dryRunOutput = $_.Exception.Message
+                Add-Failure -Failures $failures -Message "kubectl client dry-run failed"
+            } finally {
+                Remove-Item -LiteralPath $tmpManifest -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+
+if ($failures.Count -eq 0) {
+    if (@($documents | Where-Object { $_["kind"] -ceq "Secret" }).Count -gt 0) {
+        Add-Failure -Failures $failures -Message "rendered manifest must not contain Secret resources"
+    }
+
+    $deploymentReplicas = [ordered]@{}
+    foreach ($deploymentName in @(
+        "crypto-api",
+        "crypto-collector",
+        "crypto-frontend",
+        "crypto-cognition-py"
+    )) {
+        $deploymentDocument = Get-ManifestDocument `
+            -Documents $documents `
+            -Kind "Deployment" `
+            -Name $deploymentName `
+            -Failures $failures
+        if ($null -ne $deploymentDocument) {
+            $deploymentSpec = $deploymentDocument["spec"]
+            $replicas = ${deploymentSpec}?["replicas"]
+            if ($null -eq $replicas) {
+                Add-Failure -Failures $failures -Message "Deployment/$deploymentName missing replicas"
+            } else {
+                $deploymentReplicas[$deploymentName] = [int]$replicas
+            }
+            if ($deploymentName -ceq "crypto-api") {
+                $strategy = ${deploymentSpec}?["strategy"]
+                if ($null -eq $replicas -or [int]$replicas -ne 1 -or
+                    ${strategy}?["type"] -cne "Recreate" -or $null -ne ${strategy}?["rollingUpdate"]) {
+                    Add-Failure -Failures $failures -Message "Deployment/crypto-api requires one replica and Recreate strategy"
+                }
+            }
+        }
+    }
+
+    $expectedHpas = [ordered]@{
+        "crypto-api-hpa" = "crypto-api"
+        "crypto-collector-hpa" = "crypto-collector"
+        "crypto-frontend-hpa" = "crypto-frontend"
+    }
+    $renderedHpaNames = @(
+        $documents | Where-Object { $_["kind"] -ceq "HorizontalPodAutoscaler" } |
+            ForEach-Object { $_["metadata"]?["name"] }
+    )
+    $actualHpaSet = (@($renderedHpaNames | Sort-Object) -join "`n")
+    $requiredHpaSet = (@($expectedHpas.Keys | Sort-Object) -join "`n")
+    if ($actualHpaSet -cne $requiredHpaSet) {
+        Add-Failure -Failures $failures -Message "rendered manifest HPA set differs from the required production set"
+    }
+    foreach ($hpaName in $expectedHpas.Keys) {
+        $hpaDocument = Get-ManifestDocument `
+            -Documents $documents `
+            -Kind "HorizontalPodAutoscaler" `
+            -Name $hpaName `
+            -Failures $failures
+        if ($null -eq $hpaDocument) {
+            continue
+        }
+        $hpaSpec = $hpaDocument["spec"]
+        $target = ${hpaSpec}?["scaleTargetRef"]
+        $min = ${hpaSpec}?["minReplicas"]
+        $max = ${hpaSpec}?["maxReplicas"]
+        $expectedTarget = $expectedHpas[$hpaName]
+        if (${target}?["name"] -cne $expectedTarget -or
+            ${target}?["kind"] -cne "Deployment" -or ${target}?["apiVersion"] -cne "apps/v1") {
+            Add-Failure -Failures $failures -Message "HPA $hpaName must target Deployment/$expectedTarget"
+        }
+        if ($null -eq $min -or $null -eq $max) {
+            Add-Failure -Failures $failures -Message "HPA $hpaName missing min/max replicas"
+        } elseif ([int]$max -lt [int]$min) {
+            Add-Failure -Failures $failures -Message "HPA $hpaName maxReplicas < minReplicas"
+        } elseif ($expectedTarget -ceq "crypto-api" -and ([int]$min -ne 1 -or [int]$max -ne 1)) {
+            Add-Failure -Failures $failures -Message "HPA $hpaName requires minReplicas and maxReplicas both equal to 1"
+        } elseif ($deploymentReplicas.Contains($expectedTarget)) {
+            $replicas = [int]$deploymentReplicas[$expectedTarget]
+            if ($replicas -lt [int]$min -or $replicas -gt [int]$max) {
+                Add-Failure -Failures $failures -Message "Deployment/$expectedTarget replicas must be within HPA $hpaName bounds"
+            }
+        }
+    }
+
+    $expectedImages = @(
+        [ordered]@{ Kind = "Deployment"; Name = "crypto-api"; Container = "crypto-api"; Image = "$($resolved.ImageRegistry)/crypto-api@$($resolved.ApiImageDigest)" },
+        [ordered]@{ Kind = "Deployment"; Name = "crypto-collector"; Container = "crypto-collector"; Image = "$($resolved.ImageRegistry)/crypto-collector@$($resolved.CollectorImageDigest)" },
+        [ordered]@{ Kind = "Deployment"; Name = "crypto-frontend"; Container = "crypto-frontend"; Image = "$($resolved.ImageRegistry)/crypto-frontend@$($resolved.FrontendImageDigest)" },
+        [ordered]@{ Kind = "Deployment"; Name = "crypto-cognition-py"; Container = "crypto-cognition-py"; Image = "$($resolved.ImageRegistry)/crypto-cognition-py@$($resolved.CognitionPyImageDigest)" }
+    )
+    foreach ($expectedImage in $expectedImages) {
+        $resourceDocument = Get-ManifestDocument `
+            -Documents $documents `
+            -Kind $expectedImage.Kind `
+            -Name $expectedImage.Name `
+            -Failures $failures
+        $containers = @(${resourceDocument}?["spec"]?["template"]?["spec"]?["containers"] |
+            Where-Object { $null -ne $_ -and $_["name"] -ceq $expectedImage.Container })
+        if ($containers.Count -ne 1 -or $containers[0]["image"] -cne $expectedImage.Image) {
+            Add-Failure -Failures $failures -Message "$($expectedImage.Kind)/$($expectedImage.Name) container $($expectedImage.Container) must use its assigned immutable image"
+        }
+    }
+    if ((Get-ManifestImageCount -Value $documents) -ne $expectedImages.Count) {
+        Add-Failure -Failures $failures -Message "rendered manifest image set differs from the required production workload set"
+    }
+
+    if ($failures.Count -eq 0) {
+        $renderedBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($rendered)
+        $bundleSha256 = Get-TextSha256 -Text $rendered
+
+        if ($MaterializeOnly) {
+            $bundleDirectory = Split-Path -Parent $BundlePath
+            if (-not (Test-Path $bundleDirectory)) {
+                New-Item -ItemType Directory -Path $bundleDirectory -Force | Out-Null
+            }
+            $lockPath = "$BundlePath.lock"
+            $tempBundlePath = "$BundlePath.$runId.tmp"
+            $lockStream = $null
+            try {
+                $lockStream = [System.IO.File]::Open(
+                    $lockPath,
+                    [System.IO.FileMode]::OpenOrCreate,
+                    [System.IO.FileAccess]::ReadWrite,
+                    [System.IO.FileShare]::None
+                )
+                [System.IO.File]::WriteAllBytes($tempBundlePath, $renderedBytes)
+                $persistedTemp = [System.IO.File]::ReadAllText(
+                    $tempBundlePath,
+                    [System.Text.UTF8Encoding]::new($false, $true)
+                )
+                if ($persistedTemp -cne $rendered -or
+                    (Get-TextSha256 -Text $persistedTemp) -cne $bundleSha256) {
+                    Add-Failure -Failures $failures -Message "temporary production bundle bytes differ from the verified render"
+                } else {
+                    $persistedDryRun = & kubectl apply --dry-run=client --validate=strict -f $tempBundlePath 2>&1
+                    if ($LASTEXITCODE -ne 0) {
+                        Add-Failure -Failures $failures -Message "persisted production bundle failed client dry-run"
+                    }
+                }
+                if ($failures.Count -eq 0) {
+                    [System.IO.File]::Move($tempBundlePath, $BundlePath, $true)
+                    $persistedBundle = [System.IO.File]::ReadAllText(
+                        $BundlePath,
                         [System.Text.UTF8Encoding]::new($false, $true)
                     )
-                    if ($persistedTemp -cne $rendered -or
-                        (Get-TextSha256 -Text $persistedTemp) -cne $bundleSha256) {
-                        Add-Failure -Failures $failures -Message "temporary production bundle bytes differ from the verified render"
-                    } else {
-                        $persistedDryRun = & kubectl apply --dry-run=client --validate=strict -f $tempBundlePath 2>&1
-                        if ($LASTEXITCODE -ne 0) {
-                            Add-Failure -Failures $failures -Message "persisted production bundle failed client dry-run"
-                        }
+                    if ($persistedBundle -cne $rendered -or
+                        (Get-TextSha256 -Text $persistedBundle) -cne $bundleSha256) {
+                        Add-Failure -Failures $failures -Message "materialized production bundle bytes differ from the verified render"
                     }
-                    if ($failures.Count -eq 0) {
-                        [System.IO.File]::Move($tempBundlePath, $BundlePath, $true)
-                        $persistedBundle = [System.IO.File]::ReadAllText(
-                            $BundlePath,
-                            [System.Text.UTF8Encoding]::new($false, $true)
-                        )
-                        if ($persistedBundle -cne $rendered -or
-                            (Get-TextSha256 -Text $persistedBundle) -cne $bundleSha256) {
-                            Add-Failure -Failures $failures -Message "materialized production bundle bytes differ from the verified render"
-                        }
-                    }
-                } finally {
-                    if ($null -ne $lockStream) {
-                        $lockStream.Dispose()
-                    }
-                    Remove-Item -LiteralPath $tempBundlePath -ErrorAction SilentlyContinue
-                    Remove-Item -LiteralPath $lockPath -ErrorAction SilentlyContinue
                 }
+            } finally {
+                if ($null -ne $lockStream) {
+                    $lockStream.Dispose()
+                }
+                Remove-Item -LiteralPath $tempBundlePath -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $lockPath -ErrorAction SilentlyContinue
             }
         }
     }
@@ -857,14 +900,11 @@ $masked = [ordered]@{
     CollectorImageDigest = $resolved.CollectorImageDigest
     FrontendImageDigest = $resolved.FrontendImageDigest
     CognitionPyImageDigest = $resolved.CognitionPyImageDigest
-    MysqlMigratorImageDigest = $resolved.MysqlMigratorImageDigest
     GitRepoUrl = $resolved.GitRepoUrl
     GitRevision = $resolved.GitRevision
     GitReleaseRef = $resolved.GitReleaseRef
-    MysqlJdbcUrl = Get-MaskedFlywayUrl -Value $resolved.MysqlJdbcUrl
-    FlywayUrl = Get-MaskedFlywayUrl -Value $resolved.FlywayUrl
+    MysqlJdbcUrl = Get-MaskedMysqlJdbcUrl -Value $resolved.MysqlJdbcUrl
     MysqlEgressCidr = $resolved.MysqlEgressCidr
-    MysqlMigrationUser = $resolved.MysqlMigrationUser
     MysqlMigrationDefiner = $resolved.MysqlMigrationDefiner
     ClickHouseHost = $resolved.ClickHouseHost
     ClickHouseEgressCidr = $resolved.ClickHouseEgressCidr
@@ -888,6 +928,7 @@ $result = [ordered]@{
     overlayPath = "$OverlayPath"
     bundlePath = "$BundlePath"
     bundleSha256 = $bundleSha256
+    apiOciRelease = $approvedApiOciReceipt
     gitOpsTemplatePath = "$GitOpsPath"
     gitOpsOutputPath = if ($MaterializeOnly) { "" } else { "$gitOpsOutputPath" }
     dryRunExitCode = $dryRunExitCode

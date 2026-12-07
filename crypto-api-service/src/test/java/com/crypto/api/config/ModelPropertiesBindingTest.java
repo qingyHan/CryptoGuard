@@ -21,6 +21,7 @@ class ModelPropertiesBindingTest {
                         StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
                         Map.of(
                                 "CRYPTO_MODEL_TRAINING_ENABLED", "true",
+                                "CRYPTO_MODEL_FEATURE_PROCESSING_DELAY_MS", "45000",
                                 "CRYPTO_MODEL_TRAINING_ARTIFACT_ROOT", "var/model-training")));
 
         ModelProperties properties = Binder.get(environment)
@@ -29,5 +30,6 @@ class ModelPropertiesBindingTest {
 
         assertTrue(properties.getTraining().isEnabled());
         assertEquals("var/model-training", properties.getTraining().getArtifactRoot());
+        assertEquals(45000L, properties.getFeatureProcessingDelayMs());
     }
 }

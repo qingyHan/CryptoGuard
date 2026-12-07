@@ -12,6 +12,8 @@ interface Column<Row> {
   render: (row: Row) => ReactNode
   /** The column the rows are ordered by, and which way; set on a sortable column only. */
   sort?: 'ascending' | 'descending' | 'none' | undefined
+  /** An explicit width for a fixed column layout. Leave the fill column without a width. */
+  width?: string
   /**
    * The one column that takes the width the others leave, its text cut with an ellipsis: a long message
    * no longer pushes the table wider than its place.
@@ -33,10 +35,10 @@ const HIDDEN_BELOW = {
 } as const
 
 /** The classes a column's header and cells share: where it is left out, and whether it fills. */
-const columnClass = (column: Column<never>): string =>
+const columnClass = (column: Column<never>, fixed = false): string =>
   [
     column.hideBelow === undefined ? '' : HIDDEN_BELOW[column.hideBelow],
-    column.fill === true ? 'w-full max-w-0 overflow-hidden text-ellipsis' : '',
+    column.fill === true ? `${fixed ? '' : 'w-full'} max-w-0 overflow-hidden text-ellipsis` : '',
   ].join(' ')
 
 export interface TableProps<Row> {
@@ -144,11 +146,12 @@ function WindowedRows<Row>({ columns, rows, rowKey, selectedKey }: RowsProps<Row
  */
 export function Table<Row>({ caption, columns, rows, rowKey, selectedKey, empty }: TableProps<Row>): React.JSX.Element {
   const windowed = rows.length > VIRTUAL_FROM
+  const fixed = columns.some((column) => column.width !== undefined)
   // A table wider than its place scrolls sideways; the keyboard can then reach it to scroll it, and it
   // is named as the region it is.
   const [scroller, sideways] = useScrollsSideways()
   // A long table holds its column widths once measured (see useFrozenColumns).
-  const [header, place, widths] = useFrozenColumns(windowed, columns.map((column) => column.key).join('|'))
+  const [header, place, widths] = useFrozenColumns(windowed && !fixed, columns.map((column) => column.key).join('|'))
   const box = useCallback(
     (element: HTMLElement | null) => {
       scroller(element)
@@ -168,7 +171,7 @@ export function Table<Row>({ caption, columns, rows, rowKey, selectedKey, empty 
         // Drawn rows come and go and change the spacers' heights: the browser must not move the page to
         // keep one of them in place, or that move changes which rows to draw, and so on without end.
         // With its widths held, a cell wider than its column ends in an ellipsis instead of pushing it.
-        className={`border-collapse text-sm ${windowed ? '[overflow-anchor:none]' : ''} ${widths === undefined ? 'w-full' : 'min-w-full table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis'}`}
+        className={`border-collapse text-sm ${windowed ? '[overflow-anchor:none]' : ''} ${widths === undefined ? 'w-full' : 'min-w-full'} ${fixed || widths !== undefined ? 'table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis' : ''}`}
         style={{
           width: widths === undefined ? undefined : `${String(widths.reduce((sum, width) => sum + width, 0))}px`,
         }}
@@ -189,7 +192,8 @@ export function Table<Row>({ caption, columns, rows, rowKey, selectedKey, empty 
                 key={column.key}
                 scope="col"
                 aria-sort={column.sort}
-                className={`sticky top-0 border-b border-rule bg-ink-1 px-3.5 py-2 text-xs font-medium whitespace-nowrap text-text-3 ${column.align === 'end' ? 'text-right' : 'text-left'} ${columnClass(column)}`}
+                style={column.width === undefined ? undefined : { width: column.width }}
+                className={`sticky top-0 border-b border-rule bg-ink-1 px-3.5 py-2 text-xs font-medium whitespace-nowrap text-text-3 ${column.align === 'end' ? 'text-right' : 'text-left'} ${columnClass(column, fixed)}`}
               >
                 {column.header}
               </th>

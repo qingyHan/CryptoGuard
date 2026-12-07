@@ -1,7 +1,5 @@
 package com.crypto.api.service.support;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.dto.PageResult;
@@ -14,6 +12,10 @@ import com.crypto.api.repository.PaperTradingPositionMapper;
 import com.crypto.api.repository.PaperTradingTradeMapper;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.common.utils.DateTimeUtil;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -91,7 +93,7 @@ public class PaperTradingPersistenceService {
     }
 
     /**
-     * 按当前用户所属范围查找由指定回测运行创建的账户，用于幂等续建。
+     * 按当前归属查找回测来源账户。已删除的账户仍占用唯一键，续建统一拒绝。
      */
     public PaperTradingSnapshot findAccessibleSnapshotBySourceRun(String sourceRunId) {
         if (sourceRunId == null || sourceRunId.isBlank()) {
@@ -103,7 +105,14 @@ public class PaperTradingPersistenceService {
                 .eq(PaperTradingPosition::getSourceOwnerKey, sourceOwnerKey(CurrentUserContext.userIdOrNull()));
         wrapper.last("LIMIT 1");
         PaperTradingPosition position = positionMapper.selectOne(wrapper);
-        return position == null ? null : toSnapshot(position);
+        if (position == null) {
+            return null;
+        }
+        if (STATUS_DELETED.equals(position.getStatus())) {
+            throw new BusinessException(BizCode.RESOURCE_CONFLICT,
+                    "the paper trading account created from this backtest run was deleted");
+        }
+        return toSnapshot(position);
     }
 
     /**
@@ -117,7 +126,7 @@ public class PaperTradingPersistenceService {
     }
 
     /**
-     * 当前用户的账户列表（FR-17）：当前租户内属于本人（或无归属）且未删除的账户，按更新时间倒序。
+     * 当前用户的账户列表：当前租户内属于本人（或无归属）且未删除的账户，按更新时间倒序。
      * 管理员同样只列自己的账户；按 accountId 打开他人账户仍走 {@link #loadSnapshot(String)} 的规则。
      */
     public PageResult<PaperTradingAccountSummary> listAccessibleAccounts(long current, long size) {
@@ -236,6 +245,15 @@ public class PaperTradingPersistenceService {
         return toSnapshot(position);
     }
 
+    public String requireAccessibleAccountId(String accountId) {
+        PaperTradingPosition position = positionMapper.selectOne(accessiblePositionQuery(accountId)
+                .select(PaperTradingPosition::getAccountId).last("LIMIT 1"));
+        if (position == null) {
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
+        }
+        return position.getAccountId();
+    }
+
     /** 仅供后台推进使用；准备与提交均确认账户仍选择自动推进。 */
     public PaperTradingSnapshot loadSnapshotSystem(String accountId) {
         PaperTradingPosition position = selectSystemPosition(accountId);
@@ -266,7 +284,7 @@ public class PaperTradingPersistenceService {
             }
             return new PreparedFeed(toPositionEntity(next, null, null), trades,
                     expectedLastBarTimestamp, previousCount);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+        } catch (JsonProcessingException invalid) {
             throw new IllegalStateException("Paper trading feed could not be serialized", invalid);
         }
     }
@@ -381,16 +399,7 @@ public class PaperTradingPersistenceService {
     }
 
     private PaperTradingPosition selectAccessiblePositionForUpdate(String accountId) {
-        LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(PaperTradingPosition::getAccountId, accountId)
-                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.requireTenantId())
-                .ne(PaperTradingPosition::getStatus, STATUS_DELETED);
-        if (!CurrentUserContext.isAdmin()) {
-            Long userId = CurrentUserContext.userIdOrNull();
-            wrapper.and(qw -> qw.isNull(PaperTradingPosition::getUserId).or().eq(PaperTradingPosition::getUserId, userId));
-        }
-        wrapper.last("LIMIT 1 FOR UPDATE");
-        return positionMapper.selectOne(wrapper);
+        return positionMapper.selectOne(accessiblePositionQuery(accountId).last("LIMIT 1 FOR UPDATE"));
     }
 
     private PaperTradingSnapshot toSnapshot(PaperTradingPosition position) {
@@ -458,7 +467,7 @@ public class PaperTradingPersistenceService {
                 throw new IllegalStateException("Persisted paper trading engine state is incomplete");
             }
             return state;
-        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+        } catch (JsonProcessingException invalid) {
             throw new IllegalStateException("Persisted paper trading engine state could not be decoded", invalid);
         }
     }
@@ -470,7 +479,7 @@ public class PaperTradingPersistenceService {
             var result = objectMapper.readTree(json);
             validateStoredResult(result);
             return objectMapper.treeToValue(result, BacktestResult.class);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+        } catch (JsonProcessingException invalid) {
             throw new IllegalStateException("Persisted paper trading result could not be decoded", invalid);
         }
     }
@@ -493,7 +502,7 @@ public class PaperTradingPersistenceService {
                 throw new IllegalStateException("Persisted paper trading " + field + " must be an object");
             }
             return value;
-        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+        } catch (JsonProcessingException invalid) {
             throw new IllegalStateException("Persisted paper trading " + field + " could not be decoded", invalid);
         }
     }
@@ -505,6 +514,10 @@ public class PaperTradingPersistenceService {
     }
 
     private PaperTradingPosition selectAccessiblePosition(String accountId) {
+        return positionMapper.selectOne(accessiblePositionQuery(accountId).last("LIMIT 1"));
+    }
+
+    private LambdaQueryWrapper<PaperTradingPosition> accessiblePositionQuery(String accountId) {
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PaperTradingPosition::getAccountId, accountId)
                 .eq(PaperTradingPosition::getTenantId, CurrentUserContext.requireTenantId())
@@ -513,8 +526,7 @@ public class PaperTradingPersistenceService {
             Long userId = CurrentUserContext.userIdOrNull();
             wrapper.and(qw -> qw.isNull(PaperTradingPosition::getUserId).or().eq(PaperTradingPosition::getUserId, userId));
         }
-        wrapper.last("LIMIT 1");
-        return positionMapper.selectOne(wrapper);
+        return wrapper;
     }
 
     private static String sourceOwnerKey(Long userId) {
@@ -522,7 +534,7 @@ public class PaperTradingPersistenceService {
     }
 
     private PaperTradingPosition toPositionEntity(PaperTradingSnapshot snapshot, Long tenantId, Long ownerId)
-            throws com.fasterxml.jackson.core.JsonProcessingException {
+            throws JsonProcessingException {
         BacktestResult result = snapshot.getResult();
         LocalDateTime now = DateTimeUtil.nowUtc();
         return PaperTradingPosition.builder()

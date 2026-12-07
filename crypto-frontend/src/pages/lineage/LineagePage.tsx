@@ -24,6 +24,7 @@ import { formatAge } from '@/shared/lib/format'
 import type { Platform } from '@/shared/lib/platform'
 import {
   Button,
+  Dialog,
   EmptyState,
   ErrorState,
   Notice,
@@ -256,6 +257,7 @@ function NodeList({
  * minute while shown; a failed read keeps what was last read and says how old it is.
  */
 export function LineagePage({ platform, address, onAddress }: LineagePageProps): React.JSX.Element {
+  const [expanded, setExpanded] = useState(false)
   const view = lineageAddressOf(address)
   const lineage = useLineage(platform)
   const now = useNow()
@@ -266,6 +268,7 @@ export function LineagePage({ platform, address, onAddress }: LineagePageProps):
     go({ ...view, node })
   }
   const graph = lineage.graph
+  if (expanded && (lineage.denied || graph?.kind !== 'graph' || graph.nodes.length === 0)) setExpanded(false)
   const nodes: readonly LineageNode[] = graph?.kind === 'graph' ? graph.nodes : []
   const edges: readonly LineageEdge[] = graph?.kind === 'graph' ? graph.edges : []
   const selectedNode = nodes.find((node) => node.key === view.node)
@@ -361,10 +364,20 @@ export function LineagePage({ platform, address, onAddress }: LineagePageProps):
             age={formatAge(lineage.summary.dataUpdatedAt, now)}
           />
           <RiskStrip nodes={nodes} selected={view.node} now={now} onSelect={select} />
-          <div className="grid gap-6 2xl:grid-cols-[minmax(0,1fr)_22rem]">
+          <div
+            className={`grid grid-cols-[minmax(0,1fr)] gap-6 ${selectedNode === undefined ? '' : '2xl:grid-cols-[minmax(0,1fr)_22rem]'}`}
+          >
             <Panel title="链路拓扑" question="按层从左到右；选中节点高亮它的整条上下游" primary>
               <Filters address={view} categories={categories} onAddress={go} />
-              <LineageCanvas nodes={nodes} edges={edges} address={view} onSelect={select} />
+              <LineageCanvas
+                nodes={nodes}
+                edges={edges}
+                address={view}
+                onSelect={select}
+                onToggleExpanded={() => {
+                  setExpanded(true)
+                }}
+              />
               <ul aria-label="状态图例" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-2">
                 {LEGEND.map((each) => (
                   <li key={each.tone} className="flex items-center gap-1.5">
@@ -376,18 +389,30 @@ export function LineagePage({ platform, address, onAddress }: LineagePageProps):
                 <p className="text-xs text-text-3">另有 {graph.dangling} 条链路指向未注册的节点，未绘制。</p>
               )}
             </Panel>
-            <aside aria-label="节点详情" className="flex flex-col gap-6">
-              <Panel title="节点详情" question="状态原因、活动与影响面">
-                {selectedNode === undefined ? (
-                  <p className="text-sm text-text-3">
-                    点选图中的节点、风险节点或节点清单中的一项，查看它的状态与影响面。
-                  </p>
-                ) : (
+            {selectedNode !== undefined && (
+              <aside aria-label="节点详情" className="flex min-w-0 flex-col gap-6">
+                <Panel title="节点详情" question="状态原因、活动与影响面">
                   <NodeDetail node={selectedNode} nodes={nodes} edges={edges} now={now} onSelect={select} />
-                )}
-              </Panel>
-            </aside>
+                </Panel>
+              </aside>
+            )}
           </div>
+          <Dialog open={expanded} onOpenChange={setExpanded} placement="fullscreen" title="链路拓扑全屏">
+            {expanded && (
+              <div className="flex min-h-0 flex-1 flex-col p-4">
+                <LineageCanvas
+                  nodes={nodes}
+                  edges={edges}
+                  address={view}
+                  onSelect={select}
+                  expanded
+                  onToggleExpanded={() => {
+                    setExpanded(false)
+                  }}
+                />
+              </div>
+            )}
+          </Dialog>
           <NodeList nodes={nodes} selected={view.node} onSelect={select} />
         </div>
       )}

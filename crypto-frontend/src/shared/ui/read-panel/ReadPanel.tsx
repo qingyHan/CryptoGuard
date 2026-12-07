@@ -15,15 +15,16 @@ export interface ReadPanelProps<T> {
   question?: string
   primary?: boolean
   read: UseQueryResult<T>
+  /** Keep prior data visible after a failed refresh and mark it stale. */
+  shouldKeepStaleData?: boolean
   /** What the panel reads, in words, for its failure message: 「风控决策」. */
   subject: string
   children: (data: T) => ReactNode
 }
 
 /**
- * A panel of one read: it loads, fails and is retried on its own. A failed refresh keeps what an
- * earlier read brought and says how old it is; data the account may not read is not shown, and stays
- * hidden through later failures until a read succeeds.
+ * A panel of one read: it loads, fails and is retried on its own. Earlier data can stay visible
+ * with its age after a failed refresh. After refusal the data stays hidden until a read succeeds.
  */
 export function ReadPanel<T>({
   id,
@@ -31,6 +32,7 @@ export function ReadPanel<T>({
   question,
   primary,
   read,
+  shouldKeepStaleData = true,
   subject,
   children,
 }: ReadPanelProps<T>): React.JSX.Element {
@@ -38,7 +40,7 @@ export function ReadPanel<T>({
   // A refusal outlasts later failures of other kinds: what was read before it stays hidden until a
   // read succeeds again.
   const denied = useRefusal(read)
-  const data = denied ? undefined : read.data
+  const data = denied || (read.isError && !shouldKeepStaleData) ? undefined : read.data
   const retry = (): void => {
     void read.refetch()
   }

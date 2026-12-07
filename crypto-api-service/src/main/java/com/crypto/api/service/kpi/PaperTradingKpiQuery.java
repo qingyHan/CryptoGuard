@@ -1,9 +1,12 @@
 package com.crypto.api.service.kpi;
 
+import com.crypto.api.dto.CognitionKpiQueryRequest;
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.cognition.logging.CognitionKpiResponse;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -39,16 +42,18 @@ public class PaperTradingKpiQuery {
     }
 
     public CognitionKpiResponse query(
+            long tenantId,
             String symbol,
             String feedMode,
             String signalSource,
             String strategyType,
             String interval,
             String accountId) {
-        return queryPaperTradingKpi(symbol, feedMode, signalSource, strategyType, interval, accountId);
+        return queryPaperTradingKpi(tenantId, symbol, feedMode, signalSource, strategyType, interval, accountId);
     }
 
     private CognitionKpiResponse queryPaperTradingKpi(
+            long tenantId,
             String symbol,
             String paperTradingFeedMode,
             String paperTradingSignalSource,
@@ -148,7 +153,7 @@ public class PaperTradingKpiQuery {
                 "        AND JSONHas(extra_json, 'resultMaxDrawdownPct'))) " +
                 "      as paper_trading_risk_breach_rate " +
                 // 浏览器埋点只用于交互观测；收益、回撤和信号 KPI 必须来自服务端自动馈送。
-                "  FROM cog_kpi_event WHERE event_origin = 'SERVER'";
+                "  FROM cog_kpi_event WHERE tenant_id = ? AND event_origin = 'SERVER'";
         if (!scope.filterClause().isBlank()) {
             sql = sql + " AND " + scope.filterClause();
         }
@@ -185,19 +190,17 @@ public class PaperTradingKpiQuery {
                             .build();
                 }
                 return emptyPaperTradingKpi(scope);
-            });
+            }, tenantId);
             if (cumulativeKpi == null) {
                 cumulativeKpi = emptyPaperTradingKpi(scope);
             }
-        } catch (Exception e) {
-            log.info("从 ClickHouse 查询模拟盘信号 KPI 指标失败，保留其他 KPI 并将模拟盘指标降级为 0: reason={}",
-                    exceptionType(e));
-            cumulativeKpi = emptyPaperTradingKpi(scope);
+        } catch (RuntimeException failure) {
+            throw new ClickHouseQueryException("queryPaperTradingCumulativeKpi", failure);
         }
-        return mergePaperTradingKpi(cumulativeKpi, queryPaperTradingFixedHorizonKpi(scope));
+        return mergePaperTradingKpi(cumulativeKpi, queryPaperTradingFixedHorizonKpi(tenantId, scope));
     }
 
-    private CognitionKpiResponse queryPaperTradingFixedHorizonKpi(PaperTradingKpiScope scope) {
+    private CognitionKpiResponse queryPaperTradingFixedHorizonKpi(long tenantId, PaperTradingKpiScope scope) {
         String sql = "SELECT " +
                 "    count() as paper_trading_fixed_horizon_outcome_count, " +
                 "    if(count() = 0, 0.0, " +
@@ -209,9 +212,9 @@ public class PaperTradingKpiQuery {
                 "      as paper_trading_fixed_horizon_avg_aligned_return_bps, " +
                 "    if(count() = 0, 0.0, avg(max_adverse_excursion_bps)) " +
                 "      as paper_trading_fixed_horizon_avg_mae_bps " +
-                "  FROM ads_paper_trading_fixed_horizon_outcome_1m";
+                "  FROM ads_paper_trading_fixed_horizon_outcome_1m WHERE tenant_id = ?";
         if (!scope.fixedHorizonFilterClause().isBlank()) {
-            sql = sql + " WHERE " + scope.fixedHorizonFilterClause();
+            sql = sql + " AND " + scope.fixedHorizonFilterClause();
         }
 
         try {
@@ -242,10 +245,10 @@ public class PaperTradingKpiQuery {
                             .build();
                 }
                 return emptyPaperTradingFixedHorizonKpi();
-            });
-        } catch (Exception e) {
-            log.info("从 ClickHouse 查询模拟盘 fixed-horizon KPI 指标失败，保留累计快照指标并将固定窗口指标降级为 0: reason={}",
-                    exceptionType(e));
+            }, tenantId);
+        } catch (DataAccessException failure) {
+            log.info("从 ClickHouse 查询模拟盘 fixed-horizon KPI 指标失败，保留累计快照指标: type={}",
+                    failure.getClass().getSimpleName());
             return unavailablePaperTradingFixedHorizonKpi();
         }
     }
@@ -365,7 +368,7 @@ public class PaperTradingKpiQuery {
                 normalizeSafeUpperToken(paperTradingSignalSource),
                 normalizeSafeUpperToken(paperTradingStrategyType),
                 normalizePaperTradingInterval(paperTradingInterval),
-                normalizePaperTradingAccountId(paperTradingAccountId)
+                CognitionKpiQueryRequest.normalizeAccountId(paperTradingAccountId)
         );
     }
 
@@ -399,14 +402,6 @@ public class PaperTradingKpiQuery {
         }
         String normalized = interval.trim().toLowerCase(Locale.ROOT);
         return normalized.matches("[0-9]{1,4}[smhdw]") ? normalized : null;
-    }
-
-    private String normalizePaperTradingAccountId(String accountId) {
-        if (accountId == null || accountId.isBlank()) {
-            return null;
-        }
-        String normalized = accountId.trim();
-        return normalized.matches("[A-Za-z0-9._:-]{1,80}") ? normalized : null;
     }
 
     private record PaperTradingKpiScope(
@@ -488,7 +483,4 @@ public class PaperTradingKpiQuery {
         }
     }
 
-    private static String exceptionType(Throwable failure) {
-        return failure == null ? "UnknownFailure" : failure.getClass().getSimpleName();
-    }
 }

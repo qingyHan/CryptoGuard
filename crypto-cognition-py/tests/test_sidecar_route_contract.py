@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -8,6 +10,7 @@ from fastapi import HTTPException
 from crypto_cognition_sidecar.api.contracts import (
     CepCompileRequest,
     MonthlyReviewRequest,
+    MonthlyReviewResponse,
     ReportAggregateRequest,
 )
 from crypto_cognition_sidecar.api.routes import cognition
@@ -60,32 +63,46 @@ def test_every_java_consumed_sidecar_path_is_registered() -> None:
     assert not any(path.startswith("/api/cognition/caselib") for path in registered_paths)
 
 
+@pytest.fixture
+def narrative_report_fixture():
+    return json.loads(
+        (Path(__file__).resolve().parents[2] / "tests/fixtures/narrative-report.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+
 @pytest.mark.asyncio
-async def test_report_aggregate_preserves_java_camel_case_contract(monkeypatch) -> None:
+async def test_report_aggregate_preserves_java_camel_case_contract(
+    monkeypatch, narrative_report_fixture
+) -> None:
+    fixture = narrative_report_fixture
+
     class FakeAggregator:
-        async def aggregate(self, report_type, analyses, severity_distribution_json):
+        async def aggregate(
+            self,
+            report_type,
+            analyses,
+            severity_distribution_json,
+            window_start,
+            window_end,
+            truncated,
+        ):
             assert report_type == "DAILY"
-            assert analyses == []
-            assert severity_distribution_json == '{"HIGH":1}'
-            return {
-                "markdownContent": "# Daily report",
-                "executiveSummary": "One high-severity event",
-            }
+            assert len(analyses) == 1
+            assert severity_distribution_json == fixture["request"]["severityDistributionJson"]
+            assert window_start == datetime(2026, 12, 1, 12, tzinfo=UTC)
+            assert window_end == datetime(2026, 12, 2, 12, tzinfo=UTC)
+            assert truncated is False
+            return fixture["response"]
 
     monkeypatch.setattr(cognition, "_report_aggregator", FakeAggregator())
 
     response = await cognition.aggregate_report(
-        ReportAggregateRequest(
-            reportType="DAILY",
-            analyses=[],
-            severityDistributionJson='{"HIGH":1}',
-        )
+        ReportAggregateRequest.model_validate(fixture["request"])
     )
 
-    assert response.model_dump(by_alias=True) == {
-        "markdownContent": "# Daily report",
-        "executiveSummary": "One high-severity event",
-    }
+    assert response.model_dump(by_alias=True) == fixture["response"]
 
 
 @pytest.mark.asyncio
@@ -101,7 +118,7 @@ async def test_monthly_review_preserves_truthful_feedback_metric_contract(monkey
                 "recommendation_acceptance_rate": 0.0,
                 "decision_history_json": "[]",
             }
-            return "# No-sample review"
+            return MonthlyReviewResponse(report_markdown="# No-sample review", execution_path="SIDECAR")
 
     monkeypatch.setattr(cognition, "_monthly_reviewer", FakeReviewer())
 
@@ -119,4 +136,6 @@ async def test_monthly_review_preserves_truthful_feedback_metric_contract(monkey
         )
     )
 
-    assert response.model_dump(by_alias=True) == {"reportMarkdown": "# No-sample review"}
+    assert response.model_dump(by_alias=True) == {
+        "reportMarkdown": "# No-sample review", "executionPath": "SIDECAR",
+    }

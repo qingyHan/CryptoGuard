@@ -1,7 +1,5 @@
 /**
- * A strategy being created or edited, as text where the person types. It is checked here against
- * what the backend checks (a name of at most 100 characters, a type, pairs, some parameter, a
- * description of at most 500) and against the parameter ranges the backend does not check.
+ * 新建和编辑共用文本草稿；参数按与 API 相同的构建期合同校验，保存时再由后端校验授权和事实。
  */
 import { defaultsOf, parameterProblem, typeOf } from './registry'
 import type { Strategy } from './strategy'

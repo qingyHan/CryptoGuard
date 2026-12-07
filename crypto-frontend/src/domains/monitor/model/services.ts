@@ -37,11 +37,10 @@ const SOURCES_TONE: Readonly<Record<SourcesStatus, HealthTone>> = {
 
 /**
  * One exchange's connection as the backend judged it (SourceHealthEvidenceService): connected only
- * when the evidence is current, the exchange quotes some pair and its heartbeat is at most three
- * minutes old. So a stale heartbeat always comes with `connected: false`, and when the evidence as a
- * whole is not available every exchange reads as not connected; neither says the exchange is down.
+ * when the evidence is current, the exchange quotes some pair and its heartbeat satisfies the
+ * backend's configured age limit. Missing or future heartbeats leave connectivity unknown.
  * - up: connected;
- * - late: its heartbeat is more than three minutes old;
+ * - late: its heartbeat exceeds the backend's age limit;
  * - down: not connected though its heartbeat is recent (no pair quoted);
  * - unknown: the evidence is not available, or the backend says nothing about it.
  */
@@ -76,7 +75,7 @@ function collectorToneOf(sources: SourcesHealth | undefined): HealthTone {
   return up === 0 ? 'critical' : 'warning'
 }
 
-type ServiceId = 'collector' | 'kafka' | 'flink' | 'clickhouse' | 'coverage'
+type ServiceId = 'collector' | 'kafka' | 'flink' | 'clickhouse' | 'coverage' | 'overview'
 
 export interface ServiceReading {
   id: ServiceId
@@ -125,7 +124,9 @@ function collectorReading(sources: SourcesHealth | undefined, nameOf: (source: s
   return {
     ...base,
     tone,
-    state: `${String(up)} / ${String(states.length)} 个交易所在线`,
+    state: states.some((each) => each.state === 'unknown')
+      ? '在线数量未知'
+      : `${String(up)} / ${String(states.length)} 个交易所在线`,
     figure: undefined,
     reason: joined(named('down'), named('late'), named('unknown')),
   }
@@ -150,7 +151,7 @@ function coverageReading(sources: SourcesHealth | undefined): ServiceReading {
 }
 
 function stage(
-  id: 'kafka' | 'flink' | 'clickhouse',
+  id: 'kafka' | 'flink' | 'clickhouse' | 'overview',
   label: string,
   health: StageHealth | undefined,
   figure: string | undefined,
@@ -178,16 +179,12 @@ export function serviceReadings(
 ): ServiceReading[] {
   const { kafka, flink, clickhouse } = pipeline ?? {}
   const missing = flink === undefined ? [] : missingJobs(flink)
-  return [
-    collectorReading(sources, nameOf),
+  const stages = [
     stage(
       'kafka',
       'Kafka',
       kafka?.health,
-      // A failed stage reports zeros it did not measure (DataFlowMonitorService); they are not shown.
-      kafka?.health === 'failed'
-        ? undefined
-        : joined(count(kafka?.ratePerSecond, '条/秒'), count(kafka?.lag, '条积压')),
+      joined(count(kafka?.ratePerSecond, '条/秒'), count(kafka?.lag, '条积压')),
       undefined,
     ),
     stage(
@@ -214,8 +211,12 @@ export function serviceReadings(
       clickhouse?.health === 'failed' ? undefined : count(clickhouse?.writesPerSecond, '行/秒'),
       undefined,
     ),
-    coverageReading(sources),
   ]
+  const visibleTone = summarize(stages.map((reading) => reading.tone)).tone
+  if (pipeline !== undefined && summarize([visibleTone, STAGE_TONE[pipeline.health]]).tone !== visibleTone) {
+    stages.push(stage('overview', '后端总览', pipeline.health, undefined, '请核对后端基础设施与任务协调状态'))
+  }
+  return [collectorReading(sources, nameOf), ...stages, coverageReading(sources)]
 }
 
 export interface HealthSummary {

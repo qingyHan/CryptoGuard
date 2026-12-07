@@ -16,6 +16,16 @@
 
 ## 1. 基础约定
 
+### 市场机器标识
+
+交易对、来源、策略类型及状态码的大小写转换使用 `Locale.ROOT`，不随 JVM 默认语言变化。
+风控配置的保存与解析、策略的保存与按交易对查询、策略监控共用 `SymbolUtils.normalizeSymbol`：
+`-`、`_`、`/` 统一为 `-`；无分隔符且以 USDT、USDC、BUSD、TUSD、DAI、BTC、ETH 结尾的完整交易对按该计价币拆分。
+例如 `linkusdt`、`link_usdt`、`link/usdt` 均对应 `LINK-USDT`，`ethusdc` 对应 `ETH-USDC`。
+未知计价币不自行猜测，使用有分隔符的完整交易对；策略仍要求属于可采集池，风控空交易对仍表示 `*`。
+自定义交易对与用户偏好还依据数据库计价币、首选计价币补全裸币名，属于各自领域规则。
+本次未新增端点或响应字段，未迁移已有错误身份记录；开发数据按 D32 清理重取，不将旧记录视为新规则下已校正的数据。
+
 ### 运维控制台目录
 
 `GET /api/admin/system/consoles` 仅 ADMIN/OPS 可读，返回原始 JSON 数组及 `Cache-Control: no-store`。
@@ -32,18 +42,36 @@ Grafana/Prometheus 未接探针，返回 `status=UNKNOWN`、`checkScope=NOT_CHEC
 
 Java 仅输出白名单字段，密钥、端点与模型原文不返回。Sidecar 禁用为 HTTP 503 / `reason=SIDECAR_DISABLED`，失败或合同不合法为 HTTP 502 / `reason=CONFIGURATION_UNAVAILABLE`，错误体只含 `code/reason`。读取来自 Sidecar `/internal/configuration/llm`，不是配置保存或热更新协议。设置页只读接入及本地正常旅程已验证；当前配置版本、预算和模型标识尚未纳入此合同，其他验证范围见实施台账。
 
-### Kafka 监控消息时间
+### Kafka 生产侧观测与消费积压
 
-`GET /api/monitor/kafka/stats` 与 `/api/monitor/overview` 的 `kafka` 使用同一消息时间判定。
-只有消息计数大于 0，且时间为正整数毫秒、不晚于 API 当前读取时刻，才输出 `messageTimeStatus=OBSERVED`、`lastMessageTime` 与 `lastMessageAgeMs`。
-其余时间资格为 `UNKNOWN`，时间和年龄不补当前值（为 null 或被序列化配置省略）。已有消息但无有效时间时状态为 `DEGRADED`，零消息仍为 `STARTING`；有效消息年龄超过 30 秒为 `DEGRADED`。
-该时间反映 Collector 成功发送统计，不代表 Kafka 所有分区或下游处理均健康；主题门禁仍独立参与最终状态。
+`GET /api/monitor/kafka/stats` 和 `/api/monitor/overview` 的 `kafka` 汇总字段均使用 `RAW_TRADE_PRODUCER_ACKS`，即采集器对原始成交的 Kafka 写入确认。逐主题统计和 `/api/monitor/release-gate` 的 `kafkaTopics` 也携带 `observationScope`。Flink 主题的 `FLINK_OUTPUT_OBSERVATIONS` 来自作业输出旁路，可以包含重放，由独立的 Kafka sink 负责事务提交。主题门禁检查配置范围内的生产活动及其时效。检查点、存储入库、消息合同各有独立门禁。
 
-### Flink 检查点时间
+`messagesReceived` 是 Redis 观测序列创建后的累计记录数。有效记录才提供 `messageTimeStatus=OBSERVED`、`lastMessageTime` 和 `lastMessageAgeMs`。缺测时主题为 `MISSING` 或 `UNOBSERVED`，原始汇总为 `STARTING`。非法或超前于读取时刻的观测标为 `ERROR`。原始汇总超过 30 秒为 `DEGRADED`，逐主题新鲜度由 `KAFKA_TOPIC_FRESHNESS_THRESHOLD_MS` 控制，默认 120 秒。
+
+`messagesPerSecond` 由同一观测序列的两次可比较计数推得。最小采样间隔 `KAFKA_TOPIC_RATE_SAMPLE_INTERVAL_MS` 默认 5 秒，生产者批量写入使速率具有窗口估算性质。首读、序列重建、超龄和观测故障时速率缺省，只有两次可比较样本计数相同才产生 0。采集确认批写入间隔可通过 `collector.monitor.kafka-ack-flush-interval-ms` 调整，默认 5 秒。
+
+`consumerLag` 与 `lag` 是同一组 broker 位移差。`OBSERVED` 仅覆盖存在提交位移且可比较的组分区，`NO_OFFSETS` 表示尚无提交位移，`UNAVAILABLE` 表示查询失败或无法比较。后两种状态省略积压值，Redis 生产观测故障期间仍可返回独立测得的积压。
+
+### Flink 检查点证据
 
 `GET /api/monitor/flink/jobs` 及总览中的 `flink.lastCheckpointTime` 仅在所有必需作业均有有效完成时间时给出最旧完成时间。
 无检查点、查询失败、缺少必需作业或未来完成时间时为未知，不补当前时间；`checkpointTimeStatus` 为 `OBSERVED`/`UNKNOWN`。
-逐作业 `requiredJobLastCheckpointTimes` 的未知值也不表示为零时刻。作业 RUNNING 只证明运行状态，不能证明检查点完整；发布门禁仍独立检查计数、必需作业和检查点年龄。
+逐作业 `requiredJobLastCheckpointTimes` 的未知值不表示为零时刻。
+`checkpointCount` 是所有必需作业已完成检查点计数的最小值。只有全部必需作业都提供有效整数计数时才标记 `checkpointCountStatus=OBSERVED`，其中 `0` 表示实测为零。
+作业缺席、查询失败或计数无效时汇总为 `checkpointCountStatus=UNKNOWN`，JSON 中省略汇总计数，`requiredJobCheckpointCounts` 仍保留成功取得的读数。
+发布门禁 `flinkCheckpoint` 在汇总计数未知时同样省略 `checkpointCount` 并拒绝放行。缺少有效完成时间时省略 `lastCheckpointTime` 和 `checkpointAgeMs`。门禁和作业血缘分别报告计数未知、实测为零、完成时间未知和检查点过期。
+
+### Flink REST 作业读数
+
+覆盖 `GET /api/monitor/flink/jobs` 与监控总览中的 `flink`。REST 明确返回空 `jobs` 数组时，作业计数和 `runningTasks` 均为零；列表缺失、无效或含无效作业条目时，汇总计数未知。已读取的有效作业仍可展示，原有状态判定保持不变。
+
+逐作业 `uptime` 和 `runningTasks` 分别来自非负整数 `duration` 和 `tasks.running`。有任一作业的运行任务数缺失、无效或无法用有符号 32 位整数表示时，或全部运行任务数之和超出该范围时，汇总 `runningTasks` 未知。零值仅由有效读数或已确认的空列表得出。未知读数在服务结果中为 `null`，可随 JSON 序列化配置省略。
+
+### Flink 一分钟 K 线输出观测
+
+`GET /api/monitor/flink/jobs` 与运行总览的 `flink` 在有证据时提供 `recordsProcessed`、`recordsPerSecond` 和 `lastMetricUpdate`。`observationScope=FLINK_KLINE_1M_OUTPUT_OBSERVATIONS` 及 `observationTopic=crypto-kline` 指明读数来自该主题输出旁路。累计数从 Redis 观测序列建立起计算，可包含重放。速率缺测时省略。作业列表保留 Flink REST 提供的身份、状态等证据，作业血缘只在具有相应数据来源的节点显示吞吐。
+
+`GET /api/monitor/throughput` 返回同一观测范围内最近 60 个完整秒。`history` 每项都带 `timestamp`，成功记录的秒才带 `value`。`currentTimestamp` 是最后一个完整秒，`current` 仅在该秒有观测时给出。`metricBucketCount` 计有效分桶。`status` 为 `OBSERVED`、`UNOBSERVED` 或 `UNAVAILABLE`，Redis 读取失败时省略计数和分桶值。一次批写可补入仍保留的原观测秒。各值表示记录到的输出次数，Kafka 事务和 K 线缓存各有独立确认路径。
 
 ### 源健康快照时点资格
 
@@ -82,6 +110,9 @@ Java 仅输出白名单字段，密钥、端点与模型原文不返回。Sideca
 - `data`：业务负载，可能是对象、数组或 `null`。
 - `source` / `fallbackReason`：可选跨运行时审计字段；仅 Java-fallback legacy 路由返回，普通响应省略。
 - 工厂方法：`ApiResponse.success(data)` / `ApiResponse.error(code, message)`。
+
+请求的 `Accept` 无法匹配端点提供的表示时，返回 HTTP `406`。请求仍接受 `application/json` 时，错误响应使用
+`ApiResponse`，其余返回空响应体。已知可用媒体类型时，响应 `Accept` 列出这些类型。
 
 ### 业务错误码 `BizCode`（[`exception/BizCode.java`](src/main/java/com/crypto/api/exception/BizCode.java)）
 
@@ -158,6 +189,10 @@ collector 用一次 Redis MGET 读取评分与窗口时间，正数配置 `TRUST
 | GET | `/api/market/24h/{symbol}` | 24h 统计 |
 | GET | `/api/market/funding-rates/{symbol}` | 资金费率与基差小时历史（`?hours=720&limit=720`）|
 | GET | `/api/market/symbols` `/statistics` `/data` | 符号 / 统计 / 数据集 |
+
+`GET /api/market/statistics` 和 `GET /api/market/overview` 共用行情聚合。每个交易对依次使用符合条件的 Redis 融合报价、
+Redis 缓存的历史报价和 ClickHouse 最新一分钟收盘价。确认没有可用价格的交易对跳过该次聚合。
+批量统计读取或实际需要的分钟收盘价读取失败时，返回既有错误信封。存储不可用返回 503，查询超时返回 504，其他查询故障返回 500。
 | GET | `/api/market/mappings` | 交易所符号映射（需鉴权）|
 
 资金费率接口的 `fundingRate`、`annualizedRate` 与 `basisRate` 均为小数比例：例如
@@ -201,14 +236,27 @@ WebSocket broker 或外部提供方接受，不证明用户实际阅读。只有
 - 缺失或非有限价差为未知；空有效样本的平均、最大价差为null，事件计数仍可为0。存储查询失败返回错误，不以成功空列表代替（资源不可用503、超时504、其他查询失败500）。
 - 当前汇总仍可能混合毛/净口径，且基于有上限的读取样本；不得解释为全市场净收益统计。这两项限制仍在整改，未完成验收。
 
-### 分析 `AnalysisController` + `AnalysisAdvancedController`（base `/api/analysis`）
+### 分析 `AnalysisController` + `AnalysisAdvancedController` + `DqAnalysisController`（base `/api/analysis`）
 
 基础：`/trend/{symbol}`、`/indicators/{symbol}`、`/anomaly/{symbol}`、`/levels/{symbol}`、`/sentiment/{symbol}`、`/report/{symbol}`、`/overview`、`/volatility/{symbol}`、`/correlation`
 
 进阶：`/factors`、`/anomaly`、`/drift`、`/quality-report`、`/timeframe/confluence`、`/risk/decision`、`/onchain/exchange-flow`、`/dq/quarantine`、`/backtest/runs/recent`、`/attribution/{runId}`
 
+DQ 的 `/quality-report` 与 `/dq/quarantine` 由 `DqAnalysisController` / `DqAnalysisService` 提供。
+响应中的缺口报告复用同一次读取的事件与处置计划，不承诺跨存储的全局原子快照。
+审计历史只有实际空列表表示没有记录；读取故障或损坏记录使请求失败，不返回成功空历史。
+依赖不可用返回安全的 503，损坏记录返回安全的 500；操作人、备注与工单仍只对 ADMIN/OPS 可见。
+
 模型治理：`/model/signals` `/model/drift` `/model/outcomes` `/model/scorecard` `/model/gate` `/model/governance`，
 `POST /model/registry/{register|approve|promote|rollback}`（需 ADMIN/OPS）
+
+门控变更记录仍由 `history` 或 `gateHistory` 数组返回，旁边分别提供 `historyStatus` 或 `gateHistoryStatus`。
+治理响应的 MySQL 注册表保留 `physicalRegistry.audits` 数组，并提供 `physicalRegistry.auditStatus`。
+`AVAILABLE` 表示已读到记录，`EMPTY` 表示在本次查询范围内确认无记录，`UNAVAILABLE` 表示该部分读不到。
+Redis 门控历史先检查全局保留窗口，再按交易对筛选并限制返回条数。窗口中存在损坏记录且仍读到目标交易对的有效记录时，
+以 `PARTIAL` 返回可用记录；无法确认任何有效匹配时返回 `UNAVAILABLE`。
+仅配置模式下，物理注册表审计为 `NOT_APPLICABLE`。`EMPTY`、`UNAVAILABLE` 和 `NOT_APPLICABLE` 的数组为空，消费方应以资格字段判断是否能显示为零。
+审计读数独立于门控决策及注册表条目状态，单侧读取失败时仍返回有效的其余部分。旧服务省略资格字段，旧响应有记录时可继续展示。
 
 受控训练与只读影子验证（均需 `ADMIN`/`OPS`）：
 
@@ -267,9 +315,13 @@ next-bar 成交口径和 `BacktestMetricsCalculator`。实时 feed 响应会返�
 管线：`/pipeline`、`/scheduler`、`/release-gate`、`/sources`、`/sources/trend`、`/throughput`、
 `/kafka/stats`、`/flink/jobs`、`/clickhouse/stats`、`/redis/stats`
 
+监控写入由各生产模块负责。原 `POST /api/monitor/update` 已退役，认证请求收到 403。监控域仅允许 ADMIN 与 OPS 调用上述 DQ 手工处置、解除处置和事件确认三项专用写操作。
+
 `/release-gate` 的 `dqQuarantine` 检查同时暴露 DQ incident current-state 证据：当隔离事件未爆发但
 DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会失败，并在 `incidentStatus`、
 `incidentReason` 与 `reasons` 中标明 `primaryEvidence=unavailable` 等原因，避免 UNKNOWN 只存在于主动拉取页。
+
+`collectorIngress` 保留采集端实测的零。活动采集器缺少连接数、降载启用状态、压力模式或丢弃计数时不能通过。有压力时，需要确认当前降载方案已生效。非法、缺失或取不到的计数、布尔状态和压力比例可以缺省。显式备机仍按发布门禁的 leader 要求判断。
 
 ### 数据血缘 `DataLineageController`（base `/api/lineage`）
 
@@ -278,6 +330,16 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
 ### 风控配置 `RiskConfigController`（base `/api/risk/configs`）
 
 `GET /`、`POST /`、`DELETE /{id}`
+
+`POST` 保存的 `exposureWarnPct`、`exposureLimitPct` 实际参与实时组合门禁；告警阈值须非负、阻断阈值须为正，且前者不得高于后者。
+阈值允许大于 100%，须能无损保存到 `DECIMAL(8,4)`；权益须为正并符合 `DECIMAL(20,8)`。省略值使用默认策略值，显式非法/空数值返回 400，不默默替换。
+风险比例继续采用已有 0.1～5% 限制规则。数据库查询失败不能作为“无配置”处理；真实无记录才使用内置默认，已存关键策略损坏返回安全错误。
+
+`GET /api/analysis/risk/decision` 将有效策略与账户证据分别传入计算。账户持仓不可用、缺失或非法时，
+`preTradeGate.status=UNKNOWN`、`allowed=false`，返回 `NO_TRADE`，账户派生的敞口、风险预算、VaR/ES 等为未知，保留行情方向与置信度。
+有效且真实为零的持仓仍按选中阈值正常评估。配置读取的资源失败、超时、执行错误分别沿既有 503/504/500 合同返回；前端失败后撤下旧放行决策，允许重试。
+数量按本接口既有 8 位参考精度向下量化，准入以数量乘价格的精确金额判断，显示金额再舍入；零规模返回 `ORDER_BELOW_PRECISION`、`BLOCKED/NO_TRADE`。
+这仍是参考研判接口；请求权益覆盖不能制造账户证据，当前唯一生产账户适配器不可用，不代表实盘下单、交易所精度或未来账户快照时效已经实现。
 
 ### 用户偏好 / 自定义交易对
 
@@ -305,12 +367,15 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
 | POST | `/diagnose` ・ `/ops/diagnose` ・ `/scaling/suggestions` | 运维/模型诊断 |
 | POST | `/report/monthly` | 月度决策复盘；反馈指标仅为全局 ACCEPT 占比及样本状态，不是个人胜率/收益/认知评分 |
 
+月报的 Java 与 Python 内部响应包含 `reportMarkdown` 和 `executionPath`。侧车成功生成时为 `SIDECAR`，使用侧车模板时为 `DETERMINISTIC_FALLBACK`。旧版本侧车省略该字段，或返回未知值时，Java 记录回复无效并生成本地模板。对外仍返回 Markdown 字符串。
+
 > `CognitionController` 是公开门面；其中对话/会话类请求由它**转发到 Python 推理 Sidecar**（见 §7）。
 
 #### Agent 对话进度 SSE：`POST /api/cognition/chat/stream`
 
 - 端点要求普通登录鉴权。浏览器必须使用带 `Authorization: Bearer <access-token>` header 的 `fetch` 读取
   `text/event-stream`；不得将 JWT、内部 token 或任何凭据放入 URL、query string、`sessionId`、`requestId` 或 SSE event data。
+- 请求的 `Accept` 须允许 `text/event-stream`。若不允许，网关在调用侧车前返回 HTTP `406`。
 - 请求体与 `POST /api/cognition/chat` 共用 `ChatRequest`：`message` 必填，`symbol` 缺省为
   `BTC-USDT`；`message` 最大 8,000 个字符；`requestId` 必填，并须是本轮长度为 8–64 的稳定标识；新会话应由客户端预先创建稳定的
   `sessionId`。在首个有效 SSE 事件到达前需要降级到 JSON 时，两个字段必须原样复用。
@@ -361,6 +426,10 @@ scope 和短有效期；Sidecar 在签名密钥启用时拒绝缺失、过期、
 `acceptCount`、`rejectCount`、`unsureCount`、兼容旧字段 `holdCount`，以及
 `acceptedRecommendationRate=acceptCount/totalDecisions`。其中 `unsureCount` 合并统计当前前端提交的
 `UNSURE` 与历史兼容的 `HOLD`，用于 Accepted Recommendation Rate 闭环。
+`ADMIN` 与 `OPS` 读取的反馈、对话、简报和模拟盘统计只包含本租户已确认归属的数据。
+决策质量还包含共享的市场模型信号。月报中的全局建议接受率沿用独立基准。
+`paperTradingAccountId` 和 `decisionQualityAccountId` 均先按模拟盘账户权限校验。
+格式错误返回 400，账户不存在或不可见返回 404。
 `/api/cognition/kpi/event` 的请求字段 `extra` 必须是 JSON 对象字符串；缺失、空白、非法 JSON 或非对象 JSON
 会在服务端规范化为 `{}` 后写入 `cog_kpi_event.extra_json`。该规范化只保护 KPI read model 的
 `JSONExtract*` / `JSONHas` 聚合稳定性，不会阻断用户主流程，也不会触发交易、策略参数变更、通知发送或资金动作。
@@ -537,6 +606,7 @@ SYNTHETIC 暴露率，避免派生或模拟结果被误读为同等可信的真�
 `paperTradingFixedHorizonAvgMaeBps`、`paperTradingFixedHorizonOutcomeMode=FIXED_HORIZON` 与
 `paperTradingFixedHorizonRiskMetricType=MAX_ADVERSE_EXCURSION`。这些字段来自既有 K 线事实的只读回放，
 只纳入 `REALTIME_KLINE` / `REALTIME` 且 `lastBarTimestamp` 对齐 1m open time 的建议，不会纳入 `MANUAL_DEBUG` 或 `FUSED_TICKER`；
+入场与结算各按交易对和分钟选取当前最高数据版本的整根 K 线，后台尚未合并的旧版本不参与计算。
 评估完成时间使用 exit bar close 时间，不是查询时刻；不会写回原始 KPI 事件，不代表真实成交或真实资金收益，
 也不会触发任何自动交易、策略参数变更、通知发送或资金动作。
 `outcome_label` 的固定窗口命中口径为：BUY: `return_bps > 0` 为 `HIT`、`return_bps < 0` 为 `MISS`，
@@ -724,4 +794,4 @@ Python 保留来源元信息，Why 不将 available=false 的盘口加入证据�
 - backtests：`/api/backtests/runs`、`/api/backtests/runs/{runId}`、`/api/backtests/runs/{runId}/equity`、`/api/backtests/runs/{runId}/trades`、`/api/backtests/strategies`
 - paper-trading：`/api/paper-trading/accounts`、`/api/paper-trading/accounts/{accountId}`、`/api/paper-trading/accounts/{accountId}/bars`、`/api/paper-trading/accounts/{accountId}/feed/realtime`、`/api/paper-trading/accounts/{accountId}/performance`、`/api/paper-trading/accounts/{accountId}/trades`
 - cognition：`/api/cognition/cep/compile`、`/api/cognition/cep/dryrun`、`/api/cognition/chat`、`/api/cognition/chat/stream`、`/api/cognition/chat/sessions`、`/api/cognition/chat/sessions/{sessionId}`、`/api/cognition/chat/sessions/{sessionId}/messages`、`/api/cognition/diagnose`、`/api/cognition/feedback`、`/api/cognition/kpi`、`/api/cognition/kpi/event`、`/api/cognition/ops/diagnose`、`/api/cognition/report/monthly`、`/api/cognition/sandbox/gallery`、`/api/cognition/sandbox/gallery/{id}/like`、`/api/cognition/sandbox/replay`、`/api/cognition/sandbox/share`、`/api/cognition/scaling/suggestions`、`/api/cognition/why/{alertId}`
-- monitor：`/api/monitor/clickhouse/stats`、`/api/monitor/dq`、`/api/monitor/dq/autonomy`、`/api/monitor/dq/incident`、`/api/monitor/dq/incident/ack`、`/api/monitor/dq/incident/ack/history`、`/api/monitor/dq/incident/lifecycle/history`、`/api/monitor/dq/remediation`、`/api/monitor/dq/remediation/history`、`/api/monitor/dq/remediation/manual`、`/api/monitor/dq/remediation/manual/history`、`/api/monitor/dq/remediation/manual/release`、`/api/monitor/dq/suspect`、`/api/monitor/dq/trend`、`/api/monitor/flink/jobs`、`/api/monitor/freshness`、`/api/monitor/kafka/stats`、`/api/monitor/latency`、`/api/monitor/overview`、`/api/monitor/pipeline`、`/api/monitor/redis/stats`、`/api/monitor/release-gate`、`/api/monitor/scheduler`、`/api/monitor/scheduler/stats`、`/api/monitor/sources`、`/api/monitor/sources/trend`、`/api/monitor/throughput`、`/api/monitor/update`
+- monitor：`/api/monitor/clickhouse/stats`、`/api/monitor/dq`、`/api/monitor/dq/autonomy`、`/api/monitor/dq/incident`、`/api/monitor/dq/incident/ack`、`/api/monitor/dq/incident/ack/history`、`/api/monitor/dq/incident/lifecycle/history`、`/api/monitor/dq/remediation`、`/api/monitor/dq/remediation/history`、`/api/monitor/dq/remediation/manual`、`/api/monitor/dq/remediation/manual/history`、`/api/monitor/dq/remediation/manual/release`、`/api/monitor/dq/suspect`、`/api/monitor/dq/trend`、`/api/monitor/flink/jobs`、`/api/monitor/freshness`、`/api/monitor/kafka/stats`、`/api/monitor/latency`、`/api/monitor/overview`、`/api/monitor/pipeline`、`/api/monitor/redis/stats`、`/api/monitor/release-gate`、`/api/monitor/scheduler`、`/api/monitor/scheduler/stats`、`/api/monitor/sources`、`/api/monitor/sources/trend`、`/api/monitor/throughput`

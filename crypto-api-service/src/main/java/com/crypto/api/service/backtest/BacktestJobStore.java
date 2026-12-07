@@ -7,7 +7,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 回测任务的持久化（FR-13）。状态迁移都是带前置状态的条件更新：返回 false 表示任务已不在该前置状态
+ * 回测任务的持久化。状态迁移都是带前置状态的条件更新：返回 false 表示任务已不在该前置状态
  * （例如已被取消或已被判失联），调用方据此放弃本次迁移，而不是覆盖别人的结论。
  */
 public interface BacktestJobStore {
@@ -15,6 +15,9 @@ public interface BacktestJobStore {
     void insert(BacktestJob job);
 
     Optional<BacktestJob> find(String jobId);
+
+    /** 只读取同租户的任务，普通用户还必须是提交者。 */
+    Optional<BacktestJob> findAccessible(String jobId, Long tenantId, Long userId, boolean admin);
 
     /** 某用户进行中（排队或执行）的任务数，跨实例。 */
     int countActive(Long tenantId, Long userId);

@@ -117,20 +117,14 @@ class RedisKeysTest {
     @Test
     @DisplayName("跨模块监控分桶键由公共契约统一构建")
     void buildCrossModuleMonitorKeys_normal() {
-        assertEquals("monitor:kafka:topic:crypto-trades:messages_received",
-                RedisKeys.buildKafkaTopicMetricKey("crypto-trades", "messages_received"));
-        assertEquals("monitor:flink:subtask:2:last_update",
-                RedisKeys.buildFlinkSubtaskMetricKey(2, "last_update"));
+        assertEquals("kafka:producer-observation:v1:crypto-trades",
+                RedisKeys.buildKafkaTopicObservationKey("crypto-trades"));
         assertEquals("monitor:clickhouse:subtask:3:writes_per_second",
                 RedisKeys.buildClickHouseSubtaskMetricKey(3, "writes_per_second"));
-        assertEquals("monitor:throughput:subtask:1:latest",
-                RedisKeys.buildThroughputSubtaskLatestKey(1));
-        assertEquals("monitor:throughput:subtask:1:1700000000",
-                RedisKeys.buildThroughputSubtaskHistoryKey(1, 1_700_000_000L));
         assertThrows(IllegalArgumentException.class,
-                () -> RedisKeys.buildFlinkSubtaskMetricKey(-1, "last_update"));
+                () -> RedisKeys.buildClickHouseSubtaskMetricKey(-1, "last_update"));
         assertThrows(IllegalArgumentException.class,
-                () -> RedisKeys.buildKafkaTopicMetricKey("crypto-trades", "bad:metric"));
+                () -> RedisKeys.buildKafkaTopicObservationKey("bad:topic"));
         assertEquals("okx:ticker:BTC-USDT", RedisKeys.buildOkxTickerKey("BTC-USDT"));
         assertEquals("strategy:cooldown:7:BTC-USDT:PRICE_ALERT",
                 RedisKeys.buildStrategyCooldownKey("7:BTC-USDT:PRICE_ALERT"));

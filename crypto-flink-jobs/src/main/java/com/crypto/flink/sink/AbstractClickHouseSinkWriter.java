@@ -1,5 +1,7 @@
 package com.crypto.flink.sink;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.flink.config.ClickHouseJdbcUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -15,7 +17,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Properties;
+import java.util.Locale;
 import java.util.concurrent.ScheduledFuture;
 
 /**
@@ -75,10 +77,14 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
         this(clickhouseUrl, password, DEFAULT_BATCH_SIZE);
     }
 
+    @SuppressFBWarnings(value = "CT_CONSTRUCTOR_THROW",
+            justification = "可信 sink 扩展点不能封闭继承；校验在获取 JDBC 资源前完成，本类没有终结器")
     protected AbstractClickHouseSinkWriter(String clickhouseUrl, String password, int batchSize) {
         this(clickhouseUrl, password, batchSize, null, 0L);
     }
 
+    @SuppressFBWarnings(value = "CT_CONSTRUCTOR_THROW",
+            justification = "可信 sink 扩展点不能封闭继承；校验在获取 JDBC 资源前完成，本类没有终结器")
     protected AbstractClickHouseSinkWriter(String clickhouseUrl, String password, int batchSize,
             ProcessingTimeService processingTimeService, long flushIntervalMs) {
         if (batchSize <= 0) {
@@ -124,7 +130,7 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
      * 主表批次成功后执行的可选次级投影。异常必须向上游传播，避免清空缓冲后形成永久投影缺口；
      * 重放仍遵循本类声明的 At-Least-Once 语义。传入列表仅在当前回调期间有效。
      */
-    protected void writeSecondaryProjection(List<T> committedRows) {
+    protected void writeSecondaryProjection(Connection connection, List<T> committedRows) throws SQLException {
         // 默认无操作
     }
 
@@ -199,7 +205,7 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
                 }
                 log.debug("[{}] Flushed {} records (attempt={}, chunkSize={})",
                         getTableName(), total, attempt, chunkSize);
-                writeSecondaryProjection(List.copyOf(buffer));
+                writeSecondaryProjection(connection, List.copyOf(buffer));
                 buffer.clear();
                 try {
                     onPostFlush(total, Math.max(0L, System.currentTimeMillis() - startedAt));
@@ -249,14 +255,8 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
         if (connection != null && !connection.isClosed()) {
             return;
         }
-        Properties props = new Properties();
-        String clickhouseUser = System.getProperty("clickhouse.user",
-                System.getenv().getOrDefault("CLICKHOUSE_USER", "default"));
-        props.setProperty("user", clickhouseUser);
-        if (password != null && !password.isEmpty()) {
-            props.setProperty("password", password);
-        }
-        connection = ClickHouseJdbcUtils.openConnection(clickhouseUrl, props);
+        connection = ClickHouseJdbcUtils.openConnection(clickhouseUrl,
+                ClickHouseJdbcUtils.connectionProperties(password));
         stmt = connection.prepareStatement(getInsertSql());
         log.info("[{}] ClickHouse connection established", getTableName());
     }
@@ -273,7 +273,7 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
         while (current != null) {
             String message = current.getMessage();
             if (message != null) {
-                String normalized = message.toLowerCase();
+                String normalized = message.toLowerCase(Locale.ROOT);
                 if (normalized.contains("memory_limit_exceeded")
                         || normalized.contains("memory limit exceeded")
                         || normalized.contains("overcommittracker")) {

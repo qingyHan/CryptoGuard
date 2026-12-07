@@ -5,12 +5,15 @@ import com.crypto.common.cep.CepMetricObservation;
 import com.crypto.common.cep.CepMetricSeries;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.AllArgsConstructor;
+import lombok.AccessLevel;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Map;
+import java.util.HashMap;
 
 /**
  * CEP 状态专用的显式 Flink POJO。
@@ -20,7 +23,7 @@ import java.time.LocalDateTime;
  */
 @Data
 @NoArgsConstructor
-@AllArgsConstructor
+@AllArgsConstructor(access = AccessLevel.PRIVATE)
 public final class CepKlineEvent implements Serializable {
 
     private String symbol;
@@ -35,7 +38,17 @@ public final class CepKlineEvent implements Serializable {
     private BigDecimal quoteVolume;
     private Integer trades;
     private long insertTimeMs;
+    private Long sourceVersion;
+    private Map<Long, Long> sourceRevisions;
     private CepMetricObservation[] observations;
+
+    public Map<Long, Long> getSourceRevisions() {
+        return sourceRevisions == null ? null : new HashMap<>(sourceRevisions);
+    }
+
+    public void setSourceRevisions(Map<Long, Long> revisions) {
+        this.sourceRevisions = revisions == null ? null : new HashMap<>(revisions);
+    }
 
     public CepKlineEvent(KlineData kline) {
         if (kline == null || kline.getOpenTime() == null || kline.getCloseTime() == null) {
@@ -53,6 +66,8 @@ public final class CepKlineEvent implements Serializable {
         this.quoteVolume = kline.getQuoteVolume();
         this.trades = kline.getTrades();
         this.insertTimeMs = kline.getInsertTime() == null ? -1L : epochMillis(kline.getInsertTime());
+        this.sourceVersion = kline.getSourceVersion();
+        this.sourceRevisions = kline.getSourceRevisions() == null ? null : new HashMap<>(kline.getSourceRevisions());
         this.observations = new CepMetricObservation[0];
     }
 
@@ -74,6 +89,8 @@ public final class CepKlineEvent implements Serializable {
                 .quoteVolume(quoteVolume)
                 .trades(trades)
                 .insertTime(insertTimeMs < 0L ? null : DateTimeUtil.timestampToUtcDateTime(insertTimeMs))
+                .sourceVersion(sourceVersion)
+                .sourceRevisions(sourceRevisions == null ? null : new HashMap<>(sourceRevisions))
                 .build();
     }
 

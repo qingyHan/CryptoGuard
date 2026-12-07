@@ -37,8 +37,81 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class DataCollectorServiceConnectionTest {
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void queuedRemoteCloseCannotRestoreSubscriptionsReplacedByContainment(boolean pause) throws Exception {
+        BybitProperties properties = (BybitProperties) ReflectionTestUtils.getField(service, "bybitProperties");
+        Assertions.assertNotNull(properties);
+        properties.setEnabled(true);
+        var oldClient = org.mockito.Mockito.mock(BybitWebSocketClient.class);
+        var replacement = org.mockito.Mockito.mock(BybitWebSocketClient.class);
+        when(oldClient.isOpen()).thenReturn(true);
+        org.mockito.Mockito.lenient().when(replacement.isOpen()).thenReturn(true);
+        when(bybitClientFactory.create(any(URI.class), anyList(), any())).thenReturn(oldClient, replacement);
+        var dispatcher = org.mockito.Mockito.mock(BybitReconnectDispatcher.class);
+        when(dispatcher.submit(any(Runnable.class))).thenReturn(true);
+        ReflectionTestUtils.setField(service, "bybitReconnectDispatcher", dispatcher);
+        configureCurrentLeadership(7L);
+        ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(service, "collectorRuntimeActive")).set(true);
+        ReflectionTestUtils.setField(service, "activeBybitSymbols", List.of("BTC-USDT", "ETH-USDT"));
+        ReflectionTestUtils.invokeMethod(service, "connectToBybit", List.of("BTC-USDT", "ETH-USDT"));
+        ArgumentCaptor<Runnable> closeHandler = ArgumentCaptor.forClass(Runnable.class);
+        verify(oldClient).setOnCloseHandler(closeHandler.capture());
+        closeHandler.getValue().run();
+        ArgumentCaptor<Runnable> queued = ArgumentCaptor.forClass(Runnable.class);
+        verify(dispatcher).submit(queued.capture());
+        List<String> limited = pause ? List.of() : List.of("ETH-USDT");
+        ReflectionTestUtils.invokeMethod(service, "rebuildBybitSubscriptions", limited);
+        ReflectionTestUtils.setField(service, "activeBybitSymbols", limited);
+        queued.getValue().run();
+        verify(bybitClientFactory, org.mockito.Mockito.times(pause ? 1 : 2)).create(any(URI.class), anyList(), any());
+        Assertions.assertEquals(limited, service.getActiveBybitSymbols());
+        if (pause) Assertions.assertNull(ReflectionTestUtils.getField(service, "bybitClient"));
+        else Assertions.assertSame(replacement, ReflectionTestUtils.getField(service, "bybitClient"));
+    }
+
+    @Test
+    void startupAppliesConfirmedSuppressionBeforeCreatingAnyWebsocket() {
+        var properties = (OkxApiProperties) ReflectionTestUtils.getField(service, "okxApiProperties");
+        Assertions.assertNotNull(properties);
+        properties.setSymbols(List.of("BTC-USDT"));
+        var binance = (BinanceProperties) ReflectionTestUtils.getField(service, "binanceProperties");
+        Assertions.assertNotNull(binance);
+        binance.setEnabled(false);
+        binance.setSymbols(List.of());
+        var bybit = (BybitProperties) ReflectionTestUtils.getField(service, "bybitProperties");
+        Assertions.assertNotNull(bybit);
+        bybit.setSymbols(List.of());
+        var values = org.mockito.Mockito.<org.springframework.data.redis.core.ValueOperations<String, String>>mock();
+        when(redisTemplate.opsForValue()).thenReturn(values);
+        long now = System.currentTimeMillis();
+        when(values.get("control:collector:dq:remediation:current")).thenReturn(DqRemediationFixtures.json(Map.of(
+                "exchange", "OKX", "suppressedSymbols", List.of("BTC-USDT"), "updatedAt", now, "expireAt", now + 120_000L)));
+        ReflectionTestUtils.setField(service, "externalRemediationEnabled", true);
+        configureCurrentLeadership(7L);
+        try {
+            ReflectionTestUtils.invokeMethod(service, "startCollectorRuntime", "synthetic startup", 7L);
+            Assertions.assertTrue(service.getActiveOkxSymbols().isEmpty());
+            Assertions.assertTrue(((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(service, "collectorRuntimeActive")).get());
+            verifyNoInteractions(okxClientFactory, binanceClientFactory, bybitClientFactory);
+            verify(values).get("control:collector:dq:remediation:current");
+        } finally {
+            service.shutdown();
+        }
+    }
+
+    private void configureCurrentLeadership(long generation) {
+        var coordinator = org.mockito.Mockito.mock(CollectorLeadershipCoordinator.class);
+        org.mockito.Mockito.lenient().when(coordinator.isLeadershipActive()).thenReturn(true);
+        ReflectionTestUtils.setField(service, "leadershipCoordinator", coordinator);
+        ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(service, "leadershipActive")).set(true);
+        ((AtomicLong) ReflectionTestUtils.getField(service, "leadershipGeneration")).set(generation);
+        ReflectionTestUtils.setField(service, "runtimeGeneration", generation);
+    }
+
     @Test
     void interruptedBinanceHandshakeMustCloseUnregisteredClient() throws Exception {
+        ReflectionTestUtils.setField(service, "activeBinanceSymbols", List.of("btcusdt"));
         BinanceWebSocketClient client = org.mockito.Mockito.mock(BinanceWebSocketClient.class);
         when(binanceClientFactory.create(any(URI.class), anyList(), any())).thenReturn(client);
         org.mockito.Mockito.doThrow(new InterruptedException("shutdown")).when(client).connectBlocking();
@@ -370,7 +443,7 @@ class DataCollectorServiceConnectionTest {
         ReflectionTestUtils.setField(service, "bybitClient", oldClient);
         ReflectionTestUtils.setField(service, "activeBybitSymbols", List.of("BTC-USDT", "ETH-USDT"));
 
-        service.reconnectBybit(List.of("BTC-USDT", "ETH-USDT"));
+        service.reconnectBybit();
 
         verify(newClient).connectBlocking();
         verify(oldClient).close();
@@ -389,7 +462,7 @@ class DataCollectorServiceConnectionTest {
         ReflectionTestUtils.setField(service, "activeBybitSymbols", List.of("BTC-USDT", "ETH-USDT"));
 
         Assertions.assertThrows(IllegalStateException.class,
-                () -> service.reconnectBybit(List.of("BTC-USDT", "ETH-USDT")));
+                () -> service.reconnectBybit());
 
         Assertions.assertSame(oldClient, ReflectionTestUtils.getField(service, "bybitClient"));
         verify(oldClient, never()).close();

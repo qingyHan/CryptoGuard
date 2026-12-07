@@ -41,7 +41,6 @@ function Clear-ApplicationSecretEnvironment {
         "JWT_SECRET_ROTATION",
         "MYSQL_ROOT_PASSWORD",
         "MYSQL_APP_PASSWORD",
-        "MYSQL_MIGRATION_USER",
         "MYSQL_MIGRATION_PASSWORD",
         "CLICKHOUSE_PASSWORD",
         "REDIS_PASSWORD",
@@ -634,8 +633,6 @@ if ($tokenRotationModeCount -gt 0) {
         LLM_SECONDARY_BASE_URL = Resolve-EnvironmentValue -Name "LLM_SECONDARY_BASE_URL"
         LLM_SECONDARY_MODEL = Resolve-EnvironmentValue -Name "LLM_SECONDARY_MODEL"
         LLM_SECONDARY_API_KEY = Resolve-EnvironmentValue -Name "LLM_SECONDARY_API_KEY"
-        MYSQL_MIGRATION_USER = Resolve-EnvironmentValue -Name "MYSQL_MIGRATION_USER"
-        MYSQL_MIGRATION_PASSWORD = Resolve-EnvironmentValue -Name "MYSQL_MIGRATION_PASSWORD"
         ALERT_WEBHOOK_URL = Resolve-EnvironmentValue -Name "ALERT_WEBHOOK_URL"
         ALERT_WEBHOOK_SECRET = Resolve-EnvironmentValue -Name "ALERT_WEBHOOK_SECRET"
         ALERT_EMAIL_PROVIDER_URL = Resolve-EnvironmentValue -Name "ALERT_EMAIL_PROVIDER_URL"
@@ -722,12 +719,6 @@ if (-not $clearOnly) {
             Assert-SecretValue -Name "LLM_SECONDARY_MODEL" -Value $values.LLM_SECONDARY_MODEL -MinLength 2
             Assert-SecretValue -Name "LLM_SECONDARY_API_KEY" -Value $values.LLM_SECONDARY_API_KEY -MinLength 12
         }
-        Assert-SecretValue -Name "MYSQL_MIGRATION_USER" -Value $values.MYSQL_MIGRATION_USER -MinLength 4
-        Assert-SecretValue -Name "MYSQL_MIGRATION_PASSWORD" -Value $values.MYSQL_MIGRATION_PASSWORD -MinLength 16
-        if ($values.MYSQL_MIGRATION_USER -eq "crypto_app") {
-            throw "MYSQL_MIGRATION_USER must not reuse the application principal"
-        }
-
         foreach ($flag in $alertFlags.GetEnumerator()) {
             if ([string]::IsNullOrWhiteSpace([string]$alertFlagInputs[$flag.Key])) {
                 throw "$($flag.Key) must be supplied explicitly for full Secret reconciliation"
@@ -823,7 +814,6 @@ $rotationTokenKeys = @(
     "JAVA_API_INTERNAL_TOKEN_ROTATION"
 )
 $applicationValues = $null
-$migrationValues = $null
 if (-not $clearOnly -and $tokenRotationModeCount -eq 0) {
     $applicationValues = [ordered]@{
         JWT_SECRET = $values.JWT_SECRET
@@ -844,10 +834,6 @@ if (-not $clearOnly -and $tokenRotationModeCount -eq 0) {
     }
     foreach ($entry in $optionalApplicationValues.GetEnumerator()) {
         $applicationValues[$entry.Key] = $entry.Value
-    }
-    $migrationValues = [ordered]@{
-        MYSQL_MIGRATION_USER = $values.MYSQL_MIGRATION_USER
-        MYSQL_MIGRATION_PASSWORD = $values.MYSQL_MIGRATION_PASSWORD
     }
 }
 
@@ -1134,14 +1120,6 @@ if ($clearOnly) {
             throw "unfinished token rotation metadata requires an explicit rotation phase"
         }
     }
-    $migrationSnapshot = Get-SecretSnapshot -Name "crypto-migration-secrets"
-    Assert-SecretOwnership -Snapshot $migrationSnapshot
-
-    # 先更新不参与运行时鉴权的迁移凭据，最后再提交应用 Secret。
-    [void](Set-SecretValues `
-        -Snapshot $migrationSnapshot `
-        -StringData $migrationValues `
-        -Authoritative $true)
     [void](Set-SecretValues `
         -Snapshot $applicationSnapshot `
         -StringData $applicationValues `
@@ -1154,11 +1132,6 @@ if ($clearOnly) {
         -ExpectedValues $applicationValues `
         -RequiredKeys $requiredApplicationKeys `
         -AllowedKeys $allowedApplicationKeys
-    Assert-SecretContract `
-        -Name "crypto-migration-secrets" `
-        -ExpectedValues $migrationValues `
-        -RequiredKeys @($migrationValues.Keys) `
-        -AllowedKeys @($migrationValues.Keys)
     $workloads = @(
         "deployment/crypto-api",
         "deployment/crypto-cognition-py",

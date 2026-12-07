@@ -26,9 +26,6 @@ import java.time.LocalDateTime;
 public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
 
     private static final long serialVersionUID = 1L;
-    private static final BigDecimal MAX_DECIMAL_18_8 = new BigDecimal("9999999999.99999999");
-    private static final BigDecimal MAX_DECIMAL_20_8 = new BigDecimal("999999999999.99999999");
-    private static final long MAX_UINT32 = 0xFFFF_FFFFL;
     private static final int MAX_TRADE_DECIMAL_SCALE = 8;
     private static final long FLUSH_INTERVAL_MS = 1_000L;
 
@@ -108,25 +105,9 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
         @Override
         public void write(TradeEvent element, Context context)
                 throws java.io.IOException, InterruptedException {
-            if (element != null && element.isValid() && isPersistable(element)) {
+            if (element != null && element.isValid() && TradeClickHouseSink.isPersistable(element)) {
                 super.write(element, context);
             }
-        }
-
-        private static boolean isPersistable(TradeEvent event) {
-            if (event.getLatencyMs() != null
-                    && (event.getLatencyMs() < 0 || event.getLatencyMs() > MAX_UINT32)) {
-                return false;
-            }
-            BigDecimal price = event.getPrice().abs();
-            BigDecimal quantity = event.getQuantity().abs();
-            BigDecimal storedPrice = price.setScale(MAX_TRADE_DECIMAL_SCALE, java.math.RoundingMode.HALF_UP);
-            BigDecimal storedQuantity = quantity.setScale(MAX_TRADE_DECIMAL_SCALE, java.math.RoundingMode.HALF_UP);
-            BigDecimal storedQuote = storedPrice.multiply(storedQuantity)
-                    .setScale(MAX_TRADE_DECIMAL_SCALE, java.math.RoundingMode.HALF_UP);
-            return storedPrice.compareTo(MAX_DECIMAL_18_8) <= 0
-                    && storedQuantity.compareTo(MAX_DECIMAL_18_8) <= 0
-                    && storedQuote.compareTo(MAX_DECIMAL_20_8) <= 0;
         }
 
         private static LocalDateTime toEventTime(Long ts) {

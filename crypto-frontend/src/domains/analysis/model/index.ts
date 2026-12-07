@@ -1,5 +1,5 @@
 export { LEVEL_HOURS, type PivotLevels } from './levels'
-export { servesSignals, SIGNAL_TIMEFRAMES, type ModelSignals, type Signal } from './signals'
+export { DEFAULT_SIGNAL_TIMEFRAME, servesSignals, SIGNAL_TIMEFRAMES, type ModelSignals, type Signal } from './signals'
 export {
   bandZoneOf,
   DIRECTION_TEXT,

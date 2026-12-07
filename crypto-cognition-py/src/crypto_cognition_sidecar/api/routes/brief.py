@@ -3,21 +3,27 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import time
 from typing import Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from crypto_cognition_sidecar.agent import get_agent_orchestrator
 from crypto_cognition_sidecar.agent.orchestrator import AgentOrchestrator
+from crypto_cognition_sidecar.briefing.models import BriefHistoryStatus, HistoricalHitRate
 from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.integrations.java_api import get_java_client
+from crypto_cognition_sidecar.integrations.java_api.client import JavaApiError
+from crypto_cognition_sidecar.observability.metrics import record_brief_history
+from crypto_cognition_sidecar.request_budget import RequestBudgetExpiredError, remaining_budget
 from crypto_cognition_sidecar.why_engine.linter import extract_citations
 
 router = APIRouter(prefix="/api/cognition/brief", tags=["brief"])
+logger = logging.getLogger(__name__)
 MAX_SUMMARY_CHARS = 300
 MAX_METADATA_KEYS = 100
 MAX_METADATA_CHARS = 16_000
@@ -64,12 +70,6 @@ class EvidenceRef(_Base):
     payload_hash: str | None = None
 
 
-class HistoricalHitRate(_Base):
-    sample_count: int
-    win_rate: float
-    avg_return30m: float = Field(alias="avgReturn30m")
-
-
 class FundingContext(_Base):
     funding_rate_pct: float | None = None
     basis_pct: float | None = None
@@ -82,6 +82,7 @@ class BriefResponse(_Base):
     summary: str
     evidence_refs: list[EvidenceRef] = Field(default_factory=list)
     historical_hit_rate: HistoricalHitRate | None = None
+    historical_hit_rate_status: BriefHistoryStatus
     net_spread_pct: float | None = None
     funding_context: FundingContext | None = None
     recommendation: str
@@ -127,6 +128,7 @@ FORBIDDEN_RECOMMENDATION_WORD_PATTERNS = (
 
 @router.post("/generate", response_model=BriefResponse)
 async def generate_brief(req: BriefGenerateRequest) -> BriefResponse:
+    remaining_budget()
     start = time.perf_counter()
     orch = get_agent_orchestrator()
     try:
@@ -139,9 +141,9 @@ async def generate_brief(req: BriefGenerateRequest) -> BriefResponse:
             ),
             timeout=min(180.0, float(get_settings().agent.agent_turn_lease_seconds)),
         )
+    except RequestBudgetExpiredError:
+        raise
     except TimeoutError as exc:
-        from fastapi import HTTPException
-
         raise HTTPException(status_code=504, detail="brief_generation_timeout") from exc
 
     evidence_refs = _evidence_refs(req.alert_id, agent_response.steps, req.symbol)
@@ -151,7 +153,10 @@ async def generate_brief(req: BriefGenerateRequest) -> BriefResponse:
     valid_node_ids = {ref.node_id for ref in evidence_refs}
     summary = _ensure_summary_citations(_first_300_chars(agent_response.answer), valid_node_ids)
     recommendation = _sanitize_recommendation(agent_response.answer)
-    historical_hit_rate = await _load_historical_hit_rate(req)
+    remaining_budget()
+    historical_hit_rate, history_status = await _load_historical_hit_rate(req)
+    remaining_budget()
+    record_brief_history(history_status)
 
     return BriefResponse(
         alert_id=req.alert_id,
@@ -160,6 +165,7 @@ async def generate_brief(req: BriefGenerateRequest) -> BriefResponse:
         summary=summary,
         evidence_refs=evidence_refs,
         historical_hit_rate=historical_hit_rate,
+        historical_hit_rate_status=history_status,
         net_spread_pct=_net_spread_pct(req),
         funding_context=None,
         recommendation=recommendation,
@@ -239,12 +245,13 @@ def _safe_node_segment(value: Any) -> str:
     return text or "unknown"
 
 
-def _provenance(step: Any) -> str:
+def _provenance(step: object) -> EvidenceProvenance:
     observation = getattr(step, "observation", None)
     if isinstance(observation, dict):
         value = observation.get("provenance") or observation.get("dataProvenance")
-        if str(value).upper() in {"OBSERVED", "DERIVED", "SYNTHETIC", "UNKNOWN"}:
-            return str(value).upper()
+        match str(value).upper():
+            case "OBSERVED" | "DERIVED" | "SYNTHETIC" as provenance:
+                return provenance
     return "UNKNOWN"
 
 
@@ -365,19 +372,26 @@ def _sanitize_recommendation(answer: str) -> str:
     return _first_300_chars(text) or "仅供人工复核；系统保持只读分析状态。"
 
 
-async def _load_historical_hit_rate(req: BriefGenerateRequest) -> HistoricalHitRate | None:
+async def _load_historical_hit_rate(
+    req: BriefGenerateRequest,
+) -> tuple[HistoricalHitRate | None, BriefHistoryStatus]:
     signal = _direction_signal(req.metadata)
     if signal is None:
-        return None
+        return None, BriefHistoryStatus.NOT_APPLICABLE
     try:
         payload = await get_java_client().get_historical_hit_rate(
             req.symbol, signal, horizon_minutes=30
         )
-    except Exception:
-        return None
-    if not payload:
-        return None
-    return HistoricalHitRate(**payload)
+    except JavaApiError:
+        logger.warning("自动简报的历史统计读取不可用")
+        return None, BriefHistoryStatus.UNAVAILABLE
+    if payload is None:
+        return None, BriefHistoryStatus.EMPTY
+    return HistoricalHitRate(
+        sample_count=payload.sample_count,
+        win_rate=payload.win_rate,
+        avgReturn30m=payload.average_aligned_return,
+    ), BriefHistoryStatus.AVAILABLE
 
 
 def _direction_signal(metadata: dict[str, Any]) -> str | None:

@@ -2,6 +2,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import { expect, type Page, type Route } from '@playwright/test'
 
 import { test } from './fixtures'
+import { gotoWithTheme } from './theme'
 import { fulfillWith, serveWorkspaceShell } from './samples'
 
 const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -68,6 +69,32 @@ test.describe('data lineage', () => {
     await expect(page.locator('canvas')).toHaveCount(0)
   })
 
+  test('uses the laptop width before selection and keeps selection when leaving fullscreen', async ({ page }) => {
+    await page.setViewportSize({ width: 1552, height: 835 })
+    await serveLineagePage(page)
+    await page.goto('/data-lineage')
+    const topology = page.getByRole('region', { name: '链路拓扑' })
+    const detail = page.getByRole('complementary', { name: '节点详情' })
+    await expect(detail).toHaveCount(0)
+    const overviewWidth = (await topology.boundingBox())?.width ?? 0
+    await topology.getByRole('button', { name: '全屏展开' }).click()
+    const expanded = page.getByRole('dialog', { name: '链路拓扑全屏' })
+    await expect(expanded).toBeVisible()
+    const box = await expanded.boundingBox()
+    expect(box?.width).toBe(1552)
+    expect(box?.height).toBe(835)
+    const drawing = expanded.getByRole('figure', { name: '数据血缘拓扑图' })
+    await expect.poll(() => drawing.evaluate((frame) => frame.scrollWidth - frame.clientWidth)).toBe(0)
+    await expect.poll(() => drawing.evaluate((frame) => frame.scrollHeight - frame.clientHeight)).toBe(0)
+    await page.screenshot({ path: test.info().outputPath('lineage-fullscreen-notebook.png') })
+    await drawing.getByRole('button', { name: /^DwdEtlJob/ }).click()
+    await expect(drawing.getByRole('button', { name: /^DwdEtlJob/ })).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('Escape')
+    await expect(expanded).toBeHidden()
+    await expect(detail.getByRole('heading', { name: 'DwdEtlJob' })).toBeVisible()
+    expect((await topology.boundingBox())?.width ?? 0).toBeLessThan(overviewWidth)
+  })
+
   for (const read of ['nodes', 'links'] as const) {
     for (const refusal of ['http-403', 'business-403'] as const) {
       test(`${read} refused (${refusal}) hides everything until a check reads all [E-L7-10→M77] [E-L7-11] [E-L7-12]`, async ({
@@ -112,8 +139,7 @@ test.describe('data lineage', () => {
 
   test('draws nodes and arrowed links on the raised surface in the dark theme [E-L7-36→M77]', async ({ page }) => {
     await serveLineagePage(page)
-    await page.goto('/data-lineage')
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
+    await gotoWithTheme(page, '/data-lineage', 'dark')
     const drawing = page.getByRole('figure', { name: '数据血缘拓扑图' })
     await expect(drawing.locator('foreignObject')).toHaveCount(38)
     expect(await drawing.locator('path[marker-end]').count()).toBe(47)
@@ -137,8 +163,7 @@ test.describe('data lineage', () => {
       page,
     }) => {
       await serveLineagePage(page)
-      await page.goto('/data-lineage')
-      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme)
+      await gotoWithTheme(page, '/data-lineage', theme)
       await page
         .getByRole('figure', { name: '数据血缘拓扑图' })
         .getByRole('button', { name: /^DwdEtlJob/ })

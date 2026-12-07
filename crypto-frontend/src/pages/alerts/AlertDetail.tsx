@@ -4,6 +4,7 @@ import {
   alertQueries,
   alertTypeText,
   factsOf,
+  historicalHitRateText,
   LIFECYCLE_TEXT,
   missingEvidenceText,
   sourceText,
@@ -19,9 +20,8 @@ import { changeText, localTime, priceText, utcTime } from './format'
 
 const at = (moment: number | undefined): string => (moment === undefined ? '未提供' : localTime(moment))
 
-/** A share 0–1 as a percentage with one decimal; unknown stays unknown, never 0.0 %. */
-const shareText = (value: number | undefined, digits: number): string =>
-  value === undefined ? '未提供' : `${formatNumber(value * 100, digits)}%`
+/** 仅格式化已获资格的比例；未知由简报状态表达。 */
+const shareText = (value: number, digits: number): string => `${formatNumber(value * 100, digits)}%`
 
 /** Which tool and source a piece of evidence came from. */
 function whereOf(tool: string | undefined, source: string | undefined): string {
@@ -49,12 +49,21 @@ function BriefCard({ brief }: { brief: AlertBrief }): React.JSX.Element {
             { key: '历史命中率', value: shareText(brief.hitRate.winRate, 1) },
             {
               key: '样本数',
-              value: brief.hitRate.sampleCount === undefined ? '未提供' : String(brief.hitRate.sampleCount),
+              value: String(brief.hitRate.sampleCount),
             },
-            { key: '30 分钟平均收益', value: shareText(brief.hitRate.avgReturn30m, 2) },
+            { key: '30 分钟方向对齐收益', value: shareText(brief.hitRate.avgReturn30m, 2) },
           ]}
         />
       )}
+      <p
+        className={
+          brief.hitRateStatus === 'UNAVAILABLE' || brief.hitRateStatus === 'UNKNOWN'
+            ? 'text-xs text-warning-fg'
+            : 'text-xs text-text-3'
+        }
+      >
+        {historicalHitRateText(brief.hitRateStatus)}
+      </p>
       {brief.recommendation !== undefined && <p className="text-sm text-text-2">{brief.recommendation}</p>}
       {brief.evidence.length > 0 && (
         <div className="flex flex-col gap-1.5">

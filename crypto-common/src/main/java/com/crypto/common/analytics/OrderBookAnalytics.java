@@ -95,53 +95,6 @@ public final class OrderBookAnalytics {
         return new Fill(baseQty, filled, avg, quote, slippage, levels, full);
     }
 
-    /**
-     * 给定计价币预算（如 10000 USDT），求该方向能成交的基础币数量与均价。
-     * 适合"我有 N 美金，市价能买到多少、均价多少"。由于调用方没有提供基础币目标量，
-     * 返回结果中的 {@code requestedBaseQty} 为 {@code null}，预算本身由 {@code quoteSpent}
-     * 与 {@code fullyFilled} 表达。
-     */
-    public static Fill walkTheBookByQuote(DepthEvent depth, Side side, BigDecimal quoteBudget) {
-        if (depth == null || side == null || quoteBudget == null || quoteBudget.signum() <= 0) {
-            return new Fill(BigDecimal.ZERO, BigDecimal.ZERO, null, BigDecimal.ZERO, null, 0, false);
-        }
-        List<OrderBookLevel> book = side == Side.BUY ? depth.getAsks() : depth.getBids();
-        BigDecimal mid = depth.midPrice();
-
-        BigDecimal budgetLeft = quoteBudget;
-        BigDecimal filled = BigDecimal.ZERO;
-        BigDecimal quote = BigDecimal.ZERO;
-        int levels = 0;
-
-        if (book != null) {
-            for (OrderBookLevel lv : book) {
-                if (budgetLeft.signum() <= 0) {
-                    break;
-                }
-                if (lv == null || lv.getPrice() == null || lv.getQuantity() == null
-                        || lv.getPrice().signum() <= 0 || lv.getQuantity().signum() <= 0) {
-                    continue;
-                }
-                BigDecimal levelNotional = lv.getPrice().multiply(lv.getQuantity());
-                BigDecimal spendHere = levelNotional.min(budgetLeft);
-                BigDecimal qtyHere = spendHere.divide(lv.getPrice(), SCALE, RoundingMode.HALF_UP);
-                quote = quote.add(spendHere);
-                filled = filled.add(qtyHere);
-                budgetLeft = budgetLeft.subtract(spendHere);
-                levels++;
-            }
-        }
-
-        BigDecimal avg = filled.signum() > 0
-                ? quote.divide(filled, SCALE, RoundingMode.HALF_UP)
-                : null;
-        BigDecimal slippage = (avg != null && mid != null && mid.signum() > 0)
-                ? slippage(side, avg, mid)
-                : null;
-        boolean full = budgetLeft.signum() <= 0;
-        return new Fill(null, filled, avg, quote, slippage, levels, full);
-    }
-
     /** 绝对价差 = 卖一 − 买一；任一缺失返回 null。 */
     public static BigDecimal spread(DepthEvent depth) {
         if (depth == null) {

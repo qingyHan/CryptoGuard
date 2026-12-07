@@ -15,6 +15,7 @@ import {
   releaseOverride,
 } from './dq-api'
 import { DQ_REFRESH_MS } from './refresh-policy'
+import { nextObservation } from './observation-order'
 
 const dqKeys = {
   all: ['dq'] as const,
@@ -57,24 +58,32 @@ const suspectsQuery = (platform: Platform, query: SuspectQuery, paused: boolean)
 export const dqQueries = {
   /** The key every workbench read starts with, to update or read them all again after a write. */
   workbenches: () => [...dqKeys.all, 'workbench'] as const,
+  autonomyChecks: (): ReturnType<typeof dqKeys.autonomy> => dqKeys.autonomy(),
   workbench: workbenchQuery,
   autonomy: autonomyQuery,
   suspects: suspectsQuery,
 }
 
-const overrideMutation = (platform: Platform) =>
+const overrideMutation = (platform: Platform, observeCompletion: (sequence: number) => void) =>
   mutationOptions({
     mutationFn: (draft: OverrideDraft) => applyOverride(clientOf(platform.transport), draft),
+    onSettled: () => observeCompletion(nextObservation()),
   })
 
-const releaseMutation = (platform: Platform) =>
+const releaseMutation = (platform: Platform, observeCompletion: (sequence: number) => void) =>
   mutationOptions({
     mutationFn: (draft: ReleaseDraft) => releaseOverride(clientOf(platform.transport), draft),
+    onSettled: () => observeCompletion(nextObservation()),
   })
 
-const acknowledgeMutation = (platform: Platform) =>
+const acknowledgeMutation = (platform: Platform, observeCompletion: (sequence: number) => void) =>
   mutationOptions({
     mutationFn: (draft: AcknowledgeDraft) => acknowledgeIncident(clientOf(platform.transport), draft),
+    onSettled: () => observeCompletion(nextObservation()),
   })
 
-export const dqMutations = { override: overrideMutation, release: releaseMutation, acknowledge: acknowledgeMutation }
+export const dqMutations = {
+  override: overrideMutation,
+  release: releaseMutation,
+  acknowledge: acknowledgeMutation,
+}

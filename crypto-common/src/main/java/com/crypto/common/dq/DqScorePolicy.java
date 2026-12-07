@@ -58,7 +58,7 @@ public final class DqScorePolicy {
     }
 
     /**
-     * 分段线性罚分（N-15）：500ms 内为 0；500ms→2s 线性升到 0.30；2s→120s 线性升到 1；之后为 1。
+     * 分段线性罚分：500ms 内为 0；500ms→2s 线性升到 0.30；2s→120s 线性升到 1；之后为 1。
      * 延迟越大分越低，各段首尾相接，没有跳变，也不在 0.7 封底。
      */
     static BigDecimal latencyPenalty(long latencyMs) {

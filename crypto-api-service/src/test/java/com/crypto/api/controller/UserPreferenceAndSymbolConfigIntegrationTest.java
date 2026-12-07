@@ -15,7 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -125,7 +125,7 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
     }
 
     @Test
-    void updateUserPreferenceShouldReturnHttp400WhenServiceRejectsInput() throws Exception {
+    void updateUserPreferenceDistinguishesInvalidInputFromAnInternalFailure() throws Exception {
         when(userSymbolPreferenceService.replaceUserSymbols(anyLong(), anyLong(), anyList()))
                 .thenThrow(BusinessException.badRequest("交易对列表包含无效 symbol"))
                 .thenThrow(new IllegalArgumentException("internal storage identifier"));
@@ -142,8 +142,9 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
                         .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"symbols\":[\"BTC-USDT\"]}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("请求参数不合法"));
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value(500))
+                .andExpect(jsonPath("$.message").value("服务器内部错误，请稍后重试"));
     }
 
     @Test

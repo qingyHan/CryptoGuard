@@ -23,6 +23,7 @@ from tenacity import (
 
 from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.llm.schemas import LlmRequest, LlmResponse, ToolCall
+from crypto_cognition_sidecar.request_budget import remaining_budget, retry_sleep
 
 logger = logging.getLogger("crypto_cognition_sidecar.llm.clients")
 
@@ -116,6 +117,7 @@ class OpenAICompatibleClient:
                 )
             ),
             reraise=True,
+            sleep=retry_sleep,
         )
 
         response_format = None
@@ -137,6 +139,9 @@ class OpenAICompatibleClient:
         completion = None
         async for attempt in retryer:
             with attempt:
+                remaining = remaining_budget()
+                if remaining is not None:
+                    create_kwargs["timeout"] = min(s.llm.llm_timeout_seconds, remaining)
                 completion = await self._client.chat.completions.create(**create_kwargs)
 
         if completion is None:

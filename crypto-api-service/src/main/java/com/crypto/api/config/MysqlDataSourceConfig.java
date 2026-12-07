@@ -1,24 +1,28 @@
 package com.crypto.api.config;
 
 import com.alibaba.druid.pool.DruidDataSource;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.config.GlobalConfig;
+import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.mybatis.spring.annotation.MapperScan;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import javax.sql.DataSource;
+
 import java.util.Objects;
+import javax.sql.DataSource;
 
 /**
  * MySQL数据源配置
@@ -53,7 +57,7 @@ public class MysqlDataSourceConfig {
         dataSource.setPassword(password);
         dataSource.setDriverClassName(driverClassName);
 
-        // 连接池与验证配置取自 spring.datasource.druid.*（C-03：此前写死，yml 不生效）
+        // 连接池与验证配置取自 spring.datasource.druid.*（此前写死，yml 不生效）
         dataSource.setInitialSize(druid.getInitialSize());
         dataSource.setMinIdle(druid.getMinIdle());
         dataSource.setMaxActive(druid.getMaxActive());
@@ -106,15 +110,15 @@ public class MysqlDataSourceConfig {
         
         factory.setConfiguration(configuration);
 
-        // C-03：自建工厂不会读取 yml 的 mybatis-plus.global-config，逻辑删除此前不生效（删除策略为物理删除）
-        com.baomidou.mybatisplus.core.config.GlobalConfig.DbConfig dbConfig =
-                new com.baomidou.mybatisplus.core.config.GlobalConfig.DbConfig();
-        dbConfig.setIdType(com.baomidou.mybatisplus.annotation.IdType.AUTO);
+        // 自建工厂不会读取 yml 的 mybatis-plus.global-config，逻辑删除此前不生效（删除策略为物理删除）
+        GlobalConfig.DbConfig dbConfig =
+                new GlobalConfig.DbConfig();
+        dbConfig.setIdType(IdType.AUTO);
         dbConfig.setLogicDeleteField("isDeleted");
         dbConfig.setLogicDeleteValue("1");
         dbConfig.setLogicNotDeleteValue("0");
-        com.baomidou.mybatisplus.core.config.GlobalConfig globalConfig =
-                com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils.defaults();
+        GlobalConfig globalConfig =
+                GlobalConfigUtils.defaults();
         globalConfig.setDbConfig(dbConfig);
         factory.setGlobalConfig(globalConfig);
 

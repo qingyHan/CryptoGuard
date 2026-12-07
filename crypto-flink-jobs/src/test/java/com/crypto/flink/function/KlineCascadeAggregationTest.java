@@ -19,6 +19,39 @@ class KlineCascadeAggregationTest {
     }
 
     @Test
+    void aCorrectionBelowTheLargestComponentStillIncreasesTheCompositeRevision() {
+        LocalDateTime start = LocalDateTime.of(2026, 12, 1, 10, 0);
+        KlineData first = bar(start, 100L);
+        KlineData last = bar(start.plusMinutes(1), 200L);
+        var state = fn.add(last, fn.add(first, fn.createAccumulator()));
+        assertEquals(300L, fn.getResult(state).getSourceVersion());
+        KlineData correction = first.toBuilder().sourceVersion(150L).volume(new BigDecimal("2"))
+                .quoteVolume(new BigDecimal("20")).insertTime(start.minusDays(1)).build();
+        fn.add(correction, state);
+        assertEquals(350L, fn.getResult(state).getSourceVersion());
+        assertEquals(new BigDecimal("3"), state.volume);
+        fn.add(first.toBuilder().insertTime(start.plusDays(1)).build(), state);
+        assertEquals(350L, fn.getResult(state).getSourceVersion());
+        assertEquals(new BigDecimal("3"), state.volume);
+    }
+
+    @Test
+    void aConflictingMeasurementAtTheSameRevisionIsRejected() {
+        KlineData first = bar(LocalDateTime.of(2026, 12, 1, 10, 0), 100L);
+        var state = fn.add(first, fn.createAccumulator());
+        assertThrows(IllegalStateException.class,
+                () -> fn.add(first.toBuilder().volume(new BigDecimal("9")).build(), state));
+        assertEquals(BigDecimal.ONE, state.volume);
+    }
+
+    private static KlineData bar(LocalDateTime start, long revision) {
+        return KlineData.builder().symbol("BTC-USDT").interval("1m").sourceVersion(revision)
+                .openTime(start).closeTime(start.plusMinutes(1))
+                .open(BigDecimal.TEN).high(BigDecimal.TEN).low(BigDecimal.TEN).close(BigDecimal.TEN)
+                .volume(BigDecimal.ONE).quoteVolume(BigDecimal.TEN).trades(1).build();
+    }
+
+    @Test
     void testCreateAccumulator_returnsEmptyAcc() {
         KlineToKlineAggregateFunction.Acc acc = fn.createAccumulator();
         assertNotNull(acc);
@@ -29,18 +62,17 @@ class KlineCascadeAggregationTest {
     }
 
     @Test
-    void testAdd_nullKline_doesNotMutateAcc() {
+    void testAdd_nullKlineFailsWithoutMutatingAcc() {
         KlineToKlineAggregateFunction.Acc acc = fn.createAccumulator();
-        KlineToKlineAggregateFunction.Acc result = fn.add(null, acc);
-        assertSame(acc, result);
-        assertNull(result.symbol);
+        assertThrows(IllegalArgumentException.class, () -> fn.add(null, acc));
+        assertNull(acc.symbol);
     }
 
     @Test
     void testAdd_singleKline_setsAllFields() {
         LocalDateTime baseTime = LocalDateTime.of(2026, 5, 21, 10, 0);
-        KlineData k = KlineData.builder()
-                .symbol("BTC_USDT")
+        KlineData k = KlineData.builder().interval("1m").sourceVersion(1L)
+                .symbol("BTC-USDT")
                 .open(new BigDecimal("90000"))
                 .high(new BigDecimal("91000"))
                 .low(new BigDecimal("89500"))
@@ -53,7 +85,7 @@ class KlineCascadeAggregationTest {
                 .build();
 
         KlineToKlineAggregateFunction.Acc acc = fn.add(k, fn.createAccumulator());
-        assertEquals("BTC_USDT", acc.symbol);
+        assertEquals("BTC-USDT", acc.symbol);
         assertEquals(new BigDecimal("90000"), acc.open);
         assertEquals(new BigDecimal("91000"), acc.high);
         assertEquals(new BigDecimal("89500"), acc.low);
@@ -70,8 +102,8 @@ class KlineCascadeAggregationTest {
         LocalDateTime baseTime = LocalDateTime.of(2026, 5, 21, 10, 0);
         
         // k1: earliest
-        KlineData k1 = KlineData.builder()
-                .symbol("BTC_USDT")
+        KlineData k1 = KlineData.builder().interval("1m").sourceVersion(1L)
+                .symbol("BTC-USDT")
                 .open(new BigDecimal("90000"))
                 .high(new BigDecimal("90500"))
                 .low(new BigDecimal("89900"))
@@ -84,8 +116,8 @@ class KlineCascadeAggregationTest {
                 .build();
 
         // k2: middle with extreme high and low
-        KlineData k2 = KlineData.builder()
-                .symbol("BTC_USDT")
+        KlineData k2 = KlineData.builder().interval("1m").sourceVersion(1L)
+                .symbol("BTC-USDT")
                 .open(new BigDecimal("90200"))
                 .high(new BigDecimal("91500")) // global high
                 .low(new BigDecimal("89000"))  // global low
@@ -98,8 +130,8 @@ class KlineCascadeAggregationTest {
                 .build();
 
         // k3: latest
-        KlineData k3 = KlineData.builder()
-                .symbol("BTC_USDT")
+        KlineData k3 = KlineData.builder().interval("1m").sourceVersion(1L)
+                .symbol("BTC-USDT")
                 .open(new BigDecimal("91100"))
                 .high(new BigDecimal("91200"))
                 .low(new BigDecimal("90800"))
@@ -116,7 +148,7 @@ class KlineCascadeAggregationTest {
         acc = fn.add(k2, acc);
         acc = fn.add(k3, acc);
 
-        assertEquals("BTC_USDT", acc.symbol);
+        assertEquals("BTC-USDT", acc.symbol);
         assertEquals(new BigDecimal("90000"), acc.open);   // earliest open
         assertEquals(new BigDecimal("91500"), acc.high);   // global max high
         assertEquals(new BigDecimal("89000"), acc.low);    // global min low
@@ -130,7 +162,7 @@ class KlineCascadeAggregationTest {
         // test getResult
         KlineData result = fn.getResult(acc);
         assertNotNull(result);
-        assertEquals("BTC_USDT", result.getSymbol());
+        assertEquals("BTC-USDT", result.getSymbol());
         assertEquals(new BigDecimal("90000"), result.getOpen());
         assertEquals(new BigDecimal("91500"), result.getHigh());
         assertEquals(new BigDecimal("89000"), result.getLow());
@@ -143,28 +175,17 @@ class KlineCascadeAggregationTest {
     @Test
     void testAdd_unversionedLateSnapshotCannotReplaceVersionedSnapshot() {
         LocalDateTime openTime = LocalDateTime.of(2026, 5, 21, 11, 0);
-        KlineData versioned = KlineData.builder()
-                .symbol("BTC_USDT")
-                .open(new BigDecimal("100"))
-                .close(new BigDecimal("105"))
-                .high(new BigDecimal("106"))
-                .low(new BigDecimal("99"))
-                .volume(new BigDecimal("2"))
-                .openTime(openTime)
-                .insertTime(openTime.plusSeconds(5))
-                .build();
-        KlineData unversioned = KlineData.builder()
-                .symbol("BTC_USDT")
-                .open(new BigDecimal("1"))
-                .close(new BigDecimal("2"))
-                .high(new BigDecimal("3"))
-                .low(new BigDecimal("0"))
-                .volume(new BigDecimal("99"))
-                .openTime(openTime)
-                .build();
+        KlineData versioned = KlineData.builder().symbol("BTC-USDT").interval("1m").sourceVersion(2L)
+                .open(new BigDecimal("100")).close(new BigDecimal("105"))
+                .high(new BigDecimal("106")).low(new BigDecimal("99"))
+                .volume(new BigDecimal("2")).quoteVolume(new BigDecimal("205")).trades(2)
+                .openTime(openTime).closeTime(openTime.plusMinutes(1))
+                .insertTime(openTime.plusSeconds(5)).build();
+        KlineData unversioned = versioned.toBuilder().sourceVersion(null)
+                .insertTime(openTime.plusDays(1)).build();
 
         KlineToKlineAggregateFunction.Acc acc = fn.add(versioned, fn.createAccumulator());
-        fn.add(unversioned, acc);
+        assertThrows(IllegalArgumentException.class, () -> fn.add(unversioned, acc));
 
         assertEquals(new BigDecimal("105"), acc.close);
         assertEquals(new BigDecimal("2"), acc.volume);
@@ -176,8 +197,8 @@ class KlineCascadeAggregationTest {
         LocalDateTime baseTime = LocalDateTime.of(2026, 5, 21, 10, 0);
 
         // accA
-        KlineData k1 = KlineData.builder()
-                .symbol("BTC_USDT")
+        KlineData k1 = KlineData.builder().interval("1m").sourceVersion(1L)
+                .symbol("BTC-USDT")
                 .open(new BigDecimal("90000"))
                 .high(new BigDecimal("90500"))
                 .low(new BigDecimal("89900"))
@@ -191,8 +212,8 @@ class KlineCascadeAggregationTest {
         KlineToKlineAggregateFunction.Acc accA = fn.add(k1, fn.createAccumulator());
 
         // accB (later, higher highs, lower lows)
-        KlineData k2 = KlineData.builder()
-                .symbol("BTC_USDT")
+        KlineData k2 = KlineData.builder().interval("1m").sourceVersion(1L)
+                .symbol("BTC-USDT")
                 .open(new BigDecimal("90200"))
                 .high(new BigDecimal("91500"))
                 .low(new BigDecimal("89000"))
@@ -207,7 +228,7 @@ class KlineCascadeAggregationTest {
 
         KlineToKlineAggregateFunction.Acc merged = fn.merge(accA, accB);
 
-        assertEquals("BTC_USDT", merged.symbol);
+        assertEquals("BTC-USDT", merged.symbol);
         assertEquals(new BigDecimal("90000"), merged.open);   // earliest
         assertEquals(new BigDecimal("91500"), merged.high);   // global max
         assertEquals(new BigDecimal("89000"), merged.low);    // global min

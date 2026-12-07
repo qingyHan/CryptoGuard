@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.when;
@@ -64,11 +65,17 @@ class RuntimeLineageServiceTest {
                 ));
 
         assertEquals("RUNNING", nodes.get("crypto-trades-dwd (cleaned)").get("status"));
+        assertEquals(0.0d, nodes.get("crypto-trades (raw)").get("throughputPerSecond"));
+        assertEquals(0.0d, nodes.get("OKX WS").get("throughputPerSecond"));
+        assertFalse(nodes.get("crypto-trades-dwd (cleaned)").containsKey("throughputPerSecond"));
         assertEquals("RUNNING", nodes.get("crypto-kline (Kafka)").get("status"));
+        assertEquals(20.0d, nodes.get("crypto-kline (Kafka)").get("throughputPerSecond"));
         assertEquals("DEGRADED", nodes.get("dws_kline_1m").get("status"));
         assertEquals("RUNNING", nodes.get("FeatureSnapshotJob").get("status"));
+        assertFalse(nodes.get("FeatureSnapshotJob").containsKey("throughputPerSecond"));
         assertEquals("STOPPED", nodes.get("CrossExchangeArbitrageJob").get("status"));
         assertEquals("STALE", nodes.get("WebSocket Push").get("status"));
+        assertFalse(nodes.get("WebSocket Push").containsKey("throughputPerSecond"));
         assertEquals("IDLE", nodes.get("ads_arbitrage_alerts").get("status"));
         assertEquals("RUNNING", nodes.get("ads_signal_outcome_eval_1m").get("status"));
         assertEquals("RUNNING", nodes.get("ads_model_active_decision").get("status"));
@@ -77,6 +84,7 @@ class RuntimeLineageServiceTest {
         assertEquals("RUNNING", nodes.get("dws_liquidity_1m").get("status"));
         assertEquals("RUNNING", nodes.get("dws_fused_ticker_1s").get("status"));
         assertEquals("UNOBSERVED", nodes.get("crypto-onchain-transfers (external)").get("status"));
+        assertFalse(nodes.get("crypto-onchain-transfers (external)").containsKey("lastSeenTime"));
         assertEquals("RUNNING", nodes.get("ads_onchain_exchange_flow_1h").get("status"));
 
         Map<String, Map<String, Object>> links = graph.links().stream()
@@ -99,6 +107,36 @@ class RuntimeLineageServiceTest {
         assertTrue(((Map<?, ?>) graph.summary().get("statusCounts")).containsKey("DEGRADED"));
     }
 
+    @Test
+    void requiredFlinkNodesAreDegradedWhenCheckpointEvidenceIsMissingOrZero() {
+        RuntimeLineageService service = new RuntimeLineageService(
+                kafkaTopicMonitorService, flinkMonitorService, latencyMonitorService, storageStatsRepository);
+        when(kafkaTopicMonitorService.evaluate()).thenReturn(topicHealthSnapshot());
+        List<String> jobNames = List.of("Trade Ingest Job", "DWD ETL Job", "Kline Aggregation Job",
+                "Cross-Exchange Arbitrage Job");
+        when(flinkMonitorService.getJobStats()).thenReturn(Map.of(
+                "jobs", jobNames.stream().map(name -> Map.of("name", name, "status", "RUNNING")).toList(),
+                "requiredJobs", jobNames,
+                "runningRequiredJobs", jobNames,
+                "requiredJobCheckpointCounts", Map.of("DWD ETL Job", 0L, "Kline Aggregation Job", 3L),
+                "requiredJobLastCheckpointTimes", Map.of("Kline Aggregation Job", Long.MAX_VALUE)));
+
+        var nodes = service.describe().nodes();
+        Map<String, String> expectedReasons = Map.of(
+                "TradeIngestJob", "checkpointCount=UNKNOWN",
+                "DwdEtlJob", "checkpointCount=0",
+                "KlineAggregationJob", "checkpointTime=UNKNOWN",
+                "CrossExchangeArbitrageJob", "checkpointCount=UNKNOWN");
+        expectedReasons.forEach((name, reason) -> {
+            var node = nodes.stream().filter(candidate -> name.equals(candidate.get("name"))).findFirst().orElseThrow();
+            assertEquals(true, node.get("required"));
+            assertEquals(false, node.get("healthy"));
+            assertEquals("DEGRADED", node.get("status"));
+            assertEquals(reason, node.get("reason"));
+            assertFalse(node.containsKey("lastSeenTime"));
+        });
+    }
+
     private KafkaTopicMonitorService.TopicHealthSnapshot topicHealthSnapshot() {
         return new KafkaTopicMonitorService.TopicHealthSnapshot(
                 "FAIL",
@@ -108,16 +146,16 @@ class RuntimeLineageServiceTest {
                 Map.of(
                         KafkaTopics.CRYPTO_TRADES,
                         new KafkaTopicMonitorService.TopicSnapshot(KafkaTopics.CRYPTO_TRADES, true, true, true,
-                                10_000L, 125.0d, System.currentTimeMillis() - 1_000L, 1_000L, "RUNNING", "CollectorService"),
+                                10_000L, 0.0d, System.currentTimeMillis() - 1_000L, 1_000L, "RUNNING", "CollectorService"),
                         KafkaTopics.CRYPTO_TRADES_DWD,
                         new KafkaTopicMonitorService.TopicSnapshot(KafkaTopics.CRYPTO_TRADES_DWD, true, true, true,
-                                9_800L, 120.0d, System.currentTimeMillis() - 1_200L, 1_200L, "RUNNING", "DwdEtlJob"),
+                                9_800L, null, System.currentTimeMillis() - 1_200L, 1_200L, "RUNNING", "DwdEtlJob"),
                         KafkaTopics.CRYPTO_KLINE,
                         new KafkaTopicMonitorService.TopicSnapshot(KafkaTopics.CRYPTO_KLINE, true, true, true,
                                 1_200L, 20.0d, System.currentTimeMillis() - 2_000L, 2_000L, "RUNNING", "KlineAggregationJob"),
                         KafkaTopics.CRYPTO_ALERTS,
                         new KafkaTopicMonitorService.TopicSnapshot(KafkaTopics.CRYPTO_ALERTS, false, true, false,
-                                5_000L, 0.5d, System.currentTimeMillis() - 500_000L, 500_000L, "STALE", "KlineAggregationJob"),
+                                5_000L, null, System.currentTimeMillis() - 500_000L, 500_000L, "STALE", "KlineAggregationJob"),
                         "crypto-liquidity",
                         new KafkaTopicMonitorService.TopicSnapshot("crypto-liquidity", false, true, true,
                                 2_400L, 15.0d, System.currentTimeMillis() - 3_000L, 3_000L, "RUNNING", "Liquidity Fusion Job")

@@ -33,6 +33,12 @@ class InMemoryBacktestJobStore implements BacktestJobStore {
     }
 
     @Override
+    public synchronized Optional<BacktestJob> findAccessible(String jobId, Long tenantId, Long userId, boolean admin) {
+        return find(jobId).filter(job -> Objects.equals(job.tenantId(), tenantId))
+                .filter(job -> admin || (userId != null && userId.equals(job.userId())));
+    }
+
+    @Override
     public synchronized int countActive(Long tenantId, Long userId) {
         return (int) rows.values().stream()
                 .filter(job -> Objects.equals(job.tenantId(), tenantId) && Objects.equals(job.userId(), userId))

@@ -1,14 +1,15 @@
 package com.crypto.api.service;
 
+import com.crypto.api.config.ModelTimeframes;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.security.CurrentUserContext;
-import com.crypto.api.service.risk.AccountPositionProvider;
 import com.crypto.api.service.risk.RiskConfigService;
 import com.crypto.api.service.support.RealtimeRiskDecisionEngine;
 import com.crypto.common.analytics.TechnicalIndicators;
 import com.crypto.common.utils.SymbolUtils;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.MonitoringUtils;
 import com.crypto.common.analytics.TechnicalIndicators.BollingerBandsResult;
 import com.crypto.common.analytics.TechnicalIndicators.KDJResult;
 import com.crypto.common.analytics.TechnicalIndicators.MACDResult;
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.time.Duration;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -37,6 +39,7 @@ public class AnalysisService {
     private static final String TREND_DOWN = "下跌";
     private static final String TREND_SIDEWAYS = "震荡";
     private static final String TREND_UNKNOWN = "未知";
+    private static final int TREND_LONG_WINDOW = 20;
 
     private static final String ANALYSIS_KLINE_INTERVAL = "1m";
 
@@ -44,22 +47,19 @@ public class AnalysisService {
     private final FeatureModelRepository featureModelRepository;
     private final AlertService alertService;
     private final RiskConfigService riskConfigService;
+    private final LiveFeaturePolicy liveFeaturePolicy;
 
     @Autowired
     public AnalysisService(ClickHouseRepository clickHouseRepository,
             FeatureModelRepository featureModelRepository,
             AlertService alertService,
-            RiskConfigService riskConfigService) {
+            RiskConfigService riskConfigService,
+            LiveFeaturePolicy liveFeaturePolicy) {
         this.clickHouseRepository = clickHouseRepository;
         this.featureModelRepository = featureModelRepository;
         this.alertService = alertService;
-        this.riskConfigService = riskConfigService;
-    }
-
-    AnalysisService(ClickHouseRepository clickHouseRepository,
-            FeatureModelRepository featureModelRepository,
-            AlertService alertService) {
-        this(clickHouseRepository, featureModelRepository, alertService, null);
+        this.riskConfigService = Objects.requireNonNull(riskConfigService);
+        this.liveFeaturePolicy = liveFeaturePolicy;
     }
 
     /**
@@ -69,8 +69,13 @@ public class AnalysisService {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
         List<KlineData> latestFirst = queryRecentKlinesLatestFirst(dbSymbol, period, 100);
 
-        if (latestFirst.isEmpty()) {
-            return createEmptyTrend(symbol);
+        if (latestFirst.size() < TREND_LONG_WINDOW) {
+            Map<String, Object> unavailable = createEmptyTrend(symbol);
+            unavailable.put("dataPoints", latestFirst.size());
+            if (!latestFirst.isEmpty()) {
+                unavailable.put("currentPrice", latestFirst.getFirst().getClose());
+            }
+            return unavailable;
         }
 
         // 反转为时间正序，使 SMA 取末尾 = 最新数据
@@ -80,7 +85,7 @@ public class AnalysisService {
         // 计算移动平均线 — 委托给 TechnicalIndicators
         BigDecimal ma5 = TechnicalIndicators.calculateSMA(klines, 5);
         BigDecimal ma10 = TechnicalIndicators.calculateSMA(klines, 10);
-        BigDecimal ma20 = TechnicalIndicators.calculateSMA(klines, 20);
+        BigDecimal ma20 = TechnicalIndicators.calculateSMA(klines, TREND_LONG_WINDOW);
 
         // 判断趋势
         String trendDirection;
@@ -128,11 +133,12 @@ public class AnalysisService {
         result.put("symbol", symbol);
 
         // 基础指标 — 委托给 TechnicalIndicators（Single Source of Truth）
-        result.put("rsi", TechnicalIndicators.calculateRSI(klines, 14));
-        result.put("ma5", TechnicalIndicators.calculateSMA(klines, 5));
-        result.put("ma10", TechnicalIndicators.calculateSMA(klines, 10));
-        result.put("ma20", TechnicalIndicators.calculateSMA(klines, 20));
-        result.put("momentum", calculateMomentum(klines, 10));
+        int rsiPeriod = 14;
+        result.put("rsi", klines.size() > rsiPeriod ? TechnicalIndicators.calculateRSI(klines, rsiPeriod) : null);
+        result.put("ma5", klines.size() >= 5 ? TechnicalIndicators.calculateSMA(klines, 5) : null);
+        result.put("ma10", klines.size() >= 10 ? TechnicalIndicators.calculateSMA(klines, 10) : null);
+        result.put("ma20", klines.size() >= 20 ? TechnicalIndicators.calculateSMA(klines, 20) : null);
+        result.put("momentum", klines.size() > 10 ? calculateMomentum(klines, 10) : null);
         result.put("volatility", calculateVolatility(klines, 20));
 
         // MACD 指标 — 至少需34条数据才能获得稳定的 EMA26 + 9日DEA
@@ -144,13 +150,6 @@ public class AnalysisService {
             macd.put("macd", macdResult.macd().doubleValue());
             macd.put("signal", macdResult.signal());
             result.put("macd", macd);
-        } else {
-            Map<String, Object> emptyMacd = new HashMap<>();
-            emptyMacd.put("dif", 0);
-            emptyMacd.put("dea", 0);
-            emptyMacd.put("macd", 0);
-            emptyMacd.put("signal", "HOLD");
-            result.put("macd", emptyMacd);
         }
 
         // 布林带指标 — 委托给 TechnicalIndicators
@@ -164,13 +163,6 @@ public class AnalysisService {
             bollinger.put("bandwidth", bbResult.getBandwidth());
             bollinger.put("position", bbResult.getPosition());
             result.put("bollinger", bollinger);
-        } else {
-            Map<String, Object> emptyBollinger = new HashMap<>();
-            emptyBollinger.put("upper", 0);
-            emptyBollinger.put("middle", 0);
-            emptyBollinger.put("lower", 0);
-            emptyBollinger.put("position", "IN");
-            result.put("bollinger", emptyBollinger);
         }
 
         // KDJ 指标 — 委托给 TechnicalIndicators
@@ -182,13 +174,6 @@ public class AnalysisService {
             kdj.put("j", kdjResult.j());
             kdj.put("signal", kdjResult.signal());
             result.put("kdj", kdj);
-        } else {
-            Map<String, Object> emptyKdj = new HashMap<>();
-            emptyKdj.put("k", 50);
-            emptyKdj.put("d", 50);
-            emptyKdj.put("j", 50);
-            emptyKdj.put("signal", "NEUTRAL");
-            result.put("kdj", emptyKdj);
         }
 
         return result;
@@ -356,12 +341,14 @@ public class AnalysisService {
      */
     public Map<String, Object> getMultiTimeframeConfluence(String symbol) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        List<String> expectedTimeframes = List.of("1m", "5m", "15m", "1h");
+        List<String> expectedTimeframes = ModelTimeframes.supported();
         List<Map<String, Object>> rows = featureModelRepository.queryLatestFeatureSnapshots(List.of(dbSymbol));
+        LocalDateTime now = liveFeaturePolicy.nowUtc();
         Map<String, FeatureFrame> framesByTimeframe = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {
             FeatureFrame frame = FeatureFrame.from(row);
-            if (frame != null && expectedTimeframes.contains(frame.timeframe())) {
+            if (frame != null && expectedTimeframes.contains(frame.timeframe())
+                    && liveFeaturePolicy.isCurrent(frame.timeframe(), frame.latestTs(), frame.closedAt(), frame.availableAt(), now)) {
                 framesByTimeframe.put(frame.timeframe(), frame);
             }
         }
@@ -375,7 +362,7 @@ public class AnalysisService {
         double bearishWeight = 0.0d;
         double availableWeight = 0.0d;
         int availableCount = 0;
-        Object latestTs = null;
+        LocalDateTime latestTs = null;
 
         for (String timeframe : expectedTimeframes) {
             FeatureFrame frame = framesByTimeframe.get(timeframe);
@@ -387,7 +374,7 @@ public class AnalysisService {
             double weight = timeframeWeight(timeframe);
             double strength = signalStrength(frame);
             availableWeight += weight;
-            latestTs = latestTs == null ? frame.latestTs() : latestTs;
+            latestTs = MonitoringUtils.maxDateTime(latestTs, frame.latestTs());
 
             if ("BULLISH".equals(frame.direction())) {
                 bullishWeight += weight * strength / 100.0d;
@@ -428,9 +415,9 @@ public class AnalysisService {
         result.put("symbol", dbSymbol);
         result.put("status", status);
         result.put("signal", signal);
-        result.put("dominantDirection", dominantDirection);
-        result.put("confidence", roundDouble(confidence));
-        result.put("alignmentScore", roundDouble(alignmentScore));
+        result.put("dominantDirection", availableCount == 0 ? null : dominantDirection);
+        result.put("confidence", availableCount == 0 ? null : roundDouble(confidence));
+        result.put("alignmentScore", availableCount == 0 ? null : roundDouble(alignmentScore));
         result.put("bullishWeight", roundDouble(bullishWeight));
         result.put("bearishWeight", roundDouble(bearishWeight));
         result.put("availableCount", availableCount);
@@ -441,7 +428,7 @@ public class AnalysisService {
         result.put("drivers", drivers);
         result.put("timeframes", framePayload);
         result.put("latestTs", latestTs);
-        result.put("generatedAt", DateTimeUtil.nowUtc());
+        result.put("generatedAt", now);
         return result;
     }
 
@@ -450,61 +437,24 @@ public class AnalysisService {
      */
     public Map<String, Object> getRealtimeRiskDecision(String symbol, BigDecimal accountEquity, Double riskPct) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
+        RiskConfigService.ResolvedRiskContext riskContext = riskConfigService.resolve(
+                CurrentUserContext.requireTenantId(),
+                CurrentUserContext.userIdOrNull(),
+                dbSymbol,
+                accountEquity,
+                riskPct);
         List<KlineData> latestFirst = queryLatestKlines(dbSymbol, 1);
         BigDecimal currentPrice = latestFirst.isEmpty() ? BigDecimal.ZERO : latestFirst.get(0).getClose();
-        RiskConfigService.ResolvedRiskContext riskContext = resolveRiskContext(dbSymbol, accountEquity, riskPct);
-        Map<String, Object> confluence = new LinkedHashMap<>(getMultiTimeframeConfluence(dbSymbol));
-        enrichConfluenceWithAccountExposure(confluence, riskContext);
+        Map<String, Object> confluence = getMultiTimeframeConfluence(dbSymbol);
         Map<String, Object> decision = RealtimeRiskDecisionEngine.decide(
                 dbSymbol,
                 currentPrice,
                 confluence,
-                riskContext.accountEquity(),
-                riskContext.riskPct());
+                riskContext.policy(),
+                riskContext.accountSnapshot());
         decision.put("riskConfig", riskContext.configPayload());
         decision.put("accountSnapshot", riskContext.accountPayload());
         return decision;
-    }
-
-    private RiskConfigService.ResolvedRiskContext resolveRiskContext(
-            String symbol,
-            BigDecimal accountEquity,
-            Double riskPct) {
-        if (riskConfigService != null) {
-            return riskConfigService.resolve(
-                    CurrentUserContext.requireTenantId(),
-                    CurrentUserContext.userIdOrNull(),
-                    symbol,
-                    accountEquity,
-                    riskPct);
-        }
-        AccountPositionProvider.AccountSnapshot unavailable =
-                AccountPositionProvider.AccountSnapshot.unavailable("CONFIG_FALLBACK", "risk-config-service-not-wired");
-        BigDecimal effectiveEquity = accountEquity == null || accountEquity.compareTo(BigDecimal.ZERO) <= 0
-                ? new BigDecimal("10000")
-                : accountEquity;
-        Double effectiveRiskPct = riskPct == null ? 1.0d : Math.max(0.1d, Math.min(5.0d, riskPct));
-        return new RiskConfigService.ResolvedRiskContext(
-                effectiveEquity,
-                effectiveRiskPct,
-                unavailable,
-                null,
-                "risk-default");
-    }
-
-    private void enrichConfluenceWithAccountExposure(
-            Map<String, Object> confluence,
-            RiskConfigService.ResolvedRiskContext riskContext) {
-        if (riskContext == null
-                || riskContext.currentExposure() == null
-                || riskContext.accountEquity() == null
-                || riskContext.accountEquity().compareTo(BigDecimal.ZERO) <= 0) {
-            return;
-        }
-        BigDecimal exposurePct = riskContext.currentExposure()
-                .divide(riskContext.accountEquity(), 8, RoundingMode.HALF_UP)
-                .multiply(BigDecimal.valueOf(100.0d));
-        confluence.put("portfolioExposurePct", exposurePct.doubleValue());
     }
 
     /**
@@ -515,20 +465,24 @@ public class AnalysisService {
     private Map<String, Object> buildSentiment(String symbol,
             Map<String, Object> trend, Map<String, Object> indicators) {
 
-        double rsi = indicators.get("rsi") instanceof Number
-                ? ((Number) indicators.get("rsi")).doubleValue() : 50.0;
-        String trendDirection = (String) trend.get("direction");
-
+        String trendDirection = Objects.toString(trend.get("direction"), TREND_UNKNOWN);
         Map<?, ?> macdMap = indicators.get("macd") instanceof Map<?, ?> map ? map : Map.of();
-        double macdHistogram = macdMap.get("macd") instanceof Number
-                ? ((Number) macdMap.get("macd")).doubleValue() : 0.0;
-        Object macdSignalValue = macdMap.get("signal");
-        String macdSignal = macdSignalValue == null ? "HOLD" : String.valueOf(macdSignalValue);
-
-        double volatility = indicators.get("volatility") instanceof Number
-                ? ((Number) indicators.get("volatility")).doubleValue() : 0.0;
-        double momentum = indicators.get("momentum") instanceof Number
-                ? ((Number) indicators.get("momentum")).doubleValue() : 0.0;
+        if (!(indicators.get("rsi") instanceof Number rsiValue)
+                || !(macdMap.get("macd") instanceof Number histogramValue)
+                || !(macdMap.get("signal") instanceof String macdSignal)
+                || !(indicators.get("volatility") instanceof Number volatilityValue)
+                || !(indicators.get("momentum") instanceof Number momentumValue)
+                || !Set.of(TREND_UP, TREND_DOWN, TREND_SIDEWAYS).contains(trendDirection)) {
+            return unavailableSentiment(symbol);
+        }
+        double rsi = rsiValue.doubleValue();
+        double macdHistogram = histogramValue.doubleValue();
+        double volatility = volatilityValue.doubleValue();
+        double momentum = momentumValue.doubleValue();
+        if (!Double.isFinite(rsi) || !Double.isFinite(macdHistogram)
+                || !Double.isFinite(volatility) || !Double.isFinite(momentum)) {
+            return unavailableSentiment(symbol);
+        }
 
         // 因子 1：RSI（权重 25%）
         double rsiContribution = 0.25 * rsi;
@@ -569,12 +523,18 @@ public class AnalysisService {
         Map<String, Object> result = new HashMap<>();
         result.put("symbol", symbol);
         result.put("score", score);
+        result.put("status", MeasurementStatus.READY.name());
         result.put("sentiment", sentiment);
         result.put("signal", signal);
         result.put("rsi", rsi);
         result.put("trend", trendDirection);
         result.put("drivers", drivers);
         return result;
+    }
+
+    private Map<String, Object> unavailableSentiment(String symbol) {
+        return Map.of("symbol", symbol, "status", MeasurementStatus.INSUFFICIENT_DATA.name(),
+                "sentiment", "未知", "drivers", List.of());
     }
 
     private Map<String, Object> createDriver(String name, double rawValue, double contribution, String direction) {
@@ -706,12 +666,16 @@ public class AnalysisService {
                         overview.put("trend", trend.get("direction"));
                         overview.put("rsi", indicators.get("rsi"));
                         // 复用 trend + indicators 构建 sentiment，避免重复查询
-                        overview.put("sentiment", buildSentiment(symbol, trend, indicators).get("sentiment"));
+                        Map<String, Object> sentiment = buildSentiment(symbol, trend, indicators);
+                        overview.put("sentiment", sentiment.get("sentiment"));
+                        overview.put("status", sentiment.get("status"));
+                        overview.put("available", MeasurementStatus.READY.name().equals(sentiment.get("status")));
                     } catch (Exception e) {
-                        log.warn("获取 {} 市场概览失败: {}", symbol, e.getMessage());
-                        overview.put("trend", TREND_UNKNOWN);
-                        overview.put("rsi", 50.0);
-                        overview.put("sentiment", "未知");
+                        log.warn("市场概览读取失败: symbol={} type={}", symbol, e.getClass().getSimpleName());
+                        overview.clear();
+                        overview.put("symbol", symbol);
+                        overview.put("available", false);
+                        overview.put("status", MeasurementStatus.UNAVAILABLE.name());
                     }
                     return overview;
                 })
@@ -725,11 +689,11 @@ public class AnalysisService {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
         List<KlineData> klines = toTimeAscending(queryRecentKlinesLatestFirst(dbSymbol, hours * 60, null));
 
-        double volatility = calculateVolatility(klines, klines.size());
-        String riskLevel = assessRiskLevel(volatility);
+        Double volatility = calculateVolatility(klines, klines.size());
+        String riskLevel = volatility == null ? "未知" : assessRiskLevel(volatility);
 
         // 查询过去 7 天的 K 线数据计算真实的历史平均波动率
-        double averageVolatility = calculateHistoricalAverageVolatility(dbSymbol, hours);
+        Double averageVolatility = calculateHistoricalAverageVolatility(dbSymbol, hours);
 
         Map<String, Object> result = new HashMap<>();
         result.put("symbol", symbol);
@@ -894,14 +858,6 @@ public class AnalysisService {
     }
 
     /**
-     * 获取 DQ 隔离事件明细
-     */
-    public List<Map<String, Object>> getDqQuarantineEvents(String symbol, String exchange, String reasonCode, int limit) {
-        String dbSymbol = (symbol == null || symbol.isBlank()) ? null : SymbolUtils.normalizeSymbol(symbol);
-        return clickHouseRepository.queryDqQuarantineEvents(dbSymbol, exchange, reasonCode, limit);
-    }
-
-    /**
      * 计算皮尔逊相关系数
      */
     private CorrelationResult calculateCorrelation(List<PricePoint> prices1, List<PricePoint> prices2) {
@@ -1023,9 +979,9 @@ public class AnalysisService {
      * 计算波动率（对数收益率标准差）
      * σ = sqrt(1/n × Σ(ln(P_t/P_{t-1}) - μ)^2)
      */
-    private double calculateVolatility(List<KlineData> klines, int period) {
-        if (klines.size() < 2) {
-            return 0;
+    private Double calculateVolatility(List<KlineData> klines, int period) {
+        if (klines.size() < 2 || period < 2) {
+            return null;
         }
 
         int count = Math.min(period, klines.size());
@@ -1034,18 +990,31 @@ public class AnalysisService {
         // 计算对数收益率序列
         List<Double> logReturns = new ArrayList<>();
         for (int i = 1; i < subset.size(); i++) {
-            double prev = subset.get(i - 1).getClose().doubleValue();
-            double curr = subset.get(i).getClose().doubleValue();
-            if (prev > 0) {
-                logReturns.add(Math.log(curr / prev));
+            KlineData previousBar = subset.get(i - 1);
+            KlineData currentBar = subset.get(i);
+            if (previousBar == null || currentBar == null
+                    || previousBar.getOpenTime() == null || currentBar.getOpenTime() == null
+                    || !Duration.between(previousBar.getOpenTime(), currentBar.getOpenTime()).equals(Duration.ofMinutes(1))) {
+                return null;
             }
+            BigDecimal previous = previousBar.getClose();
+            BigDecimal current = currentBar.getClose();
+            if (previous == null || current == null) {
+                return null;
+            }
+            double prev = previous.doubleValue();
+            double curr = current.doubleValue();
+            if (!Double.isFinite(prev) || !Double.isFinite(curr) || prev <= 0 || curr <= 0) {
+                return null;
+            }
+            logReturns.add(Math.log(curr) - Math.log(prev));
         }
 
         if (logReturns.isEmpty()) {
-            return 0;
+            return null;
         }
 
-        double mean = logReturns.stream().mapToDouble(Double::doubleValue).average().orElse(0);
+        double mean = logReturns.stream().mapToDouble(Double::doubleValue).average().orElseThrow();
         double variance = logReturns.stream()
                 .mapToDouble(r -> (r - mean) * (r - mean))
                 .sum() / logReturns.size();
@@ -1102,45 +1071,41 @@ public class AnalysisService {
 
     /**
      * 计算真实的历史平均波动率
-     * 查询过去 7 天的 K 线数据，按天切分计算每日波动率，取平均值
+     * 查询过去 7 天的 K 线，取最近完整观测窗的波动率均值。
      */
-    private double calculateHistoricalAverageVolatility(String dbSymbol, int currentHours) {
-        try {
-            List<KlineData> historyKlines = toTimeAscending(
-                    clickHouseRepository.queryCanonicalKlineData(
-                            dbSymbol,
-                            ANALYSIS_KLINE_INTERVAL,
-                            DateTimeUtil.nowUtc().minusDays(7),
-                            null,
-                            null));
+    private Double calculateHistoricalAverageVolatility(String dbSymbol, int currentHours) {
+        List<KlineData> historyKlines = toTimeAscending(
+                clickHouseRepository.queryCanonicalKlineData(
+                        dbSymbol,
+                        ANALYSIS_KLINE_INTERVAL,
+                        DateTimeUtil.nowUtc().minusDays(7),
+                        null,
+                        null));
 
-            if (historyKlines.size() < 2) {
-                return 0.0;
-            }
-
-            // 按 currentHours 的窗口大小将历史数据切分成多个窗口，计算每个窗口的波动率
-            int windowSize = Math.max(1, currentHours * 60); // 假设 1 分钟粒度
-            int totalPoints = historyKlines.size();
-            List<Double> windowVolatilities = new ArrayList<>();
-
-            for (int start = 0; start + windowSize <= totalPoints; start += windowSize) {
-                List<KlineData> window = historyKlines.subList(start, Math.min(start + windowSize, totalPoints));
-                double vol = calculateVolatility(window, window.size());
-                if (vol > 0) {
-                    windowVolatilities.add(vol);
-                }
-            }
-
-            if (windowVolatilities.isEmpty()) {
-                // 退化：用全部历史数据的波动率
-                return calculateVolatility(historyKlines, historyKlines.size());
-            }
-
-            return windowVolatilities.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
-        } catch (Exception e) {
-            log.warn("计算历史平均波动率失败: symbol={}, error={}", dbSymbol, e.getMessage());
-            return 0.0;
+        if (historyKlines.size() < 2) {
+            return null;
         }
+
+        // 按 currentHours 的窗口大小将历史数据切分成多个窗口，计算每个窗口的波动率
+        int windowSize = Math.max(1, currentHours * 60); // 假设 1 分钟粒度
+        int totalPoints = historyKlines.size();
+        List<Double> windowVolatilities = new ArrayList<>();
+
+        // 较早不足一个观测窗的片段不参与均值，不改用另一长度的窗口兜底。
+        for (int end = totalPoints; end >= windowSize; end -= windowSize) {
+            List<KlineData> window = historyKlines.subList(end - windowSize, end);
+            Double vol = calculateVolatility(window, window.size());
+            if (vol == null) {
+                return null;
+            }
+            windowVolatilities.add(vol);
+        }
+
+        if (windowVolatilities.isEmpty()) {
+            return null;
+        }
+
+        return windowVolatilities.stream().mapToDouble(Double::doubleValue).average().orElseThrow();
     }
 
     private List<KlineData> queryLatestKlines(String dbSymbol, Integer limit) {
@@ -1195,7 +1160,7 @@ public class AnalysisService {
         Map<String, Object> result = new HashMap<>();
         result.put("symbol", symbol);
         result.put("direction", TREND_UNKNOWN);
-        result.put("strength", 0);
+        result.put("status", MeasurementStatus.INSUFFICIENT_DATA.name());
         result.put("message", "数据不足");
         return result;
     }
@@ -1214,6 +1179,8 @@ public class AnalysisService {
         return result;
     }
 
+    private enum MeasurementStatus { READY, INSUFFICIENT_DATA, UNAVAILABLE }
+
     private record FeatureFrame(
             String timeframe,
             double rsi,
@@ -1221,7 +1188,9 @@ public class AnalysisService {
             double vol,
             String trend,
             String featureVersion,
-            Object latestTs,
+            LocalDateTime latestTs,
+            LocalDateTime closedAt,
+            LocalDateTime availableAt,
             String direction
     ) {
         static FeatureFrame from(Map<String, Object> row) {
@@ -1229,15 +1198,16 @@ public class AnalysisService {
                 return null;
             }
             String timeframe = stringValue(row.get("timeframe"));
-            if (timeframe.isBlank()) {
-                timeframe = "1m";
-            }
-            double rsi = doubleValue(row.get("rsi"));
-            double macd = doubleValue(row.get("macd"));
-            double vol = doubleValue(row.get("vol"));
+            Double rsi = MonitoringUtils.toNullableDouble(row.get("rsi"));
+            Double macd = MonitoringUtils.toNullableDouble(row.get("macd"));
+            Double vol = MonitoringUtils.toNullableDouble(row.get("vol"));
             String trend = stringValue(row.get("trend"));
             String featureVersion = stringValue(row.get("feature_version"));
-            Object latestTs = row.get("latest_ts");
+            LocalDateTime latestTs = MonitoringUtils.toLocalDateTime(row.get("latest_ts"));
+            if (timeframe.isBlank() || rsi == null || rsi < 0.0d || rsi > 100.0d
+                    || macd == null || vol == null || vol < 0.0d || trend.isBlank()) {
+                return null;
+            }
             return new FeatureFrame(
                     timeframe,
                     rsi,
@@ -1246,6 +1216,8 @@ public class AnalysisService {
                     trend,
                     featureVersion,
                     latestTs,
+                    MonitoringUtils.toLocalDateTime(row.get("closed_at")),
+                    MonitoringUtils.toLocalDateTime(row.get("available_at")),
                     directionOf(trend, rsi, macd));
         }
 
@@ -1290,20 +1262,6 @@ public class AnalysisService {
 
         private static String stringValue(Object value) {
             return value == null ? "" : String.valueOf(value).trim();
-        }
-
-        private static double doubleValue(Object value) {
-            if (value instanceof Number number) {
-                return number.doubleValue();
-            }
-            if (value == null) {
-                return 0.0d;
-            }
-            try {
-                return Double.parseDouble(String.valueOf(value));
-            } catch (Exception ex) {
-                return 0.0d;
-            }
         }
     }
 }

@@ -9,7 +9,9 @@ import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.schema.DecodedKafkaRecord;
 import com.crypto.flink.schema.JsonKafkaRecordDeserializationSchema;
 import com.crypto.flink.schema.KafkaDecodedSource;
+import com.crypto.flink.sink.AbstractClickHouseSinkWriter;
 import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
+
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -21,18 +23,17 @@ import org.apache.flink.api.common.state.MapState;
 import org.apache.flink.api.common.state.MapStateDescriptor;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
-import org.apache.flink.api.common.state.StateTtlConfig;
 import org.apache.flink.api.common.typeinfo.TypeHint;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
-
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
 import org.apache.flink.util.Collector;
 import org.apache.flink.util.ParameterTool;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
@@ -121,6 +122,7 @@ public class CrossExchangeArbitrageJob {
                 .setTopics(tradeSourceTopic)
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
+                .setProperty(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed")
                 .setDeserializer(new JsonKafkaRecordDeserializationSchema<>(TradeEvent.class, TradeEvent.SCHEMA_ID))
                 .build();
 
@@ -143,7 +145,8 @@ public class CrossExchangeArbitrageJob {
         DataStream<ArbitrageAlert> alertStream = validStream
                 .keyBy(TradeEvent::getSymbol)
                 .process(new SpreadMonitorFunction(spreadThreshold, minDurationMs))
-                .name("Spread Monitor");
+                .name("Spread Monitor")
+                .uid("cross-exchange-arbitrage-spread-event-time-v2");
 
         // ── Sink: Kafka crypto-arbitrage ───────────────────────────────────────
         KafkaSink<String> kafkaSink = KafkaSinkUtils.withExactlyOnce(
@@ -223,15 +226,7 @@ public class CrossExchangeArbitrageJob {
     // ── SpreadMonitorFunction ─────────────────────────────────────────────────
 
     /**
-     * 有状态价差监控函数。
-     *
-     * <p>
-     * 维护两个状态：
-     * <ul>
-     * <li>{@code pricesByExchange} — MapState，每个交易所的最新报价。</li>
-     * <li>{@code spreadStartTs} — ValueState，当前超阈值区间的开始时间；null 表示未超阈值。</li>
-     * </ul>
-     * </p>
+     * 按事件时间判断报价新鲜度和价差持续时间，水位跨过最后一条报价的有效期后回收状态。
      */
     static class SpreadMonitorFunction
             extends KeyedProcessFunction<String, TradeEvent, ArbitrageAlert> {
@@ -256,21 +251,15 @@ public class CrossExchangeArbitrageJob {
         private transient ValueState<Long> spreadStartTs;
         /** Whether an alert has already been emitted for the current episode. */
         private transient ValueState<Boolean> alertEmittedForEpisode;
+        private transient ValueState<Long> latestEventTime;
 
         @Override
         public void open(OpenContext openContext) {
-            StateTtlConfig priceTtl = StateTtlConfig
-                    .newBuilder(Duration.ofSeconds(30))
-                    .setUpdateType(StateTtlConfig.UpdateType.OnCreateAndWrite)
-                    .setStateVisibility(StateTtlConfig.StateVisibility.NeverReturnExpired)
-                    .build();
             MapStateDescriptor<String, Double> pricesDescriptor = new MapStateDescriptor<>(
                     "exchange-prices", TypeInformation.of(String.class), TypeInformation.of(Double.class));
-            pricesDescriptor.enableTimeToLive(priceTtl);
             pricesByExchange = getRuntimeContext().getMapState(pricesDescriptor);
             MapStateDescriptor<String, Long> timestampsDescriptor = new MapStateDescriptor<>(
                     "exchange-price-ts", TypeInformation.of(String.class), TypeInformation.of(Long.class));
-            timestampsDescriptor.enableTimeToLive(priceTtl);
             timestampsByExchange = getRuntimeContext().getMapState(timestampsDescriptor);
             spreadStartTs = getRuntimeContext().getState(
                     new ValueStateDescriptor<>("spread-start-ts",
@@ -278,6 +267,8 @@ public class CrossExchangeArbitrageJob {
             alertEmittedForEpisode = getRuntimeContext().getState(
                     new ValueStateDescriptor<>("spread-alert-emitted",
                             TypeInformation.of(new TypeHint<Boolean>() {})));
+            latestEventTime = getRuntimeContext().getState(
+                    new ValueStateDescriptor<>("latest-event-time", Long.class));
         }
 
         @Override
@@ -285,17 +276,33 @@ public class CrossExchangeArbitrageJob {
                                    Context ctx,
                                    Collector<ArbitrageAlert> out) throws Exception {
             final String exchange = event.getSourceExchange();
-            if (event.getPrice() == null) return;
-            long nowMs = event.getEventTime() != null ? event.getEventTime() : System.currentTimeMillis();
+            Long eventTime = event.getEventTime();
+            if (event.getPrice() == null || eventTime == null
+                    || expiresAt(eventTime) <= ctx.timerService().currentWatermark()) {
+                return;
+            }
+
+            Long previousLatest = latestEventTime.value();
+            long nowMs = previousLatest == null ? eventTime : Math.max(previousLatest, eventTime);
+            if (nowMs - eventTime > MAX_STALE_PRICE_MS) {
+                return;
+            }
 
             // 1. Update price for this exchange
             Long existingTs = timestampsByExchange.get(exchange);
-            if (existingTs != null && existingTs > nowMs) {
+            if (existingTs != null && existingTs > eventTime) {
                 // 事件时间顺序是权威顺序；迟到更新不得回滚价差和持续时间计算使用的价格。
                 return;
             }
             pricesByExchange.put(exchange, event.getPrice().doubleValue());
-            timestampsByExchange.put(exchange, nowMs);
+            timestampsByExchange.put(exchange, eventTime);
+            if (previousLatest == null || nowMs > previousLatest) {
+                if (previousLatest != null) {
+                    ctx.timerService().deleteEventTimeTimer(expiresAt(previousLatest));
+                }
+                ctx.timerService().registerEventTimeTimer(expiresAt(nowMs));
+                latestEventTime.update(nowMs);
+            }
 
             // 2. Compute spread across all known exchanges
             // 同步剔除 stale entry，避免下线交易所的价格永驻 MapState 增大 checkpoint
@@ -354,6 +361,22 @@ public class CrossExchangeArbitrageJob {
                 // Spread dropped below threshold — reset window
                 clearEpisodeState();
             }
+        }
+
+        @Override
+        public void onTimer(long timestamp, OnTimerContext ctx, Collector<ArbitrageAlert> out) throws Exception {
+            Long latest = latestEventTime.value();
+            if (latest != null && timestamp == expiresAt(latest)) {
+                pricesByExchange.clear();
+                timestampsByExchange.clear();
+                latestEventTime.clear();
+                clearEpisodeState();
+            }
+        }
+
+        private static long expiresAt(long eventTime) {
+            // 相差正好 MAX_STALE_PRICE_MS 的报价仍可参与比较。
+            return eventTime + MAX_STALE_PRICE_MS + 1L;
         }
 
         private void clearEpisodeState() throws Exception {
@@ -425,7 +448,7 @@ public class CrossExchangeArbitrageJob {
         // ── inner writer ──────────────────────────────────────────────────────
 
         private static class ArbitrageAlertWriter
-                extends com.crypto.flink.sink.AbstractClickHouseSinkWriter<ArbitrageAlert> {
+                extends AbstractClickHouseSinkWriter<ArbitrageAlert> {
 
             ArbitrageAlertWriter(String url, String password) {
                 super(url, password);

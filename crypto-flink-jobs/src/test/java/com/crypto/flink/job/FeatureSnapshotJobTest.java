@@ -1,185 +1,169 @@
 package com.crypto.flink.job;
 
+import com.crypto.common.analytics.TechnicalFeatureSnapshotFactory;
 import com.crypto.common.entity.KlineData;
 import com.crypto.flink.model.FeatureSnapshot;
-import com.crypto.flink.sink.FeatureSnapshotClickHouseSink;
+import org.apache.flink.api.common.typeinfo.Types;
+import org.apache.flink.streaming.api.operators.KeyedProcessOperator;
+import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
+import org.apache.flink.streaming.util.KeyedOneInputStreamOperatorTestHarness;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
+import java.time.ZoneOffset;
 import java.util.Set;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 class FeatureSnapshotJobTest {
 
-    @Test
-    void sinkSqlShouldTargetFullAdsContract() {
-        assertEquals(
-                "INSERT INTO ads_feature_snapshot_1m "
-                        + "(std_symbol, timeframe, ts, rsi, macd, vol, macd_ratio, realized_volatility_20, trend, "
-                        + "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash, "
-                        + "closed_at, available_at, feature_spec_digest) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                FeatureSnapshotClickHouseSink.INSERT_SQL);
-    }
+    private static final LocalDateTime START = LocalDateTime.of(2026, 4, 16, 10, 0);
+    private static final Clock READY = Clock.fixed(START.plusDays(1).toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
 
-    @Test
-    void toFeatureSnapshotShouldBuildCanonicalRealtimeRecord() {
-        List<KlineData> klines = risingKlines(122);
-
-        FeatureSnapshot snapshot = FeatureSnapshotJob.toFeatureSnapshot(klines, 40, "technical-1m");
-
-        assertNotNull(snapshot);
-        assertEquals("BTC-USDT", snapshot.getStdSymbol());
-        assertEquals("1m", snapshot.getTimeframe());
-        assertEquals(LocalDateTime.of(2026, 4, 16, 12, 1), snapshot.getTs());
-        assertEquals(LocalDateTime.of(2026, 4, 16, 10, 2), snapshot.getSourceWindowStart());
-        assertEquals(120, snapshot.getLookbackBars());
-        assertEquals("technical-1m", snapshot.getFeatureVersion());
-        assertEquals(new BigDecimal("88.12345679"), snapshot.getVol());
-        assertTrue(snapshot.getRsi().compareTo(new BigDecimal("50")) > 0);
-        assertTrue(snapshot.getMacd().compareTo(BigDecimal.ZERO) > 0);
-        assertNotNull(snapshot.getMacdRatio());
-        assertNotNull(snapshot.getRealizedVolatility20());
-        assertEquals(FeatureSnapshotJob.FEATURE_SPEC_DIGEST, snapshot.getFeatureSpecDigest());
-        assertEquals(snapshot.getClosedAt(), snapshot.getSourceWindowEnd());
-        assertTrue(!snapshot.getAvailableAt().isBefore(snapshot.getClosedAt()));
-        assertEquals("UP", snapshot.getTrend());
-        assertEquals(64, snapshot.getFeatureSetHash().length());
-    }
-
-    @Test
-    void toFeatureSnapshotShouldReturnNullUntilEnoughBarsArrive() {
-        assertNull(FeatureSnapshotJob.toFeatureSnapshot(risingKlines(12), 40, "technical-1m"));
-    }
-
-    @Test
-    void toFeatureSnapshotShouldRejectDiscontinuousRecentBars() {
-        List<KlineData> klines = risingKlines(122);
-        klines.remove(20);
-
-        assertNull(FeatureSnapshotJob.toFeatureSnapshot(klines, 40, "technical-1m"));
-    }
-
-    @Test
-    void toFeatureSnapshotShouldRecoverAfterThirtyContinuousBarsFollowingGap() {
-        List<KlineData> klines = risingKlines(140);
-        klines.remove(5);
-
-        FeatureSnapshot snapshot = FeatureSnapshotJob.toFeatureSnapshot(
-                klines,
-                40,
-                "technical-1m");
-
-        assertNotNull(snapshot);
-        assertEquals(120, snapshot.getLookbackBars());
-        assertEquals(LocalDateTime.of(2026, 4, 16, 10, 20), snapshot.getSourceWindowStart());
-    }
-
-    @Test
-    void featureWindowKeepsTheNewestVersionOfABar() {
-        // C-06：同一根 K 线的修正版与旧版乱序到达时，旧版不得覆盖修正版（按 insertTime 比较版本）
-        FeatureSnapshotJob.FeatureWindow window = new FeatureSnapshotJob.FeatureWindow();
-        LocalDateTime open = LocalDateTime.of(2026, 4, 16, 10, 0);
-        window.add(bar(open, "101", LocalDateTime.of(2026, 4, 16, 10, 2)), 30);
-        window.add(bar(open, "100", LocalDateTime.of(2026, 4, 16, 10, 1)), 30);
-        assertEquals(0, new BigDecimal("101").compareTo(window.toKlines().get(0).getClose()), "older version overwrote");
-
-        window.add(bar(open, "99", null), 30);
-        assertEquals(0, new BigDecimal("101").compareTo(window.toKlines().get(0).getClose()),
-                "an unversioned late value overwrote a versioned one");
-
-        window.add(bar(open, "102", LocalDateTime.of(2026, 4, 16, 10, 3)), 30);
-        assertEquals(0, new BigDecimal("102").compareTo(window.toKlines().get(0).getClose()));
-    }
-
-    @Test
-    void newerVersionRuleMatchesTheCepJob() {
-        LocalDateTime open = LocalDateTime.of(2026, 4, 16, 10, 0);
-        assertTrue(FeatureSnapshotJob.replaces(null, bar(open, "1", null)));
-        FeatureSnapshotJob.KlinePoint unversioned = FeatureSnapshotJob.KlinePoint.from(bar(open, "1", null),
-                "BTC-USDT", "1m", open);
-        assertFalse(FeatureSnapshotJob.replaces(unversioned, bar(open, "2", null)), "two unversioned: first stays");
-        assertTrue(FeatureSnapshotJob.replaces(unversioned, bar(open, "2", open.plusMinutes(1))));
-    }
-
-    private static KlineData bar(LocalDateTime open, String close, LocalDateTime insertTime) {
-        return KlineData.builder().symbol("BTCUSDT").interval("1m").openTime(open).closeTime(open.plusSeconds(59))
-                .open(new BigDecimal(close)).high(new BigDecimal(close)).low(new BigDecimal(close))
-                .close(new BigDecimal(close)).volume(BigDecimal.ONE).quoteVolume(BigDecimal.ONE).trades(1)
-                .insertTime(insertTime).build();
-    }
-
-    @Test
-    void featureWindowShouldSortDeduplicateAndTrim() {
-        FeatureSnapshotJob.FeatureWindow window = new FeatureSnapshotJob.FeatureWindow();
-        List<KlineData> klines = risingKlines(35);
-        window.add(klines.get(2), 30);
-        window.add(klines.get(0), 30);
-        window.add(klines.get(1), 30);
-        KlineData replacement = KlineData.builder()
-                .symbol("BTCUSDT")
-                .interval("1m")
-                .openTime(LocalDateTime.of(2026, 4, 16, 10, 1))
-                .closeTime(LocalDateTime.of(2026, 4, 16, 10, 1, 59))
-                .open(new BigDecimal("200"))
-                .high(new BigDecimal("201"))
-                .low(new BigDecimal("199"))
-                .close(new BigDecimal("200"))
-                .volume(new BigDecimal("88.123456789"))
-                .quoteVolume(new BigDecimal("1000.00"))
-                .trades(10)
-                .build();
-        window.add(replacement, 30);
-        for (int i = 3; i < klines.size(); i++) {
-            window.add(klines.get(i), 30);
+    @ParameterizedTest
+    @ValueSource(ints = {30, 40, 120, 240})
+    void realMapStateUsesExactly120ModelBarsRegardlessOfConfiguredRetention(int configured) throws Exception {
+        try (var harness = harness(configured, READY)) {
+            harness.open();
+            for (int index = 0; index < 122; index++) send(harness, bar(index));
+            assertEquals(3, harness.extractOutputValues().size());
+            FeatureSnapshot snapshot = harness.extractOutputValues().getLast();
+            assertEquals("BTC-USDT", snapshot.getStdSymbol());
+            assertEquals("1m", snapshot.getTimeframe());
+            assertEquals(START.plusMinutes(121), snapshot.getTs());
+            assertEquals(START.plusMinutes(2), snapshot.getSourceWindowStart());
+            assertEquals(START.plusMinutes(122), snapshot.getClosedAt());
+            assertEquals(snapshot.getClosedAt(), snapshot.getSourceWindowEnd());
+            assertEquals(120, snapshot.getLookbackBars());
+            assertEquals(120, snapshot.getSourceRevisions().size());
+            assertEquals(122L, snapshot.getSourceRevisions().getFirst());
+            assertEquals(new BigDecimal("88.12345679"), snapshot.getVol());
+            assertTrue(snapshot.getRsi().compareTo(new BigDecimal("50")) > 0);
+            assertTrue(snapshot.getMacd().signum() > 0);
+            assertNotNull(snapshot.getMacdRatio());
+            assertNotNull(snapshot.getRealizedVolatility20());
+            assertEquals("UP", snapshot.getTrend());
+            assertEquals(TechnicalFeatureSnapshotFactory.MODEL_FEATURE_SPEC_DIGEST, snapshot.getFeatureSpecDigest());
+            assertEquals(64, snapshot.getFeatureSetHash().length());
         }
-
-        List<KlineData> ordered = window.toKlines();
-        assertEquals(30, ordered.size());
-        assertEquals(LocalDateTime.of(2026, 4, 16, 10, 5), ordered.get(0).getOpenTime());
-        assertEquals(LocalDateTime.of(2026, 4, 16, 10, 34), ordered.get(29).getOpenTime());
     }
 
     @Test
-    void parseTimeframesShouldFallbackAndDeduplicate() {
+    void aGapDoesNotBecomeContinuousUntil120NewConsecutiveCandlesExist() throws Exception {
+        try (var harness = harness(40, READY)) {
+            harness.open();
+            for (int index = 0; index < 140; index++) {
+                if (index != 20) send(harness, bar(index));
+            }
+            assertTrue(harness.extractOutputValues().isEmpty());
+            send(harness, bar(140));
+            assertEquals(1, harness.extractOutputValues().size());
+            assertEquals(START.plusMinutes(21), harness.extractOutputValues().getFirst().getSourceWindowStart());
+        }
+    }
+
+    @Test
+    void olderRevisionsAndNewWriteTimesCannotUndoAConfirmedCorrection() throws Exception {
+        try (var harness = harness(40, READY)) {
+            harness.open();
+            for (int index = 0; index < 120; index++) send(harness, bar(index));
+            KlineData corrected = bar(0).toBuilder().sourceVersion(500L)
+                    .open(new BigDecimal("101")).high(new BigDecimal("102")).low(new BigDecimal("100"))
+                    .close(new BigDecimal("101")).insertTime(START.minusDays(1)).build();
+            send(harness, corrected);
+            assertEquals(2, harness.extractOutputValues().size());
+            assertEquals(500L, harness.extractOutputValues().getLast().getSourceRevisions().getLast());
+            send(harness, bar(0).toBuilder().insertTime(START.plusYears(1)).build());
+            send(harness, corrected.toBuilder().insertTime(START.plusYears(2)).build());
+            assertEquals(2, harness.extractOutputValues().size());
+        }
+    }
+
+    @Test
+    void missingNegativeAndUnversionedValuesAreRejectedButMeasuredZeroIsPublished() throws Exception {
+        try (var harness = harness(120, READY)) {
+            harness.open();
+            for (int index = 0; index < 119; index++) send(harness, bar(index));
+            assertThrows(IllegalArgumentException.class, () -> send(harness, bar(119).toBuilder().volume(null).build()));
+            assertThrows(IllegalArgumentException.class, () -> send(harness, bar(119).toBuilder().volume(BigDecimal.ONE.negate()).build()));
+            assertThrows(IllegalArgumentException.class, () -> send(harness, bar(119).toBuilder().sourceVersion(null).build()));
+            assertTrue(harness.extractOutputValues().isEmpty());
+            send(harness, bar(119).toBuilder().volume(BigDecimal.ZERO).build());
+            assertEquals(0, harness.extractOutputValues().getFirst().getVol().signum());
+        }
+    }
+
+    @Test
+    void conflictingMeasurementsAtOneRevisionFailInsteadOfSelectingArrivalOrder() throws Exception {
+        try (var harness = harness(120, READY)) {
+            harness.open();
+            send(harness, bar(0));
+            assertThrows(IllegalStateException.class,
+                    () -> send(harness, bar(0).toBuilder().volume(new BigDecimal("99")).build()));
+            assertTrue(harness.extractOutputValues().isEmpty());
+        }
+    }
+
+    @Test
+    void notYetClosedInputDoesNotGetAFutureAvailabilityTimestamp() throws Exception {
+        Clock early = Clock.fixed(START.plusMinutes(120).minusSeconds(1).toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
+        try (var harness = harness(120, early)) {
+            harness.open();
+            for (int index = 0; index < 120; index++) send(harness, bar(index));
+            assertTrue(harness.extractOutputValues().isEmpty());
+        }
+    }
+
+    @Test
+    void checkpointRestoresRealKlineStateAndItsInputVersions() throws Exception {
+        org.apache.flink.runtime.checkpoint.OperatorSubtaskState snapshot;
+        try (var original = harness(40, READY)) {
+            original.open();
+            for (int index = 0; index < 70; index++) send(original, bar(index));
+            snapshot = original.snapshot(1L, 0L);
+        }
+        try (var restored = harness(40, READY)) {
+            restored.initializeState(snapshot);
+            restored.open();
+            for (int index = 70; index < 120; index++) send(restored, bar(index));
+            FeatureSnapshot result = restored.extractOutputValues().getFirst();
+            assertEquals(120, result.getLookbackBars());
+            assertEquals(1L, result.getSourceRevisions().getLast());
+            assertEquals(120L, result.getSourceRevisions().getFirst());
+        }
+    }
+
+    @Test
+    void configurationAndEventCoordinatesAreValidatedAtTheirProductionBoundaries() {
         assertEquals(Set.of("1m"), FeatureSnapshotJob.parseTimeframes(""));
         assertEquals(Set.of("1m", "5m"), FeatureSnapshotJob.parseTimeframes("1m, 5m,1m"));
+        assertThrows(IllegalArgumentException.class, () -> FeatureSnapshotJob.parseTimeframes("1m,invalid"));
+        assertThrows(IllegalArgumentException.class, () -> new FeatureSnapshotJob.FeatureSnapshotProcessFunction(0, "technical-1m"));
+        assertEquals("BTC-USDT|1m", FeatureSnapshotJob.snapshotKey(bar(0)));
+        assertEquals(START.plusSeconds(59).toInstant(ZoneOffset.UTC).toEpochMilli(), FeatureSnapshotJob.eventTimeMillis(bar(0)));
     }
 
-    @Test
-    void resolveFeatureVersionShouldMatchApiRegistryConvention() {
-        assertEquals("technical-1m", FeatureSnapshotJob.resolveFeatureVersion("technical-1m", "1m"));
-        assertEquals("technical-5m", FeatureSnapshotJob.resolveFeatureVersion("technical-1m", "5m"));
-        assertEquals("technical.5m", FeatureSnapshotJob.resolveFeatureVersion("technical", "5m"));
+    private static KeyedOneInputStreamOperatorTestHarness<String, KlineData, FeatureSnapshot> harness(
+            int lookback, Clock clock) throws Exception {
+        return new KeyedOneInputStreamOperatorTestHarness<>(new KeyedProcessOperator<>(
+                new FeatureSnapshotJob.FeatureSnapshotProcessFunction(lookback, "technical-1m", clock)),
+                FeatureSnapshotJob::snapshotKey, Types.STRING);
     }
 
-    private List<KlineData> risingKlines(int count) {
-        List<KlineData> klines = new ArrayList<>();
-        LocalDateTime start = LocalDateTime.of(2026, 4, 16, 10, 0);
-        for (int i = 0; i < count; i++) {
-            BigDecimal close = new BigDecimal(100 + i);
-            klines.add(KlineData.builder()
-                    .symbol("BTCUSDT")
-                    .interval("1m")
-                    .openTime(start.plusMinutes(i))
-                    .closeTime(start.plusMinutes(i).plusSeconds(59))
-                    .open(close)
-                    .high(close.add(BigDecimal.ONE))
-                    .low(close.subtract(BigDecimal.ONE))
-                    .close(close)
-                    .volume(new BigDecimal("88.123456789"))
-                    .quoteVolume(new BigDecimal("1000.00"))
-                    .trades(10)
-                    .build());
-        }
-        return klines;
+    private static void send(KeyedOneInputStreamOperatorTestHarness<String, KlineData, FeatureSnapshot> harness,
+            KlineData bar) throws Exception {
+        harness.processElement(new StreamRecord<>(bar, FeatureSnapshotJob.eventTimeMillis(bar)));
+    }
+
+    private static KlineData bar(int index) {
+        BigDecimal close = BigDecimal.valueOf(100L + index);
+        return KlineData.builder().symbol("BTC-USDT").interval("1m").sourceVersion((long) index + 1)
+                .openTime(START.plusMinutes(index)).closeTime(START.plusMinutes(index + 1).minusSeconds(1))
+                .open(close).high(close.add(BigDecimal.ONE)).low(close.subtract(BigDecimal.ONE)).close(close)
+                .volume(new BigDecimal("88.123456789")).quoteVolume(new BigDecimal("1000")).trades(10).build();
     }
 }

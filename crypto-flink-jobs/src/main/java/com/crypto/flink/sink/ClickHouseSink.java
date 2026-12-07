@@ -2,6 +2,8 @@ package com.crypto.flink.sink;
 
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.lineage.CanonicalKlineContract;
+import com.crypto.common.lineage.MarketDataJdbc;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -11,7 +13,6 @@ import redis.clients.jedis.JedisPool;
 import redis.clients.jedis.JedisPoolConfig;
 
 import java.io.IOException;
-import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -55,12 +56,6 @@ public class ClickHouseSink implements Sink<KlineData> {
 
     static final class ClickHouseSinkWriter extends AbstractClickHouseSinkWriter<KlineData> {
 
-        private static final BigDecimal MAX_VOLUME = new BigDecimal("99999999999999999999");
-        private static final BigDecimal MAX_PRICE = new BigDecimal("9999999999.99999999");
-        private static final BigDecimal MAX_QUOTE_VOLUME = new BigDecimal("9999999999999999999999");
-        private static final String INSERT_SQL = "INSERT INTO kline_data "
-                + "(symbol, interval, open_time, close_time, open, high, low, close, volume, quote_volume, trades) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
         private final int subtaskIndex;
         private final String perInstanceRpsKey;
@@ -85,16 +80,13 @@ public class ClickHouseSink implements Sink<KlineData> {
 
         @Override
         public void write(KlineData kline, Context context) throws IOException, InterruptedException {
-            if (kline == null || !kline.isValid()) {
-                log.warn("Invalid kline skipped by ClickHouse sink (subtask={})", subtaskIndex);
-                return;
-            }
+            CanonicalKlineContract.require(kline);
             super.write(kline, context);
         }
 
         @Override
         protected String getInsertSql() {
-            return INSERT_SQL;
+            return MarketDataJdbc.LEGACY_KLINE_INSERT;
         }
 
         @Override
@@ -104,17 +96,7 @@ public class ClickHouseSink implements Sink<KlineData> {
 
         @Override
         protected void bindRow(PreparedStatement statement, KlineData kline) throws SQLException {
-            statement.setString(1, kline.getSymbol());
-            statement.setString(2, kline.getInterval());
-            statement.setTimestamp(3, toTimestamp(kline.getOpenTime()));
-            statement.setTimestamp(4, toTimestamp(kline.getCloseTime()));
-            statement.setBigDecimal(5, safeDecimal(kline.getOpen(), MAX_PRICE));
-            statement.setBigDecimal(6, safeDecimal(kline.getHigh(), MAX_PRICE));
-            statement.setBigDecimal(7, safeDecimal(kline.getLow(), MAX_PRICE));
-            statement.setBigDecimal(8, safeDecimal(kline.getClose(), MAX_PRICE));
-            statement.setBigDecimal(9, safeDecimal(kline.getVolume(), MAX_VOLUME));
-            statement.setBigDecimal(10, safeDecimal(kline.getQuoteVolume(), MAX_QUOTE_VOLUME));
-            statement.setInt(11, kline.getTrades() == null ? 0 : kline.getTrades());
+            MarketDataJdbc.bindLegacy(statement, kline);
         }
 
         @Override
@@ -155,20 +137,6 @@ public class ClickHouseSink implements Sink<KlineData> {
             if (sinkFailure != null) {
                 throw sinkFailure;
             }
-        }
-
-        static BigDecimal safeDecimal(BigDecimal value, BigDecimal max) {
-            if (value == null) {
-                return BigDecimal.ZERO;
-            }
-            BigDecimal plain = new BigDecimal(value.toPlainString());
-            if (plain.compareTo(max) > 0) {
-                return max;
-            }
-            if (plain.compareTo(max.negate()) < 0) {
-                return max.negate();
-            }
-            return plain;
         }
 
         private static JedisPool createMonitoringPool(String redisHost, int redisPort) {

@@ -114,9 +114,9 @@ public class StorageGovernanceScheduler {
                 log.debug("Storage risk still WARN: dockerWslUsedBytes={}, usageRate={}", usedBytes, usageRate);
             }
         } else if ("UNKNOWN".equalsIgnoreCase(level)) {
-            // UNKNOWN 多为环境性（审计不可读），降 DEBUG；首次进入 INFO 提示一次
+            // 首次进入 UNKNOWN 时记录缺测原因，持续 UNKNOWN 降为 DEBUG。
             if (changed) {
-                log.info("Storage risk UNKNOWN (audit unavailable): reason={}, dockerWslUsedBytes={}", reason, usedBytes);
+                log.info("Storage risk UNKNOWN: reason={}, dockerWslUsedBytes={}", reason, usedBytes);
             } else {
                 log.debug("Storage risk still UNKNOWN: reason={}", reason);
             }

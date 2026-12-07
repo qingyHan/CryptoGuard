@@ -1,16 +1,14 @@
 package com.crypto.api.service;
 
 import com.crypto.api.repository.StorageStatsRepository;
-import com.crypto.api.service.support.RedisScanSupport;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
-import com.crypto.common.constants.RedisKeys;
+import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,11 +62,11 @@ public class DataFlowMonitorService {
     }
 
     /**
-     * 获取Kafka消费统计
+     * 获取 Kafka 原始成交生产观测和消费积压。
      * <p>
      * 获取Kafka消息消费的统计信息，包括消息接收数量、每秒消息数、消费延迟等。
      * <p>
-     * 数据来源：从Redis缓存获取，由Kafka消费者定期更新。
+     * 消息数量和速率来自原始成交生产确认，消费积压来自 broker 位移。
      * <p>
      * 示例请求：{@code GET /api/monitor/kafka/stats}
      *
@@ -76,69 +74,55 @@ public class DataFlowMonitorService {
      */
     public Map<String, Object> getKafkaStats() {
         Map<String, Object> stats = new HashMap<>();
+        stats.put("observationScope", KafkaTopicMonitorService.RAW_TRADE_PRODUCER_ACKS);
+        stats.put("messageTimeStatus", "UNKNOWN");
 
         try {
-            // 从Redis获取Kafka统计信息
-            Object messagesReceived = redisTemplate.opsForValue().get(RedisKeys.KAFKA_MESSAGES_RECEIVED);
-            Object messagesPerSecond = redisTemplate.opsForValue().get(RedisKeys.KAFKA_MESSAGES_PER_SECOND);
-            Object lastMessageTime = redisTemplate.opsForValue().get(RedisKeys.KAFKA_LAST_MESSAGE_TIME);
-            // 积压按 broker 位移计算（N-12）；此前读取的 Redis 键没有写入方，恒为 0。
             KafkaConsumerLagService.LagSnapshot lagSnapshot = kafkaConsumerLagService.current();
-
-            // 转换数据类型（处理Redis返回的Object类型）
-            long received = messagesReceived != null
-                    ? (messagesReceived instanceof Number ? ((Number) messagesReceived).longValue()
-                            : Long.parseLong(messagesReceived.toString()))
-                    : 0L;
-            double mps = messagesPerSecond != null
-                    ? (messagesPerSecond instanceof Number ? ((Number) messagesPerSecond).doubleValue()
-                            : Double.parseDouble(messagesPerSecond.toString()))
-                    : 0.0;
-            long lastMessageTs = MonitoringUtils.toLong(lastMessageTime);
-            long observedAt = System.currentTimeMillis();
-            // 缺失或未来时间不能用读取时间代替，否则旧计数会被误判为新消息。
-            boolean validMessageTime = received > 0 && lastMessageTs > 0L && lastMessageTs <= observedAt;
-            Long lastMessageAgeMs = validMessageTime ? observedAt - lastMessageTs : null;
-            boolean stale = received > 0 && lastMessageAgeMs != null
-                    && lastMessageAgeMs > KAFKA_MESSAGE_STALE_THRESHOLD_MS;
-            KafkaTopicMonitorService.TopicHealthSnapshot topicHealth = kafkaTopicMonitorService.evaluate();
-
-            stats.put("messagesReceived", received);
-            stats.put("messagesPerSecond", mps);
-            stats.put("lastMessageTime", validMessageTime ? lastMessageTs : null);
-            stats.put("lastMessageAgeMs", lastMessageAgeMs);
-            stats.put("messageTimeStatus", validMessageTime ? "OBSERVED" : "UNKNOWN");
             stats.put("consumerLag", lagSnapshot.totalLag());
             stats.put("lag", lagSnapshot.totalLag()); // 别名
             stats.put("consumerLagStatus", lagSnapshot.status());
             stats.put("consumerLagByGroup", lagSnapshot.byGroup());
+
+            KafkaTopicMonitorService.TopicHealthSnapshot topicHealth = kafkaTopicMonitorService.evaluate();
             stats.put("topicStats", topicHealth.topics());
             stats.put("requiredTopics", topicHealth.requiredTopics());
             stats.put("currentTradeSourceTopic", topicHealth.currentTradeSourceTopic());
             stats.put("topicGateStatus", topicHealth.status());
             stats.put("topicGateReasons", topicHealth.reasons());
-            if (received > 0) {
-                stats.put("status", stale || !validMessageTime ? "DEGRADED" : "RUNNING");
-                if (!validMessageTime) {
-                    stats.put("statusReason", "message-time-unavailable");
-                } else if (stale) {
-                    stats.put("statusReason", "stale-no-new-messages");
-                }
-            } else {
-                stats.put("status", "STARTING");
-            }
             stats.put("topics", List.copyOf(topicHealth.topics().keySet()));
+
+            KafkaTopicMonitorService.TopicSnapshot raw = topicHealth.topics().get(KafkaTopics.CRYPTO_TRADES);
+            if (raw != null && "ERROR".equals(raw.status())) {
+                stats.put("status", "ERROR");
+                stats.put("statusReason", "invalid-raw-topic-observation");
+                return stats;
+            }
+
+            boolean observed = raw != null && raw.lastMessageAgeMs() != null;
+            boolean stale = observed && ("STALE".equals(raw.status())
+                    || raw.lastMessageAgeMs() > KAFKA_MESSAGE_STALE_THRESHOLD_MS);
+            if (observed) {
+                stats.put("messagesReceived", raw.messagesReceived());
+                if (!stale && raw.messagesPerSecond() != null) {
+                    stats.put("messagesPerSecond", raw.messagesPerSecond());
+                }
+                stats.put("lastMessageTime", raw.lastMessageTime());
+                stats.put("lastMessageAgeMs", raw.lastMessageAgeMs());
+                stats.put("messageTimeStatus", "OBSERVED");
+            }
+
+            stats.put("status", observed ? (stale ? "DEGRADED" : "RUNNING") : "STARTING");
             if (!topicHealth.ready()) {
-                stats.put("status", received > 0 ? "DEGRADED" : "STARTING");
+                stats.put("status", observed ? "DEGRADED" : "STARTING");
                 stats.put("statusReason", String.join(",", topicHealth.reasons()));
+            } else if (stale) {
+                stats.put("statusReason", "stale-no-new-messages");
             }
 
         } catch (Exception e) {
             log.error("获取Kafka统计信息失败：{}", e.getMessage(), e);
             stats.put("status", "ERROR");
-            stats.put("messagesReceived", 0L);
-            stats.put("messagesPerSecond", 0.0);
-            stats.put("consumerLag", 0L);
             stats.put("error", "Kafka 统计获取失败");
         }
 
@@ -146,12 +130,37 @@ public class DataFlowMonitorService {
     }
 
     /**
-     * 获取Flink作业统计 — 委托给 {@link FlinkMonitorService}。
+     * 获取 Flink REST 作业统计和独立的 1 分钟 K 线输出观测。
      *
      * @return Flink作业统计信息
      */
     public Map<String, Object> getFlinkJobStats() {
-        return flinkMonitorService.getJobStats();
+        Map<String, Object> stats = new HashMap<>(flinkMonitorService.getJobStats());
+        stats.put("observationScope", KafkaTopicMonitorService.FLINK_KLINE_1M_OUTPUT_OBSERVATIONS);
+        stats.put("observationTopic", KafkaTopics.CRYPTO_KLINE);
+        KafkaTopicMonitorService.TopicSnapshot observation;
+        try {
+            observation = kafkaTopicMonitorService.getKlineOutputObservation();
+        } catch (RuntimeException failure) {
+            log.warn("读取 Flink K 线输出观测失败: {}", failure.getClass().getSimpleName());
+            stats.put("observationStatus", "UNAVAILABLE");
+            return stats;
+        }
+        String observationStatus = switch (observation.status()) {
+            case "RUNNING" -> "OBSERVED";
+            case "STALE" -> "STALE";
+            case "ERROR" -> "UNAVAILABLE";
+            default -> "UNOBSERVED";
+        };
+        stats.put("observationStatus", observationStatus);
+        if (observation.messagesReceived() != null) {
+            stats.put("recordsProcessed", observation.messagesReceived());
+            stats.put("lastMetricUpdate", observation.lastMessageTime());
+        }
+        if (observation.messagesPerSecond() != null) {
+            stats.put("recordsPerSecond", observation.messagesPerSecond());
+        }
+        return stats;
     }
 
     /**
@@ -159,7 +168,7 @@ public class DataFlowMonitorService {
      * <p>
      * 获取ClickHouse数据库的写入统计信息，包括写入记录数、每秒写入数、表大小等。
      * <p>
-     * 数据来源：从Redis缓存获取，由Flink作业定期更新。
+     * 数据来源：ClickHouse 活跃物理分片及指定写入表的插入时间。
      * <p>
      * 示例请求：{@code GET /api/monitor/clickhouse/stats}
      *
@@ -169,22 +178,14 @@ public class DataFlowMonitorService {
         Map<String, Object> stats = new HashMap<>();
 
         try {
-            // 从Redis获取ClickHouse统计
-            Object recordsWritten = redisTemplate.opsForValue().get(RedisKeys.CLICKHOUSE_RECORDS_WRITTEN);
-
             List<String> tables = StorageStatsRepository.monitoringTables();
 
             long totalBytes = 0L;
             long totalRows = 0L;
-            java.time.LocalDateTime lastWriteTs = null;
             List<Map<String, Object>> tableStats = storageStatsRepository.queryTableStorageStats(tables);
             for (Map<String, Object> row : tableStats) {
                 totalBytes += MonitoringUtils.toLong(row.get("bytes_on_disk"));
                 totalRows += MonitoringUtils.toLong(row.get("rows"));
-                java.time.LocalDateTime rowTime = MonitoringUtils.toLocalDateTime(row.get("last_write_time"));
-                if (rowTime != null && (lastWriteTs == null || rowTime.isAfter(lastWriteTs))) {
-                    lastWriteTs = rowTime;
-                }
             }
 
             long recentKlines = storageStatsRepository.countRowsLastSeconds("kline_data", "insert_time", 60);
@@ -195,15 +196,18 @@ public class DataFlowMonitorService {
             java.time.LocalDateTime lastKline = storageStatsRepository.queryMaxTime("kline_data", "insert_time");
             java.time.LocalDateTime lastTrade = storageStatsRepository.queryMaxTime("trade_details", "insert_time");
             java.time.LocalDateTime lastQuarantine = storageStatsRepository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at");
-            java.time.LocalDateTime lastWriteCandidate = MonitoringUtils.maxDateTime(lastWriteTs, lastKline, lastTrade, lastQuarantine);
+            // 分片合并也会修改 modification_time；它不能证明有新业务数据写入。
+            java.time.LocalDateTime lastWriteCandidate = MonitoringUtils.maxDateTime(lastKline, lastTrade, lastQuarantine);
 
-            long written = totalRows > 0 ? totalRows : MonitoringUtils.toLong(recordsWritten);
             Long lastWrite = lastWriteCandidate != null ? MonitoringUtils.toEpochMillis(lastWriteCandidate) : null;
             long now = System.currentTimeMillis();
 
-            stats.put("recordsWritten", written);
+            // 物理行数是当前占用量，真实零不能由另一时间与范围的 Redis 累计值覆盖。
+            stats.put("recordsWritten", totalRows);
+            stats.put("recordsScope", "active_physical_parts");
+            stats.put("writeObservationTables", List.of("kline_data", "trade_details", "ads_dq_event_quarantine"));
             stats.put("writesPerSecond", wps);
-            // 没有任何写入时间时为未知（null + UNKNOWN），不能以当前时间兜底（FR-06/FR-43）；
+            // 没有任何写入时间时为未知（null + UNKNOWN），不能以当前时间兜底；
             // 写入已超过 120 秒为 DEGRADED（写入停止），而不是 STARTING。
             stats.put("lastWriteTime", lastWrite);
             stats.put("tableSize", tableStats.isEmpty() ? null : MonitoringUtils.formatBytes(totalBytes));
@@ -213,7 +217,7 @@ public class DataFlowMonitorService {
             stats.put("tables", tables);
 
         } catch (Exception e) {
-            log.error("获取ClickHouse统计信息失败：{}", e.getMessage(), e);
+            log.warn("获取 ClickHouse 统计失败: type={}", e.getClass().getSimpleName());
             stats.put("status", "ERROR");
             stats.put("error", "ClickHouse 统计获取失败");
         }
@@ -236,7 +240,7 @@ public class DataFlowMonitorService {
         Map<String, Object> stats = new HashMap<>();
 
         try {
-            // 直接读取 Redis INFO 与 DBSIZE（N-12）；此前读取的 monitor:redis:* 键没有任何写入方。
+            // 直接读取 Redis INFO 与 DBSIZE；此前读取的 monitor:redis:* 键没有任何写入方。
             java.util.Properties info = redisTemplate.execute(
                     (RedisCallback<java.util.Properties>) connection -> connection.serverCommands().info());
             Long dbSize = redisTemplate.execute((RedisCallback<Long>) connection -> connection.serverCommands().dbSize());
@@ -248,13 +252,13 @@ public class DataFlowMonitorService {
             stats.put("cacheMisses", misses);
             stats.put("keysCount", dbSize);
             stats.put("memoryUsed", info == null ? null : info.getProperty("used_memory_human"));
-            stats.put("status", "RUNNING");
+            stats.put("status", info == null || dbSize == null ? "UNKNOWN" : "RUNNING");
             stats.put("hitRate", hits == null || misses == null || hits + misses == 0
                     ? null
                     : String.format("%.2f%%", (double) hits / (hits + misses) * 100));
 
         } catch (Exception e) {
-            log.error("获取Redis统计信息失败：{}", e.getMessage(), e);
+            log.warn("获取 Redis 统计失败: type={}", e.getClass().getSimpleName());
             stats.put("status", "ERROR");
             stats.put("error", "Redis 统计获取失败");
         }
@@ -303,15 +307,17 @@ public class DataFlowMonitorService {
             String kafkaStatus = (String) kafkaStats.getOrDefault("status", "STARTING");
             String flinkStatus = (String) flinkStats.getOrDefault("status", "STARTING");
             String clickhouseStatus = (String) clickhouseStats.getOrDefault("status", "STARTING");
+            String redisStatus = (String) redisStats.getOrDefault("status", "UNKNOWN");
             String schedulerStatus = schedulerStats.status();
 
             if ("ERROR".equals(kafkaStatus) || "ERROR".equals(flinkStatus) || "ERROR".equals(clickhouseStatus)
                     || "FAILED".equals(flinkStatus)
-                    || "ERROR".equals(schedulerStatus)) {
+                    || "ERROR".equals(redisStatus) || "ERROR".equals(schedulerStatus)) {
                 overview.put("status", "ERROR");
             } else if ("RUNNING".equals(kafkaStatus)
                     && "RUNNING".equals(flinkStatus)
                     && "RUNNING".equals(clickhouseStatus)
+                    && "RUNNING".equals(redisStatus)
                     && ("RUNNING".equals(schedulerStatus) || "LOCAL".equals(schedulerStatus))) {
                 overview.put("status", "HEALTHY");
             } else if ("DEGRADED".equals(kafkaStatus)
@@ -319,7 +325,7 @@ public class DataFlowMonitorService {
                     || "DEGRADED".equals(flinkStatus)
                     || "DISCONNECTED".equals(flinkStatus)
                     || "STOPPED".equals(flinkStatus)
-                    || "DEGRADED".equals(schedulerStatus)) {
+                    || "DEGRADED".equals(redisStatus) || "DEGRADED".equals(schedulerStatus)) {
                 overview.put("status", "DEGRADED");
             } else {
                 overview.put("status", "STARTING");
@@ -344,124 +350,16 @@ public class DataFlowMonitorService {
     /**
      * 获取实时吞吐量数据
      * <p>
-     * 获取最近60秒的吞吐量历史数据，用于前端绘制实时吞吐量图表。
+     * 获取最近 60 个已结束的秒中的 Flink 1 分钟 K 线输出观测。
      * <p>
-     * 数据来源：聚合 Redis 中每个 Flink subtask 的秒级分桶，避免多并行实例互相覆盖。
+     * 只返回实际写入生产侧观测的计数。
      * <p>
      * 示例请求：{@code GET /api/monitor/throughput}
      *
      * @return 吞吐量数据Map，包含历史数据数组和当前值
      */
     public Map<String, Object> getThroughputData() {
-        Map<String, Object> data = new HashMap<>();
-
-        try {
-            long now = System.currentTimeMillis();
-            long nowSecond = now / 1000L;
-            long firstSecond = nowSecond - 59L;
-            Map<Long, Double> totalsBySecond = new HashMap<>();
-            Map<String, String> buckets = RedisScanSupport.scanValues(
-                    redisTemplate,
-                    RedisKeys.THROUGHPUT_SUBTASK_PREFIX + "*:*",
-                    10_000);
-            for (Map.Entry<String, String> entry : buckets.entrySet()) {
-                String key = entry.getKey();
-                int separator = key.lastIndexOf(':');
-                if (separator < 0 || separator == key.length() - 1) {
-                    continue;
-                }
-                try {
-                    long epochSecond = Long.parseLong(key.substring(separator + 1));
-                    if (epochSecond >= firstSecond && epochSecond <= nowSecond) {
-                        totalsBySecond.merge(
-                                epochSecond,
-                                MonitoringUtils.toDouble(entry.getValue()),
-                                Double::sum);
-                    }
-                } catch (NumberFormatException ignored) {
-                    // latest、last_update 等非历史分桶不参与秒级聚合。
-                }
-            }
-
-            for (int i = 59; i >= 0; i--) {
-                totalsBySecond.putIfAbsent(nowSecond - i, 0.0d);
-            }
-
-            List<Map<String, Object>> throughputHistory = new ArrayList<>(60);
-            for (long second = firstSecond; second <= nowSecond; second++) {
-                Map<String, Object> point = new HashMap<>();
-                point.put("timestamp", second * 1000L);
-                point.put("value", totalsBySecond.getOrDefault(second, 0.0d));
-                throughputHistory.add(point);
-            }
-
-            data.put("history", throughputHistory);
-            data.put("current", totalsBySecond.getOrDefault(nowSecond, 0.0d));
-            data.put("metricBucketCount", buckets.size());
-
-        } catch (Exception e) {
-            log.error("获取吞吐量数据失败：{}", e.getMessage(), e);
-            data.put("error", "吞吐量数据获取失败");
-        }
-
-        return data;
-    }
-
-    /**
-     * 更新监控统计
-     * <p>
-     * 由Flink作业或其他组件调用，用于更新各组件的监控统计数据到Redis。
-     * <p>
-     * 请求体格式：
-     * <pre>
-     * {
-     *   "component": "kafka|flink|clickhouse|redis",
-     *   "metrics": {
-     *     "key1": "value1",
-     *     "key2": "value2"
-     *   }
-     * }
-     * </pre>
-     * <p>
-     * 示例请求：{@code POST /api/monitor/update}
-     *
-     * @param stats 监控统计数据，包含组件名称和指标Map
-     * @return 更新结果，包含是否成功和消息
-     */
-    public Map<String, Object> updateMonitorStats(Map<String, Object> stats) {
-        Map<String, Object> result = new HashMap<>();
-
-        try {
-            // 更新各组件统计数据到Redis（设置5分钟过期时间）
-            String component = (String) stats.get("component");
-            Object rawMetrics = stats.get("metrics");
-
-            if (component != null && rawMetrics instanceof Map<?, ?> metrics) {
-                for (Map.Entry<?, ?> entry : metrics.entrySet()) {
-                    if (entry.getKey() == null) {
-                        continue;
-                    }
-                    String key = "monitor:" + component + ":" + entry.getKey();
-                    Object val = entry.getValue();
-                    if (val != null) {
-                        redisTemplate.opsForValue().set(key, String.valueOf(val), 5, TimeUnit.MINUTES);
-                    }
-                }
-
-                result.put("success", true);
-                result.put("message", "监控统计信息更新成功");
-            } else {
-                result.put("success", false);
-                result.put("message", "统计信息格式无效");
-            }
-
-        } catch (Exception e) {
-            log.error("更新监控统计信息失败：{}", e.getMessage(), e);
-            result.put("success", false);
-            result.put("error", "监控统计信息更新失败");
-        }
-
-        return result;
+        return kafkaTopicMonitorService.getKlineOutputHistory();
     }
 
     /**

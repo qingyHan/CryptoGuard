@@ -5,7 +5,12 @@ import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning'
 import { useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useState, type ReactNode } from 'react'
 
-import { analysisQueries, MAX_CORRELATION_SYMBOLS, SIGNAL_TIMEFRAMES } from '@/domains/analysis'
+import {
+  analysisQueries,
+  DEFAULT_SIGNAL_TIMEFRAME,
+  MAX_CORRELATION_SYMBOLS,
+  SIGNAL_TIMEFRAMES,
+} from '@/domains/analysis'
 import { CopilotLaunchButton } from '@/domains/cognition'
 import { COINS, marketQueries } from '@/domains/market'
 import { monitorQueries, type HealthTone } from '@/domains/monitor'
@@ -27,9 +32,6 @@ const QualitySection = lazy(() => import('./QualitySection').then((module) => ({
 const AttributionSection = lazy(() =>
   import('./AttributionSection').then((module) => ({ default: module.AttributionSection })),
 )
-
-/** The timeframes the backend's model and confluence serve; the first is the default. */
-const ANALYSIS_TIMEFRAMES = SIGNAL_TIMEFRAMES
 
 /** What the address says, as text; the page reads and checks it. */
 export interface AnalysisAddress {
@@ -151,7 +153,7 @@ const current = <T,>(read: { data: T | undefined; isError: boolean }): T | undef
  */
 export function AnalysisPage({ platform, address, onAddress }: AnalysisPageProps): React.JSX.Element {
   const symbol = pairsOf(address.symbol)[0] ?? 'BTC-USDT'
-  const timeframe = ANALYSIS_TIMEFRAMES.find((each) => each === address.tf) ?? '1m'
+  const timeframe = SIGNAL_TIMEFRAMES.find((each) => each === address.tf) ?? DEFAULT_SIGNAL_TIMEFRAME
   const watchlist = useQuery(marketQueries.watchlist(platform))
   const profile = useQuery(sessionQueries.me(platform))
   const operator = hasAnyRole(profile.data?.roles ?? [], ['ROLE_ADMIN', 'ROLE_OPS'])
@@ -211,7 +213,7 @@ export function AnalysisPage({ platform, address, onAddress }: AnalysisPageProps
               label="分析周期"
               name="analysis-timeframe"
               value={timeframe}
-              options={ANALYSIS_TIMEFRAMES.map((each) => ({ value: each, label: each }))}
+              options={SIGNAL_TIMEFRAMES.map((each) => ({ value: each, label: each }))}
               onChange={(value) => {
                 set({ tf: value })
               }}
@@ -230,7 +232,14 @@ export function AnalysisPage({ platform, address, onAddress }: AnalysisPageProps
       />
       <ConclusionBand criteria={criteria} />
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <ReadPanel id="analysis-risk" title="实时风控决策" primary read={risk} subject="风控决策">
+        <ReadPanel
+          id="analysis-risk"
+          title="实时风控决策"
+          primary
+          read={risk}
+          shouldKeepStaleData={false}
+          subject="风控决策"
+        >
           {(data) => <RiskDecisionView risk={data} />}
         </ReadPanel>
         <ReadPanel

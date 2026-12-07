@@ -1,14 +1,23 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.dto.HistoricalOutcomeStatistics;
 import com.crypto.api.dto.ModelDecisionRecord;
-import com.crypto.api.dto.FeatureSnapshotRecord;
 import com.crypto.api.dto.ModelDriftRecord;
-import com.crypto.api.dto.ModelSignalRecord;
 import com.crypto.api.dto.ModelSignalOutcomeRecord;
+import com.crypto.api.dto.ModelSignalRecord;
+import com.crypto.api.exception.ClickHouseQueryException;
+import com.crypto.api.support.JdbcTimes;
+import com.crypto.common.analytics.TechnicalFeatureSnapshot;
+import com.crypto.common.analytics.TechnicalFeatureSnapshotFactory;
+import com.crypto.common.constants.MarketDataTables;
+import com.crypto.common.lineage.MarketDataJdbc;
 import com.crypto.common.utils.DateTimeUtil;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Repository;
@@ -22,9 +31,12 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 特征快照与模型信号/漂移 Repository
@@ -39,12 +51,118 @@ public class FeatureModelRepository {
 
     private static final DateTimeFormatter CLICKHOUSE_DATETIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter CLICKHOUSE_DATETIME64_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
+    private static final DateTimeFormatter MODEL_OBSERVATION_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS");
+    private static final int DECISION_RECOVERY_BATCH_SIZE = 100;
+    private static final String INSERT_DECISION_PUBLICATION = """
+            INSERT INTO ads_model_decision_publication (std_symbol, decision_id, decision_ts, acknowledged_at)
+            SETTINGS async_insert = 0
+            SELECT std_symbol, decision_id, ts, now64(6, 'UTC')
+            FROM ads_model_signal_1m FINAL
+            WHERE active_path = 1 AND publication_required = 1 AND decision_id != ''
+            """;
     private static final Pattern SAFE_SYMBOL_PATTERN = Pattern.compile("^[A-Za-z0-9._\\-:]{1,40}$");
     private static final Pattern SAFE_MODEL_PATTERN = Pattern.compile("^[A-Za-z0-9._\\-:]{1,64}$");
     private static final Pattern SAFE_TIMEFRAME_PATTERN = Pattern.compile("^(1m|5m|15m|1h)$");
 
     public FeatureModelRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+    }
+
+    /** 查询事件时点已确认发布的特征；空结果与存储失败保持不同结果。 */
+    public Map<String, Object> queryFeatureSnapshotAt(String symbol, LocalDateTime observedAt) {
+        String sql = "SELECT std_symbol AS symbol, timeframe, ts, rsi, macd, vol, macd_ratio, "
+                + "realized_volatility_20, trend, feature_version, source_window_start, source_window_end, "
+                + "lookback_bars, feature_set_hash, closed_at, available_at, feature_spec_digest, fact_id "
+                + "FROM " + MarketDataTables.FEATURE_AS_OF + "(observed_at = toDateTime64(?, 3, 'UTC')) "
+                + "WHERE std_symbol = ? "
+                + "ORDER BY ts DESC, updated_at DESC, timeframe, feature_version DESC LIMIT 1";
+        List<Map<String, Object>> rows = clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            for (String field : List.of("symbol", "timeframe", "trend", "feature_version", "feature_set_hash",
+                    "feature_spec_digest", "fact_id")) {
+                row.put(field, rs.getString(field));
+            }
+            for (String field : List.of("rsi", "macd", "vol", "macd_ratio", "realized_volatility_20")) {
+                row.put(field, rs.getBigDecimal(field));
+            }
+            for (String field : List.of("ts", "source_window_start", "source_window_end", "closed_at", "available_at")) {
+                row.put(field, JdbcTimes.utcDateTime(rs, field));
+            }
+            row.put("lookback_bars", rs.getObject("lookback_bars"));
+            return row;
+        }, observedAt.truncatedTo(ChronoUnit.MILLIS).format(CLICKHOUSE_DATETIME64_FORMATTER), symbol);
+        return rows.isEmpty() ? Map.of() : rows.getFirst();
+    }
+
+    /** 先按事件时点筛选已确认的决策，再按实际决策时间选取。 */
+    public Map<String, Object> queryModelPredictionAt(String symbol, LocalDateTime observedAt) {
+        String sql = "SELECT model_name, signal, score, gate_status, gate_action, recommendation_status, "
+                + "model_version, feature_version, decided_at AS ts, timeframe "
+                + "FROM ads_model_active_decision WHERE std_symbol = ? "
+                + "AND decided_at <= toDateTime64(?, 6, 'UTC') "
+                + "AND decision_id IN (SELECT decision_id FROM ads_model_decision_publication "
+                + "WHERE std_symbol = ? AND acknowledged_at <= toDateTime64(?, 6, 'UTC')) "
+                + "ORDER BY decided_at DESC, decision_id DESC LIMIT 1";
+        String cutoff = observedAt.format(MODEL_OBSERVATION_FORMATTER);
+        List<Map<String, Object>> rows = clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("symbol", symbol);
+            for (String field : List.of("model_name", "signal", "gate_status", "gate_action",
+                    "recommendation_status", "model_version", "feature_version", "timeframe")) {
+                row.put(field, rs.getString(field));
+            }
+            row.put("score", rs.getBigDecimal("score"));
+            row.put("ts", JdbcTimes.utcDateTime(rs, "ts"));
+            return row;
+        }, symbol, cutoff, symbol, cutoff);
+        return rows.isEmpty() ? Map.of() : rows.getFirst();
+    }
+
+    /**
+     * 同一交易对、方向和期限内的已回标样本；仅实测零样本为空，坏聚合不改成合法统计。
+     * 统计集合包含所有非空模型/特征版本，不声称它代表当前单一模型的表现。
+     */
+    public Optional<HistoricalOutcomeStatistics> queryHistoricalOutcomeStatistics(
+            String symbol, String signal, int horizonMinutes) {
+        String sql = "SELECT count() AS sample_count, countIf(outcome = 'HIT') AS hit_count, "
+                + "avg(aligned_return_bps) AS avg_aligned_return_bps "
+                + "FROM ads_signal_outcome_eval_1m FINAL "
+                + "WHERE std_symbol = ? AND timeframe = '1m' AND horizon_minutes = ? AND signal = ? "
+                + "AND model_version != '' AND feature_version != ''";
+        List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, horizonMinutes, signal);
+        if (rows.size() != 1) {
+            throw new DataRetrievalFailureException("Historical outcome aggregate must contain one row");
+        }
+        Map<String, Object> row = rows.getFirst();
+        long samples = outcomeCount(row.get("sample_count"));
+        long hits = outcomeCount(row.get("hit_count"));
+        if (samples < 0 || hits < 0 || hits > samples) {
+            throw new DataRetrievalFailureException("Historical outcome counts are inconsistent");
+        }
+        // ClickHouse 的空集合 avg 可为 NaN，只有确认样本为零时才将其判为 EMPTY。
+        if (samples == 0) {
+            return Optional.empty();
+        }
+        Object average = row.get("avg_aligned_return_bps");
+        if (!(average instanceof Number number) || !Double.isFinite(number.doubleValue())) {
+            throw new DataRetrievalFailureException("Historical outcome average is missing or non-finite");
+        }
+        return Optional.of(new HistoricalOutcomeStatistics(
+                horizonMinutes, samples, (double) hits / samples, number.doubleValue() / 10_000d));
+    }
+
+    private static long outcomeCount(Object value) {
+        if (!(value instanceof Number number)) {
+            throw new DataRetrievalFailureException("Historical outcome count is missing or non-numeric");
+        }
+        try {
+            return new BigDecimal(number.toString()).longValueExact();
+        } catch (ArithmeticException | NumberFormatException invalid) {
+            throw new DataRetrievalFailureException("Historical outcome count is not a supported integer", invalid);
+        }
     }
 
     /**
@@ -68,8 +186,8 @@ public class FeatureModelRepository {
         String placeholders = String.join(",", Collections.nCopies(safeSymbols.size(), "?"));
         StringBuilder sql = new StringBuilder("SELECT std_symbol, timeframe, rsi, macd, vol, macd_ratio, " +
                 "realized_volatility_20, trend, feature_version, feature_spec_digest, source_window_start, " +
-                "source_window_end, lookback_bars, feature_set_hash, closed_at, available_at, ts AS latest_ts " +
-                "FROM ads_feature_snapshot_1m FINAL " +
+                "source_window_end, lookback_bars, feature_set_hash, fact_id, closed_at, available_at, ts AS latest_ts " +
+                "FROM " + MarketDataTables.FEATURE_CURRENT + " " +
                 "WHERE std_symbol IN (" + placeholders + ") ");
         List<Object> params = new ArrayList<>(safeSymbols);
         if (timeframe != null && !timeframe.isBlank()) {
@@ -82,7 +200,7 @@ public class FeatureModelRepository {
             return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
         } catch (Exception e) {
             log.warn("查询特征快照失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryLatestFeatureSnapshots", e);
         }
     }
 
@@ -116,106 +234,50 @@ public class FeatureModelRepository {
         int safeLimit = Math.max(1, Math.min(limit, 100_000));
         String sql = "SELECT std_symbol, timeframe, ts, rsi, macd, vol, macd_ratio, realized_volatility_20, " +
                 "trend, feature_version, source_window_start, source_window_end, lookback_bars, " +
-                "feature_set_hash, closed_at, available_at, feature_spec_digest " +
-                "FROM ads_feature_snapshot_1m FINAL " +
-                "WHERE ts >= toDateTime(?) " +
-                "AND ts < toDateTime(?) " +
+                "feature_set_hash, fact_id, closed_at, available_at, feature_spec_digest " +
+                "FROM " + MarketDataTables.FEATURE_CURRENT + " " +
+                "WHERE ts >= toDateTime64(?, 9, 'UTC') " +
+                "AND ts < toDateTime64(?, 9, 'UTC') " +
                 "AND timeframe = ? " +
                 "AND std_symbol IN (" + placeholders + ") " +
                 "ORDER BY std_symbol, timeframe, ts, feature_version " +
                 "LIMIT " + safeLimit;
         List<Object> params = new ArrayList<>();
-        params.add(toClickHouseDateTime(start));
-        params.add(toClickHouseDateTime(end));
+        params.add(JdbcTimes.clickHouseDateTime64(start));
+        params.add(JdbcTimes.clickHouseDateTime64(end));
         params.add(safeTimeframe);
         params.addAll(safeSymbols);
         try {
             return clickHouseJdbcTemplate.queryForList(sql, params.toArray());
         } catch (Exception e) {
             log.warn("查询特征快照区间失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryFeatureSnapshots", e);
         }
     }
 
-    /**
-     * 写入特征快照
-     */
-    public void insertFeatureSnapshots(List<FeatureSnapshotRecord> records) {
-        if (records == null || records.isEmpty()) {
-            return;
-        }
-        String sql = "INSERT INTO ads_feature_snapshot_1m " +
-                "(std_symbol, timeframe, ts, rsi, macd, vol, macd_ratio, realized_volatility_20, trend, " +
-                "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash, " +
-                "closed_at, available_at, feature_spec_digest) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-        clickHouseJdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
-            @Override
-            public void setValues(@NonNull PreparedStatement ps, int i) throws SQLException {
-                FeatureSnapshotRecord record = records.get(i);
-                ps.setString(1, record.stdSymbol());
-                ps.setString(2, record.timeframe() == null ? "1m" : record.timeframe());
-                ps.setObject(3, record.ts());
-                ps.setBigDecimal(4, record.rsi() == null ? BigDecimal.ZERO : record.rsi());
-                ps.setBigDecimal(5, record.macd() == null ? BigDecimal.ZERO : record.macd());
-                ps.setBigDecimal(6, record.vol() == null ? BigDecimal.ZERO : record.vol());
-                if (record.macdRatio() == null) {
-                    ps.setNull(7, java.sql.Types.DECIMAL);
-                } else {
-                    ps.setBigDecimal(7, record.macdRatio());
-                }
-                if (record.realizedVolatility20() == null) {
-                    ps.setNull(8, java.sql.Types.DECIMAL);
-                } else {
-                    ps.setBigDecimal(8, record.realizedVolatility20());
-                }
-                ps.setString(9, record.trend() == null ? "FLAT" : record.trend());
-                ps.setString(10, record.featureVersion() == null ? "technical-1m" : record.featureVersion());
-                ps.setObject(11, record.sourceWindowStart());
-                ps.setObject(12, record.sourceWindowEnd() == null ? record.ts() : record.sourceWindowEnd());
-                ps.setInt(13, Math.max(0, record.lookbackBars()));
-                ps.setString(14, record.featureSetHash() == null ? "" : record.featureSetHash());
-                ps.setObject(15, record.closedAt());
-                ps.setObject(16, record.availableAt());
-                ps.setString(17, record.featureSpecDigest() == null ? "" : record.featureSpecDigest());
-            }
-
-            @Override
-            public int getBatchSize() {
-                return records.size();
-            }
+    /** 事实与写入成功后的发布确认共用同一写入合同。 */
+    public void insertFeatureSnapshots(List<TechnicalFeatureSnapshot> records) {
+        if (records == null || records.isEmpty()) return;
+        clickHouseJdbcTemplate.execute((ConnectionCallback<Void>) connection -> {
+            MarketDataJdbc.writeFeatures(connection, records);
+            return null;
         });
     }
 
-    /**
-     * 判断指定时间点特征快照是否已存在（用于避免重复写入）
-     */
-    public boolean existsFeatureSnapshot(String stdSymbol, LocalDateTime ts) {
-        return existsFeatureSnapshot(stdSymbol, "1m", ts);
-    }
-
-    public boolean existsFeatureSnapshot(String stdSymbol, String timeframe, LocalDateTime ts) {
-        if (stdSymbol == null || stdSymbol.isBlank() || ts == null) {
-            return false;
-        }
-        List<String> safeSymbols = sanitizeSymbols(List.of(stdSymbol));
-        if (safeSymbols.isEmpty()) {
-            return false;
-        }
-        String safeSymbol = safeSymbols.get(0);
-        String safeTimeframe = sanitizeTimeframe(timeframe);
-        String sql = "SELECT count() FROM ads_feature_snapshot_1m " +
-                "WHERE std_symbol = ? " +
-                "AND timeframe = ? " +
-                "AND ts = toDateTime(?)";
+    /** 按完整事实身份查询确认，避免未确认的修订阻断自身补偿。 */
+    public boolean isFeaturePublished(TechnicalFeatureSnapshot snapshot) {
+        String factId = TechnicalFeatureSnapshotFactory.publicationId(snapshot);
+        String sql = "SELECT count() FROM (SELECT 1 FROM " + MarketDataTables.FEATURE_FACTS
+                + " WHERE std_symbol = ? AND timeframe = ? AND ts = toDateTime(?) AND feature_version = ? AND fact_id = ?"
+                + " AND fact_id IN (SELECT fact_id FROM " + MarketDataTables.FEATURE_PUBLICATIONS
+                + " WHERE fact_id = ?) LIMIT 1)";
         try {
-            Long count = clickHouseJdbcTemplate.queryForObject(
-                    sql, Long.class, safeSymbol, safeTimeframe, toClickHouseDateTime(ts));
-            return count != null && count > 0;
-        } catch (Exception e) {
-            log.debug("查询特征快照是否存在失败: symbol={}, ts={}, reason={}",
-                    safeSymbol, ts, failureReason(e));
-            return false;
+            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, snapshot.stdSymbol(), snapshot.timeframe(),
+                    toClickHouseDateTime(snapshot.ts()), snapshot.featureVersion(), factId, factId);
+            return requireCount(count) > 0;
+        } catch (Exception failure) {
+            log.warn("Feature publication lookup failed: type={}", failureReason(failure));
+            throw new ClickHouseQueryException("isFeaturePublished", failure);
         }
     }
 
@@ -229,13 +291,13 @@ public class FeatureModelRepository {
         return contexts.isEmpty() ? "" : contexts.getFirst();
     }
 
-    /** 一次 INSERT 的所有模型行属于相同分区，线上选择与比较分数共同持久化。 */
+    /** 一次 INSERT 的所有模型行同属一分区，成功返回后才记录服务端确认。 */
     public void insertModelDecision(ModelDecisionRecord decision) {
-        String row = "(" + String.join(",", Collections.nCopies(21, "?")) + ")";
+        String row = "(" + String.join(",", Collections.nCopies(22, "?")) + ")";
         String sql = "INSERT INTO ads_model_signal_1m "
                 + "(std_symbol, timeframe, ts, model_name, signal, score, model_version, feature_version, feature_ts, training_window, "
                 + "decision_id, decision_context_hash, decision_context_json, decided_at, evaluation_ts, snapshot_digest, input_json, active_path, "
-                + "gate_status, gate_action, recommendation_status) SETTINGS async_insert = 0 VALUES "
+                + "gate_status, gate_action, recommendation_status, publication_required) SETTINGS async_insert = 0 VALUES "
                 + String.join(",", Collections.nCopies(decision.signals().size(), row));
         List<Object> params = new ArrayList<>();
         for (ModelSignalRecord signal : decision.signals()) {
@@ -243,10 +305,38 @@ public class FeatureModelRepository {
                     signal.score(), signal.modelVersion(), signal.featureVersion(), signal.featureTs(), signal.trainingWindow(),
                     decision.decisionId(), decision.contextHash(), decision.contextJson(), decision.decidedAt(), decision.evaluationTs(),
                     decision.snapshotDigest(), decision.inputJson(), decision.selectedModel().equals(signal.modelName()) ? 1 : 0,
-                    decision.gateStatus(), decision.gateAction(), decision.recommendationStatus());
+                    decision.gateStatus(), decision.gateAction(), decision.recommendationStatus(), 1);
         }
         clickHouseJdbcTemplate.update(sql, params.toArray());
+        ModelSignalRecord signal = decision.signals().getFirst();
+        acknowledgeModelDecision(new ModelDecisionIdentity(signal.stdSymbol(), signal.timeframe(), signal.ts(), decision.decisionId()));
     }
+
+    /** 确认新合同下已落库的决策。取满一个批次时继续检查积压。 */
+    public boolean acknowledgePendingModelDecisions() {
+        List<ModelDecisionIdentity> pending = clickHouseJdbcTemplate.query("""
+                SELECT std_symbol, timeframe, ts, decision_id
+                FROM ads_model_signal_1m FINAL
+                WHERE active_path = 1 AND publication_required = 1 AND decision_id != ''
+                AND ts + INTERVAL 180 DAY > now()
+                AND (std_symbol, decision_id) NOT IN (SELECT std_symbol, decision_id FROM ads_model_decision_publication)
+                ORDER BY ts, std_symbol, decision_id
+                LIMIT ?
+                """, (rs, rowNum) -> new ModelDecisionIdentity(rs.getString("std_symbol"), rs.getString("timeframe"),
+                JdbcTimes.utcDateTime(rs, "ts"), rs.getString("decision_id")), DECISION_RECOVERY_BATCH_SIZE);
+        pending.forEach(this::acknowledgeModelDecision);
+        return pending.size() == DECISION_RECOVERY_BATCH_SIZE;
+    }
+
+    private void acknowledgeModelDecision(ModelDecisionIdentity decision) {
+        clickHouseJdbcTemplate.update(INSERT_DECISION_PUBLICATION + """
+                AND std_symbol = ? AND timeframe = ? AND ts = toDateTime(?, 'UTC') AND decision_id = ?
+                AND NOT EXISTS (SELECT 1 FROM ads_model_decision_publication WHERE std_symbol = ? AND decision_id = ?)
+                """, decision.symbol(), decision.timeframe(), toClickHouseDateTime(decision.ts()), decision.id(),
+                decision.symbol(), decision.id());
+    }
+
+    private record ModelDecisionIdentity(String symbol, String timeframe, LocalDateTime ts, String id) {}
 
     /**
      * 写入模型漂移记录
@@ -297,11 +387,11 @@ public class FeatureModelRepository {
                 "AND ts = ?";
         try {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, safeSymbol, modelName, ts);
-            return count != null && count > 0;
+            return requireCount(count) > 0L;
         } catch (Exception e) {
             log.debug("查询模型漂移是否存在失败: symbol={}, model={}, ts={}, reason={}",
                     safeSymbol, modelName, ts, failureReason(e));
-            return false;
+            throw new ClickHouseQueryException("existsModelDrift", e);
         }
     }
 
@@ -327,24 +417,24 @@ public class FeatureModelRepository {
         StringBuilder sql = new StringBuilder("SELECT std_symbol, timeframe, ts, model_name, signal, score, model_version, feature_version, decision_id, decided_at, evaluation_ts " +
                 "FROM ads_model_signal_1m FINAL " +
                 "WHERE std_symbol IN (" + placeholders + ") " +
-                "AND ts >= toDateTime(?, 'UTC') AND ts <= toDateTime(?, 'UTC') " +
+                "AND ts >= toDateTime64(?, 9, 'UTC') AND ts <= toDateTime64(?, 9, 'UTC') " +
                 "AND model_version != '' AND feature_version != '' ");
         List<Object> params = new ArrayList<>(safeSymbols);
-        params.add(toClickHouseDateTime(start));
-        params.add(toClickHouseDateTime(end));
+        params.add(JdbcTimes.clickHouseDateTime64(start));
+        params.add(JdbcTimes.clickHouseDateTime64(end));
         List<Integer> requiredHorizons = horizons == null ? List.of() : horizons.stream()
                 .filter(Objects::nonNull).filter(value -> value > 0).distinct().sorted().toList();
         if (!requiredHorizons.isEmpty()) {
-            String horizonList = requiredHorizons.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+            String horizonList = requiredHorizons.stream().map(String::valueOf).collect(Collectors.joining(","));
             sql.append("AND arrayExists(h -> evaluation_ts + toIntervalMinute(h) <= now() AND ")
                     .append("(std_symbol, timeframe, ts, model_name, model_version, feature_version, decision_id, h) NOT IN ")
                     .append("(SELECT std_symbol, timeframe, signal_ts, model_name, model_version, feature_version, decision_id, horizon_minutes ")
                     .append("FROM ads_signal_outcome_eval_1m FINAL WHERE std_symbol IN (").append(placeholders).append(") ")
-                    .append("AND signal_ts >= toDateTime(?, 'UTC') AND signal_ts <= toDateTime(?, 'UTC')), [")
+                    .append("AND signal_ts >= toDateTime64(?, 9, 'UTC') AND signal_ts <= toDateTime64(?, 9, 'UTC')), [")
                     .append(horizonList).append("]) ");
             params.addAll(safeSymbols);
-            params.add(toClickHouseDateTime(start));
-            params.add(toClickHouseDateTime(end));
+            params.add(JdbcTimes.clickHouseDateTime64(start));
+            params.add(JdbcTimes.clickHouseDateTime64(end));
         }
         sql.append("ORDER BY decided_at DESC, std_symbol, model_name, model_version, feature_version, decision_id LIMIT ?");
         params.add(safeLimit);
@@ -352,7 +442,7 @@ public class FeatureModelRepository {
             return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
         } catch (Exception e) {
             log.warn("查询待评估模型信号失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("querySignalsForOutcomeEvaluation", e);
         }
     }
 
@@ -395,11 +485,11 @@ public class FeatureModelRepository {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class,
                     safeSymbol, safeTimeframe, modelName, toClickHouseDateTime(signalTs), horizonMinutes,
                     modelVersion, featureVersion, decisionId);
-            return count != null && count > 0;
+            return requireCount(count) > 0L;
         } catch (Exception e) {
             log.debug("查询信号后验评估是否存在失败: symbol={}, model={}, ts={}, horizon={}, reason={}",
                     safeSymbol, modelName, signalTs, horizonMinutes, failureReason(e));
-            return false;
+            throw new ClickHouseQueryException("existsSignalOutcome", e);
         }
     }
 
@@ -480,7 +570,7 @@ public class FeatureModelRepository {
             return signalResult;
         } catch (Exception e) {
             log.warn("查询模型信号失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryModelSignals", e);
         }
     }
 
@@ -511,7 +601,7 @@ public class FeatureModelRepository {
             return signalResult;
         } catch (Exception e) {
             log.warn("查询 active 模型信号失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryActiveModelSignals", e);
         }
     }
 
@@ -539,7 +629,7 @@ public class FeatureModelRepository {
             return driftResult;
         } catch (Exception e) {
             log.warn("查询模型漂移失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryModelDrifts", e);
         }
     }
 
@@ -574,7 +664,7 @@ public class FeatureModelRepository {
             return outcomeResult;
         } catch (Exception e) {
             log.warn("查询信号后验评估失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("querySignalOutcomeEvaluations", e);
         }
     }
 
@@ -616,7 +706,7 @@ public class FeatureModelRepository {
             return outcomeResult;
         } catch (Exception e) {
             log.warn("查询 active-path 信号后验评估失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryActiveSignalOutcomeEvaluations", e);
         }
     }
 
@@ -679,7 +769,7 @@ public class FeatureModelRepository {
             return scorecards;
         } catch (Exception e) {
             log.warn("查询信号后验评分卡失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("querySignalOutcomeScorecards", e);
         }
     }
 
@@ -729,8 +819,15 @@ public class FeatureModelRepository {
             return scorecards;
         } catch (Exception e) {
             log.warn("查询 active-path 信号后验评分卡失败: reason={}", failureReason(e));
-            return List.of();
+            throw new ClickHouseQueryException("queryActiveSignalOutcomeScorecards", e);
         }
+    }
+
+    private static long requireCount(Long count) {
+        if (count == null || count < 0L) {
+            throw new DataRetrievalFailureException("Invalid ClickHouse count result");
+        }
+        return count;
     }
 
     private static String failureReason(Exception e) {

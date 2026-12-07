@@ -1,6 +1,6 @@
 package com.crypto.cognition.sandbox;
 
-import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import com.crypto.common.utils.SymbolUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -13,12 +13,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -60,7 +59,7 @@ public class ReplayShareService {
      * @param title                分享标题
      * @param description          分享背景说明
      * @param symbol               交易对
-     * @param eventTime            事件发生时刻
+     * @param eventTime            事件发生的 UTC 时间
      * @param rawMutationSpec      原始回放变量 JSON
      * @param postOutcomeAnalysis  后市冲击诊断文本/Markdown
      * @return 分享成功的记录 ID
@@ -68,18 +67,18 @@ public class ReplayShareService {
     public String shareReplay(String title, String description, String symbol,
                               LocalDateTime eventTime, String rawMutationSpec, String postOutcomeAnalysis) {
         if (title == null || title.isBlank() || title.length() > 128) {
-            throw new IllegalArgumentException("分享标题必须为 1–128 个字符");
+            throw new InvalidRequestParameterException("分享标题必须为 1–128 个字符");
         }
         String canonicalSymbol = SymbolUtils.normalizeSymbol(symbol);
         if (canonicalSymbol == null || canonicalSymbol.isBlank() || canonicalSymbol.length() > 16
                 || !canonicalSymbol.matches("^[A-Z0-9]{1,20}-[A-Z0-9]{1,20}$")) {
-            throw new IllegalArgumentException("交易对必须为 1–16 个字符");
+            throw new InvalidRequestParameterException("交易对必须为 1–16 个字符");
         }
         if (eventTime == null) {
-            throw new IllegalArgumentException("事件时间不能为空");
+            throw new InvalidRequestParameterException("事件时间不能为空");
         }
         log.info("启动反事实回跑脱敏分享: symbol={}, titleLength={}", canonicalSymbol,
-                title == null ? 0 : title.length());
+                title.length());
 
         // 每条分享使用独立随机贡献者标识，不使用可枚举用户 ID 与仓库内固定盐生成稳定指纹。
         String anonymousContributorId = UUID.randomUUID().toString().replace("-", "");
@@ -91,7 +90,7 @@ public class ReplayShareService {
 
         String sql = "INSERT INTO shared_replays " +
                 "(id, title, description, anonymous_contributor_id, event_time, symbol, mutation_spec, post_outcome_analysis, likes, downloads, created_at) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, CURRENT_TIMESTAMP)";
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, UTC_TIMESTAMP())";
 
         try {
             mysqlJdbcTemplate.update(sql,
@@ -99,7 +98,7 @@ public class ReplayShareService {
                     title,
                     description,
                     anonymousContributorId,
-                    DateTimeUtil.toUtcTimestamp(eventTime),
+                    eventTime,
                     canonicalSymbol,
                     anonymizedMutationSpec,
                     postOutcomeAnalysis
@@ -167,7 +166,7 @@ public class ReplayShareService {
         try {
             int inserted = mysqlJdbcTemplate.update(
                     "INSERT IGNORE INTO shared_replay_likes (replay_id, user_id, created_at) " +
-                            "VALUES (?, ?, CURRENT_TIMESTAMP)", id, userId);
+                            "VALUES (?, ?, UTC_TIMESTAMP())", id, userId);
             if (inserted == 0) {
                 return false;
             }
@@ -240,20 +239,17 @@ public class ReplayShareService {
     private static class SharedReplayRowMapper implements RowMapper<SharedReplayDto> {
         @Override
         public SharedReplayDto mapRow(ResultSet rs, int rowNum) throws SQLException {
-            Timestamp eventTimeTs = rs.getTimestamp("event_time");
-            Timestamp createdAtTs = rs.getTimestamp("created_at");
-
             return SharedReplayDto.builder()
                     .id(rs.getString("id"))
                     .title(rs.getString("title"))
                     .description(rs.getString("description"))
-                    .eventTime(DateTimeUtil.dateToUtcDateTime(eventTimeTs))
+                    .eventTime(rs.getObject("event_time", LocalDateTime.class))
                     .symbol(rs.getString("symbol"))
                     .mutationSpec(rs.getString("mutation_spec"))
                     .postOutcomeAnalysis(rs.getString("post_outcome_analysis"))
                     .likes(rs.getInt("likes"))
                     .downloads(rs.getInt("downloads"))
-                    .createdAt(DateTimeUtil.dateToUtcDateTime(createdAtTs))
+                    .createdAt(rs.getObject("created_at", LocalDateTime.class))
                     .build();
         }
     }

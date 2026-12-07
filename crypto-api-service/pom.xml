@@ -16,6 +16,7 @@
     <description>Spring Boot REST API服务 - 提供数据查询和预警管理接口</description>
 
     <properties>
+        <mybatis-plus.version>3.5.17</mybatis-plus.version>
         <surefire.excludedGroups>integration</surefire.excludedGroups>
         <surefire.groups></surefire.groups>
         <jacoco.line.minimum>0.60</jacoco.line.minimum>
@@ -24,11 +25,11 @@
 
     <dependencyManagement>
         <dependencies>
-            <!-- 统一共享注解版本，覆盖 Spring Boot BOM 对传递依赖的旧版本约束。 -->
+            <!-- Fixed maintenance revision keeps the MyBatis-Plus API and updates shaded OGNL. -->
             <dependency>
-                <groupId>com.fasterxml.jackson.core</groupId>
-                <artifactId>jackson-annotations</artifactId>
-                <version>2.21</version>
+                <groupId>org.mybatis</groupId>
+                <artifactId>mybatis</artifactId>
+                <version>3.5.20-cryptoguard.6d23f0d3.1</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -58,11 +59,15 @@
         <!-- Spring Boot Web -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-restclient</artifactId>
         </dependency>
 
         <!-- Spring Boot WebSocket -->
@@ -91,8 +96,8 @@
 
         <!-- Spring Kafka -->
         <dependency>
-            <groupId>org.springframework.kafka</groupId>
-            <artifactId>spring-kafka</artifactId>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-kafka</artifactId>
         </dependency>
 
         <!-- JWT -->
@@ -114,16 +119,22 @@
             <scope>runtime</scope>
         </dependency>
 
-        <!-- MyBatis Plus for Spring Boot 3 -->
+        <!-- MyBatis Plus and its pagination parser -->
         <dependency>
             <groupId>com.baomidou</groupId>
-            <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
+            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
+            <version>${mybatis-plus.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-jsqlparser</artifactId>
+            <version>${mybatis-plus.version}</version>
         </dependency>
 
         <!-- Druid -->
         <dependency>
             <groupId>com.alibaba</groupId>
-            <artifactId>druid-spring-boot-3-starter</artifactId>
+            <artifactId>druid-spring-boot-4-starter</artifactId>
         </dependency>
 
         <!-- MySQL -->
@@ -136,7 +147,6 @@
         <dependency>
             <groupId>com.clickhouse</groupId>
             <artifactId>clickhouse-jdbc</artifactId>
-            <classifier>all</classifier>
         </dependency>
 
         <!-- Redis -->
@@ -164,7 +174,11 @@
             <artifactId>lombok</artifactId>
         </dependency>
 
-        <!-- Jackson -->
+        <!-- Jackson 2 compatibility for the existing ObjectMapper beans -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-jackson2</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
@@ -181,12 +195,12 @@
         <!-- Spring Boot Test -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-test</artifactId>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-test</artifactId>
             <scope>test</scope>
         </dependency>
 
@@ -194,31 +208,16 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers</artifactId>
-            <version>1.19.3</version>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.testcontainers</groupId>
-            <artifactId>clickhouse</artifactId>
-            <version>1.19.3</version>
+            <artifactId>testcontainers-clickhouse</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.testcontainers</groupId>
-            <artifactId>junit-jupiter</artifactId>
-            <version>1.19.3</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-core</artifactId>
-            <version>13.2.0</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-mysql</artifactId>
-            <version>13.2.0</version>
+            <artifactId>testcontainers-junit-jupiter</artifactId>
             <scope>test</scope>
         </dependency>
 
@@ -247,22 +246,18 @@
                 <directory>${project.basedir}/../docker/clickhouse/init</directory>
                 <includes>
                     <include>schema-00-layered.sql</include>
-                    <include>schema-v202611110001-model-outcome-identity.sql</include>
-                    <include>schema-v202611110002-model-decision-lineage.sql</include>
                 </includes>
                 <targetPath>db/clickhouse</targetPath>
             </resource>
         </resources>
         <testResources>
             <testResource>
-                <directory>src/test/resources</directory>
+                <directory>${project.basedir}/../tests/fixtures</directory>
+                <includes><include>signal-feature-contract.json</include></includes>
+                <targetPath>contracts</targetPath>
             </testResource>
             <testResource>
-                <directory>${project.basedir}/../docker/clickhouse/init</directory>
-                <includes>
-                    <include>schema-99-legacy-compatibility.sql</include>
-                </includes>
-                <targetPath>db/clickhouse</targetPath>
+                <directory>src/test/resources</directory>
             </testResource>
         </testResources>
         <plugins>

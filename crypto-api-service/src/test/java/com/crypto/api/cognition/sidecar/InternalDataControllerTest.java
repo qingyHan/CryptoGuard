@@ -1,44 +1,73 @@
 package com.crypto.api.cognition.sidecar;
 
+import com.crypto.api.config.GlobalExceptionHandler;
+import com.crypto.api.cognition.impl.FeatureSourceImpl;
+import com.crypto.api.dto.FundingRateHistoryResponse;
+import com.crypto.api.dto.HistoricalOutcomeStatistics;
+import com.crypto.api.dto.cognition.DqDiagnoseResponse;
+import com.crypto.api.entity.AlertRecordPO;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.repository.AlertRecordMapper;
+import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.repository.FeatureModelRepository;
+import com.crypto.api.repository.OnChainAnalyticsRepository;
+import com.crypto.api.security.AuthContext;
+import com.crypto.api.service.AlertService;
+import com.crypto.api.service.DataFlowMonitorService;
+import com.crypto.api.service.DqDiagnosisService;
+import com.crypto.api.service.FundingRateHistoryService;
+import com.crypto.api.service.LatencyMonitorService;
+import com.crypto.api.service.ReleaseGateService;
+import com.crypto.api.service.SourceHealthEvidenceService;
+import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
+import com.crypto.cognition.diagnostics.CognitionDiagnosisException;
+import com.crypto.cognition.port.outbound.CognitionRequestBudget;
+import com.crypto.cognition.caselib.CaseLibraryService;
+import com.crypto.cognition.caselib.model.CaseRecall;
+import com.crypto.cognition.evidence.model.CaseReader;
+import com.crypto.cognition.evidence.source.ModelPredictionSource;
+import com.crypto.cognition.evidence.source.FeatureSource;
+import com.crypto.cognition.evidence.source.OrderbookSource;
+import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.entity.OnChainTransferEvent;
+import com.crypto.common.exception.InvalidRequestParameterException;
+
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.crypto.api.service.DataFlowMonitorService;
-import com.crypto.api.entity.AlertRecordPO;
-import com.crypto.api.repository.AlertRecordMapper;
-import com.crypto.api.repository.ClickHouseRepository;
-import com.crypto.api.security.AuthContext;
-import com.crypto.api.service.AlertService;
-import com.crypto.api.service.DqDiagnosisService;
-import com.crypto.api.service.LatencyMonitorService;
-import com.crypto.api.service.ReleaseGateService;
-import com.crypto.api.service.SourceHealthEvidenceService;
-import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
-import com.crypto.cognition.evidence.source.OrderbookSource;
-import com.crypto.cognition.evidence.source.ModelPredictionSource;
-import com.crypto.common.entity.AlertRecord;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.sql.ResultSet;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -49,9 +78,76 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
 class InternalDataControllerTest {
+    private final CaseReader caseReader = new CaseReader(2, 7, false);
+
+    @Test
+    void internalDiagnosisUsesRawDtoAndServiceFailureDoesNotBecomeSuccessfulData() throws Exception {
+        var diagnosis = new DqDiagnoseResponse();
+        diagnosis.setCause("clock_skew");
+        diagnosis.setConfidence(0.91f);
+        diagnosis.setSuggestedAction("throttle");
+        diagnosis.setReason("observed clock skew");
+        diagnosis.setExecutionPath("SIDECAR");
+        when(dqDiagnosisService.diagnose(any())).thenReturn(diagnosis);
+        var mvc = MockMvcBuilders.standaloneSetup(newController())
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        String request = """
+                {"symbol":"BTC-USDT","source":"OKX","eventTime":1710000000000,
+                 "totalCount":1,"clockSkewCount":1,"avgDqScore":0.9}
+                """;
+        mvc.perform(post("/api/internal/dq/diagnose")
+                .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cause").value("clock_skew"))
+                .andExpect(jsonPath("$.confidence").value(0.91))
+                .andExpect(jsonPath("$.data").doesNotExist());
+        when(dqDiagnosisService.diagnose(any())).thenThrow(new CognitionDiagnosisException(
+                CognitionDiagnosisException.Failure.UNAVAILABLE));
+        mvc.perform(post("/api/internal/dq/diagnose")
+                .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code")
+                        .value(BizCode.SERVICE_UNAVAILABLE.getCode()));
+    }
+
+    @Test
+    void fundingCallbackReturnsTimeoutBeforeWritingExpiredData() throws Exception {
+        var expired = new AtomicBoolean();
+        var history = mock(FundingRateHistoryService.class);
+        when(history.history("BTC-USDT", 6, 4)).thenAnswer(ignored -> {
+            expired.set(true);
+            return new FundingRateHistoryResponse("BTC-USDT", null, List.of(), 0, "UNAVAILABLE");
+        });
+        var mvc = MockMvcBuilders.standaloneSetup(new InternalFundingRateController(history))
+                .setMessageConverters(new MappingJackson2HttpMessageConverter())
+                .setControllerAdvice(new CognitionCallbackResponseAdvice(), new GlobalExceptionHandler()).build();
+
+        try (var budget = mockStatic(CognitionRequestBudget.class)) {
+            budget.when(CognitionRequestBudget::requireCurrentTime).thenAnswer(ignored -> {
+                if (expired.get()) throw new CognitionRequestBudget.Expired();
+                return null;
+            });
+            // 首个请求在查询返回后过期，后续已过期的请求不得再次查询。
+            var request = get("/api/internal/funding-rate")
+                    .param("symbol", "BTC-USDT").param("hours", "6").param("limit", "4");
+            for (int attempt = 0; attempt < 2; attempt++) {
+                mvc.perform(request)
+                        .andExpect(status().isGatewayTimeout())
+                        .andExpect(jsonPath("$.error").value("cognition_deadline_exceeded"))
+                        .andExpect(jsonPath("$.symbol").doesNotExist());
+            }
+        }
+        verify(history).history("BTC-USDT", 6, 4);
+    }
 
     @AfterEach
     void clearPrincipal() {
@@ -67,7 +163,7 @@ class InternalDataControllerTest {
 
     @Test
     void arbitrageEnvelopeMatchesTheSharedPythonContract() throws Exception {
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        when(clickHouseRepository.queryArbitrageEvidence(eq("BTC-USDT"), isNull(), isNull()))
                 .thenReturn(List.of(Map.of("symbol", "BTC-USDT", "exchange_a", "binance",
                         "exchange_b", "okx", "spread_pct", 0.004,
                         "alert_time", "2026-09-17T00:00:00Z", "severity", "MEDIUM")));
@@ -75,18 +171,19 @@ class InternalDataControllerTest {
         var expected = json.readTree(getClass().getResourceAsStream("/contracts/arbitrage-evidence.json"));
         var actual = newController().getArbitrage("BTC-USDT", null, null);
         assertEquals(expected, json.readTree(json.writeValueAsString(actual)));
-        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
-        verify(clickHouseJdbcTemplate).queryForList(sql.capture(), any(Object[].class));
-        assertTrue(sql.getValue().contains("FROM ads_arbitrage_alerts FINAL"));
+        verify(clickHouseRepository).queryArbitrageEvidence("BTC-USDT", null, null);
     }
 
     @Test
     void collectionSourcesAreDeclaredAtTheFactBoundaryEvenWhenEmpty() {
         authenticateAlertReader(List.of("ROLE_USER"));
+        when(clickHouseRepository.supportsCanonicalKlineInterval("1m")).thenReturn(true);
         when(clickHouseRepository.queryCanonicalKlineData(anyString(), anyString(), any(), any(), any()))
                 .thenReturn(List.of());
         when(alertRecordMapper.selectList(anyAlertQuery())).thenReturn(List.of());
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+        when(clickHouseRepository.querySuspectEventsBetween(eq("BTC-USDT"), isNull(), isNull())).thenReturn(List.of());
+        when(onChainAnalyticsRepository.queryTransferEvents(anyString(), any(), any(),
+                eq(OnChainAnalyticsRepository.TransferOrder.LARGEST_USD), eq(100))).thenReturn(List.of());
         InternalDataController controller = newController();
         Map<String, Object> responses = Map.of(
                 "canonical-kline", controller.getKline("BTC-USDT", "1m", null, null, 2),
@@ -102,6 +199,32 @@ class InternalDataControllerTest {
         });
     }
 
+    @Test
+    void marketWindowWireContractsPreserveSourceFieldsAndRealZeros() throws Exception {
+        ObjectMapper json = new ObjectMapper().findAndRegisterModules()
+                .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        var fixture = json.readTree(getClass().getResourceAsStream("/contracts/market-window-evidence.json"));
+        LocalDateTime at = LocalDateTime.parse("2026-09-17T00:00:00");
+        when(onChainAnalyticsRepository.queryTransferEvents(eq("BTC-USDT"), eq(at.minusSeconds(300)),
+                eq(at.plusSeconds(300)), eq(OnChainAnalyticsRepository.TransferOrder.LARGEST_USD), eq(100)))
+                .thenReturn(List.of(OnChainTransferEvent.builder().stdSymbol("BTC-USDT").txHash("tx-1")
+                        .fromAddress("from-1").toAddress("to-1")
+                        // 与 ClickHouse Decimal(24,8) 的实际读取形式一致。
+                        .amountUsd(new BigDecimal("0.00000000")).blockTime(at)
+                        .asset("BTC").direction("INFLOW").confidence(new BigDecimal("0.9"))
+                        .source("chain-fixture").build()));
+        when(clickHouseRepository.querySuspectEventsBetween("BTC-USDT", at, at.plusSeconds(1)))
+                .thenReturn(List.of(Map.of("event_id", "suspect-1", "symbol", "BTC-USDT", "timestamp", at,
+                        "suspect_source", "binance", "source_median", 100.0, "consensus_median", 100.0,
+                        "deviation", 0.0, "stddev", 0.0, "deviation_sigma", 0.0)));
+        var controller = newController();
+        assertEquals(fixture.path("onchain"), json.readTree(json.writeValueAsString(
+                controller.getOnchain("BTC-USDT", "2026-09-17T08:00:00+08:00", 300))));
+        assertEquals(fixture.path("suspect"), json.readTree(json.writeValueAsString(
+                controller.getSuspectEvents("BTC-USDT", "2026-09-17T00:00:00Z", "2026-09-17T00:00:01Z"))));
+        verifyNoInteractions(clickHouseJdbcTemplate);
+    }
+
     @Mock
     private JdbcTemplate clickHouseJdbcTemplate;
 
@@ -109,7 +232,7 @@ class InternalDataControllerTest {
     private ClickHouseRepository clickHouseRepository;
 
     @Mock
-    private JdbcTemplate pgJdbcTemplate;
+    private CaseLibraryService caseLibraryService;
 
     @Mock
     private AlertService alertService;
@@ -137,6 +260,12 @@ class InternalDataControllerTest {
 
     @Mock
     private ModelPredictionSource modelPredictionSource;
+
+    @Mock
+    private FeatureSource featureSource;
+
+    @Mock
+    private OnChainAnalyticsRepository onChainAnalyticsRepository;
 
     @Test
     void getOpsRuntimeEvidenceShouldAggregateReadOnlyRuntimeSignals() {
@@ -195,7 +324,7 @@ class InternalDataControllerTest {
     }
 
     @Test
-    void getModelOutcomeHitRateShouldAggregateOutcomeAndAlignedReturnBps() {
+    void getModelOutcomeHitRateShouldAggregateOutcomeAndAlignedReturnBps() throws Exception {
         InternalDataController controller = newController();
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(
                 "sample_count", 2L,
@@ -204,10 +333,14 @@ class InternalDataControllerTest {
 
         Map<?, ?> response = (Map<?, ?>) controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30);
 
-        Map<?, ?> hitRate = (Map<?, ?>) response.get("historicalHitRate");
-        assertEquals(2L, hitRate.get("sampleCount"));
-        assertEquals(0.5d, (Double) hitRate.get("winRate"), 1e-9);
-        assertEquals(0.008d, (Double) hitRate.get("avgReturn30m"), 1e-9);
+        var hitRate = assertInstanceOf(HistoricalOutcomeStatistics.class, response.get("historicalHitRate"));
+        assertEquals(2L, hitRate.sampleCount());
+        assertEquals(30, hitRate.horizonMinutes());
+        assertEquals(0.5d, hitRate.winRate(), 1e-9);
+        assertEquals(0.008d, hitRate.averageAlignedReturn(), 1e-9);
+        var json = new ObjectMapper();
+        assertEquals(json.readTree(getClass().getResourceAsStream("/contracts/model-outcome-statistics.json")),
+                json.readTree(json.writeValueAsBytes(response)));
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
         verify(clickHouseJdbcTemplate).queryForList(sqlCaptor.capture(), any(Object[].class));
@@ -217,19 +350,52 @@ class InternalDataControllerTest {
         assertFalse(sql.contains("post_return"));
     }
 
-    @Test
-    void getModelOutcomeHitRateShouldKeepMetricsFiniteAndBoundHitCount() {
+    @ParameterizedTest
+    @MethodSource("invalidOutcomeAggregates")
+    void getModelOutcomeHitRateRejectsInconsistentAggregates(Map<String, Object> aggregate) {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(
-                "sample_count", 2L,
-                "hit_count", 5L,
-                "avg_aligned_return_bps", Double.NaN)));
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(aggregate));
 
-        Map<?, ?> response = (Map<?, ?>) controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30);
+        var response = assertInstanceOf(ResponseEntity.class,
+                controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30));
 
-        Map<?, ?> hitRate = (Map<?, ?>) response.get("historicalHitRate");
-        assertEquals(1.0d, (Double) hitRate.get("winRate"), 1e-9);
-        assertEquals(0.0d, (Double) hitRate.get("avgReturn30m"), 1e-9);
+        assertEquals(503, response.getStatusCode().value());
+        assertEquals("internal_data_unavailable", ((Map<?, ?>) response.getBody()).get("error"));
+    }
+
+    static Stream<Map<String, Object>> invalidOutcomeAggregates() {
+        return Stream.of(
+                Map.of("sample_count", 2L, "hit_count", 5L, "avg_aligned_return_bps", 80d),
+                Map.of("sample_count", 2L, "hit_count", -1L, "avg_aligned_return_bps", 80d),
+                Map.of("sample_count", 2L, "hit_count", 1L, "avg_aligned_return_bps", Double.NaN),
+                Map.of("sample_count", 2L, "hit_count", 1L, "avg_aligned_return_bps", Double.POSITIVE_INFINITY),
+                Map.of("sample_count", "bad-count", "hit_count", 1L, "avg_aligned_return_bps", 80d),
+                Map.of("sample_count", 2.5d, "hit_count", 1L, "avg_aligned_return_bps", 80d),
+                Map.of("sample_count", 2L, "hit_count", 1L),
+                Map.of("hit_count", 1L, "avg_aligned_return_bps", 80d));
+    }
+
+    @Test
+    void emptyOutcomeSamplesAndARealZeroReturnRemainDifferent() {
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+                .thenReturn(List.of(Map.of("sample_count", 0L, "hit_count", 0L, "avg_aligned_return_bps", Double.NaN)))
+                .thenReturn(List.of(Map.of("sample_count", 2L, "hit_count", 0L, "avg_aligned_return_bps", 0d)));
+
+        var controller = newController();
+        assertNull(((Map<?, ?>) controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30)).get("historicalHitRate"));
+        var response = (Map<?, ?>) controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 60);
+        var observed = assertInstanceOf(HistoricalOutcomeStatistics.class, response.get("historicalHitRate"));
+        assertEquals(60, observed.horizonMinutes());
+        assertEquals(2, observed.sampleCount());
+        assertEquals(0, observed.winRate());
+        assertEquals(0, observed.averageAlignedReturn());
+    }
+
+    @Test
+    void invalidHorizonCannotSilentlyBecomeThirtyMinutes() {
+        assertThrows(InvalidRequestParameterException.class,
+                () -> newController().getModelOutcomeHitRate("BTC-USDT", "BUY", 0));
+        verifyNoInteractions(clickHouseJdbcTemplate);
     }
 
     @Test
@@ -260,6 +426,7 @@ class InternalDataControllerTest {
     @Test
     void getKlineShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
+        when(clickHouseRepository.supportsCanonicalKlineInterval("1m")).thenReturn(true);
         when(clickHouseRepository.queryCanonicalKlineData(anyString(), anyString(), any(), any(), any()))
                 .thenThrow(sensitiveFailure("kline_data"));
 
@@ -277,14 +444,30 @@ class InternalDataControllerTest {
     void getKlineShouldRejectMalformedTimestampInsteadOfUsingCurrentTime() {
         InternalDataController controller = newController();
 
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(InvalidRequestParameterException.class,
                 () -> controller.getKline("BTC-USDT", "1m", "not-a-timestamp", null, 200));
         verifyNoInteractions(clickHouseRepository);
     }
 
     @Test
+    void getKlineDistinguishesUnsupportedIntervalFromAnInternalFailure() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(newController())
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/internal/kline")
+                .param("symbol", "BTC-USDT").param("tf", "2m"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(400));
+        when(clickHouseRepository.supportsCanonicalKlineInterval("1m")).thenReturn(true);
+        when(clickHouseRepository.queryCanonicalKlineData("BTC-USDT", "1m", null, null, 200))
+                .thenThrow(new IllegalArgumentException("invalid internal row"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/internal/kline")
+                .param("symbol", "BTC-USDT").param("tf", "1m"))
+                .andExpect(status().isInternalServerError()).andExpect(jsonPath("$.code").value(500));
+    }
+
+    @Test
     void getKlineShouldNormalizeOffsetTimestampToUtc() {
         InternalDataController controller = newController();
+        when(clickHouseRepository.supportsCanonicalKlineInterval("1m")).thenReturn(true);
         when(clickHouseRepository.queryCanonicalKlineData(anyString(), anyString(), any(), any(), any()))
                 .thenReturn(List.of());
 
@@ -317,7 +500,7 @@ class InternalDataControllerTest {
     @Test
     void getArbitrageShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        when(clickHouseRepository.queryArbitrageEvidence(anyString(), any(), any()))
                 .thenThrow(sensitiveFailure("ads_arbitrage_alerts"));
 
         ResponseEntity<?> entity = captureControllerLogs(() ->
@@ -332,27 +515,22 @@ class InternalDataControllerTest {
     }
 
     @Test
-    void getArbitrageShouldQueryTheCanonicalClickHouseSchema() {
+    void getArbitragePassesAbsoluteUtcWindowToTheFactRepository() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+        when(clickHouseRepository.queryArbitrageEvidence(anyString(), any(), any())).thenReturn(List.of());
 
         controller.getArbitrage("BTC-USDT", "2026-07-12T00:00:00Z", "2026-07-12T01:00:00Z");
 
-        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(clickHouseJdbcTemplate).queryForList(sqlCaptor.capture(), any(Object[].class));
-        String sql = sqlCaptor.getValue();
-        assertTrue(sql.contains("low_exchange AS exchange_a"));
-        assertTrue(sql.contains("high_exchange AS exchange_b"));
-        assertTrue(sql.contains("detected_at AS alert_time"));
-        assertTrue(sql.contains("detected_at >= ?"));
-        assertTrue(sql.contains("detected_at <= ?"));
-        assertFalse(sql.contains("FROM ads_arbitrage_alerts WHERE symbol = ? AND alert_time"));
+        verify(clickHouseRepository).queryArbitrageEvidence("BTC-USDT",
+                LocalDateTime.parse("2026-07-12T00:00:00"), LocalDateTime.parse("2026-07-12T01:00:00"));
+        verifyNoInteractions(clickHouseJdbcTemplate);
     }
 
     @Test
     void getOnchainShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        when(onChainAnalyticsRepository.queryTransferEvents(anyString(), any(), any(), any(),
+                org.mockito.ArgumentMatchers.anyInt()))
                 .thenThrow(sensitiveFailure("dwd_onchain_transfer_norm"));
 
         ResponseEntity<?> entity = captureControllerLogs(() ->
@@ -369,7 +547,7 @@ class InternalDataControllerTest {
     @Test
     void getFeatureSnapshotShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        when(featureSource.snapshotAt(any()))
                 .thenThrow(sensitiveFailure("ads_feature_snapshot_1m"));
 
         ResponseEntity<?> response = captureControllerLogs(() ->
@@ -384,14 +562,63 @@ class InternalDataControllerTest {
     @Test
     void getFeatureSnapshotShouldMarkAdsRowAsDerived() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
-                .thenReturn(List.of(Map.of("symbol", "BTC-USDT", "feature_version", "feature-1")));
+        when(featureSource.snapshotAt(any()))
+                .thenReturn(Map.of("symbol", "BTC-USDT", "feature_version", "feature-1"));
 
         Object response = controller.getFeatureSnapshot("BTC-USDT", "2026-06-19T00:00:00");
 
         assertTrue(response instanceof Map<?, ?>);
         assertEquals("DERIVED", ((Map<?, ?>) response).get("provenance"));
         assertEquals("clickhouse/ads_feature_snapshot_1m", ((Map<?, ?>) response).get("source"));
+    }
+
+    @Test
+    void featureSnapshotUsesTheEventPortAndPreservesTheSharedPythonWireContract() throws Exception {
+        ObjectMapper json = new ObjectMapper().findAndRegisterModules()
+                .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        var expected = json.readTree(getClass().getResourceAsStream("/contracts/feature-snapshot.json"));
+        ResultSet row = mock(ResultSet.class);
+        for (String field : List.of("symbol", "timeframe", "feature_version", "feature_set_hash",
+                "feature_spec_digest", "fact_id")) {
+            when(row.getString(field)).thenReturn(expected.path(field).asText());
+        }
+        when(row.getString("trend")).thenReturn(expected.path("regime").asText());
+        for (String field : List.of("rsi", "macd_ratio", "realized_volatility_20")) {
+            when(row.getBigDecimal(field)).thenReturn(expected.path(field).decimalValue());
+        }
+        when(row.getBigDecimal("vol")).thenReturn(expected.path("volume").decimalValue());
+        when(row.getBigDecimal("macd")).thenReturn(BigDecimal.ZERO);
+        for (String field : List.of("source_window_start", "source_window_end", "closed_at", "available_at")) {
+            when(row.getObject(field, LocalDateTime.class))
+                    .thenReturn(LocalDateTime.parse(expected.path(field).asText()));
+        }
+        when(row.getObject("ts", LocalDateTime.class))
+                .thenReturn(LocalDateTime.parse(expected.path("snapshot_time").asText()));
+        when(row.getObject("lookback_bars")).thenReturn(expected.path("lookback_bars").intValue());
+        when(clickHouseJdbcTemplate.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<Map<String, Object>>>any(),
+                eq("2026-09-16 08:00:00.456"), eq("BTC-USDT"))).thenAnswer(invocation -> {
+            RowMapper<Map<String, Object>> mapper = invocation.getArgument(1);
+            return List.of(mapper.mapRow(row, 0));
+        });
+        var source = new FeatureSourceImpl(new FeatureModelRepository(clickHouseJdbcTemplate));
+        var controller = newController(source);
+        var response = controller.getFeatureSnapshot("BTC-USDT", "2026-09-16T16:00:00.456789+08:00");
+        assertEquals(expected, json.readTree(json.writeValueAsString(response)));
+        verifyNoInteractions(featureSource);
+    }
+
+    @Test
+    void featureSnapshotDistinguishesNoPublishedFactFromInvalidEventTime() throws Exception {
+        when(featureSource.snapshotAt(any())).thenReturn(Map.of());
+        var mvc = MockMvcBuilders.standaloneSetup(newController())
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/internal/feature/snapshot")
+                .param("symbol", "BTC-USDT").param("ts", "2026-09-16T08:00:00Z"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.error").value("no_snapshot"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/internal/feature/snapshot")
+                .param("symbol", "BTC-USDT").param("ts", "invalid-time"))
+                .andExpect(status().isBadRequest());
+        verify(featureSource).snapshotAt(any());
     }
 
     @Test
@@ -517,7 +744,7 @@ class InternalDataControllerTest {
     @Test
     void getSuspectEventsShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        when(clickHouseRepository.querySuspectEventsBetween(anyString(), any(), any()))
                 .thenThrow(sensitiveFailure("ads_dq_suspect_events"));
 
         ResponseEntity<?> entity = captureControllerLogs(() ->
@@ -532,14 +759,47 @@ class InternalDataControllerTest {
     }
 
     @Test
+    void caseRecallRequiresAPrincipalEvenWhenCalledOutsideTheMvcInterceptor() {
+        var response = assertInstanceOf(ResponseEntity.class,
+                newController().recallCases(Map.of("eventId", "evt-1", "eventRevision", 1, "k", 5)));
+        assertEquals(401, response.getStatusCode().value());
+        verifyNoInteractions(caseLibraryService);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidCaseRevisions")
+    void recallRejectsInvalidFactVersionsBeforeStorage(Object revision) {
+        authenticateAlertReader(List.of("ROLE_USER"));
+        var response = assertInstanceOf(ResponseEntity.class,
+                newController().recallCases(Map.of("eventId", "evt-1", "eventRevision", revision, "k", 5)));
+        assertEquals(400, response.getStatusCode().value());
+        verifyNoInteractions(caseLibraryService);
+    }
+
+    private static Stream<Object> invalidCaseRevisions() {
+        return Stream.of(0, -1, 1.5, true, "1", Double.NaN,
+                new java.math.BigInteger("9223372036854775808"), new java.math.BigDecimal("1e1000000"));
+    }
+
+    @Test
+    void recallUsesTheVerifiedPrincipalRatherThanAuthorityFieldsInTheBody() {
+        authenticateAlertReader(List.of("ROLE_USER"));
+        when(caseLibraryService.recallSaved("evt-1", 1, caseReader, 5)).thenReturn(new CaseRecall(false, List.of()));
+        newController().recallCases(Map.of("eventId", "evt-1", "eventRevision", 1, "k", 5,
+                "tenantId", 99, "userId", 99, "admin", true));
+        verify(caseLibraryService).recallSaved("evt-1", 1, caseReader, 5);
+    }
+
+    @Test
     void recallCasesShouldNotLogOrReturnSensitiveFailurePayload() {
+        authenticateAlertReader(List.of("ROLE_USER"));
         InternalDataController controller = newController();
-        when(pgJdbcTemplate.queryForMap(anyString(), any(Object[].class)))
+        when(caseLibraryService.recallSaved(anyString(), org.mockito.ArgumentMatchers.anyLong(), any(CaseReader.class), org.mockito.ArgumentMatchers.anyInt()))
                 .thenThrow(sensitiveFailure("cog_case_library"));
 
         ResponseEntity<?> entity = captureControllerLogs(() ->
                 (ResponseEntity<?>) controller.recallCases(Map.of(
-                        "eventId", "evt-1",
+                        "eventRevision", 1, "eventId", "evt-1",
                         "k", 5)));
         Map<?, ?> response = (Map<?, ?>) entity.getBody();
         assertEquals(503, entity.getStatusCode().value());
@@ -551,24 +811,48 @@ class InternalDataControllerTest {
     }
 
     @Test
-    void recallCasesRequiresCurrentOutcomeVersion() {
-        when(pgJdbcTemplate.queryForMap(anyString(), any(Object[].class)))
-                .thenReturn(Map.of("vector", "[0.1, 0.2]", "representation_digest",
-                        com.crypto.cognition.caselib.PgvectorClient.REPRESENTATION_DIGEST));
-        when(pgJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+    void recallCasesDistinguishesUnqualifiedAnchorFromTrueZeroMatches() {
+        authenticateAlertReader(List.of("ROLE_USER"));
+        when(caseLibraryService.recallSaved("evt-1", 1, caseReader, 5)).thenReturn(new CaseRecall(false, List.of()),
+                new CaseRecall(true, List.of()));
+        Map<?, ?> unavailable = (Map<?, ?>) newController().recallCases(Map.of("eventRevision", 1, "eventId", "evt-1", "k", 5));
+        assertEquals(false, unavailable.get("available"));
+        assertEquals(CaseRecall.UNAVAILABLE_ERROR, unavailable.get("error"));
+        Map<?, ?> empty = (Map<?, ?>) newController().recallCases(Map.of("eventRevision", 1, "eventId", "evt-1", "k", 5));
+        assertEquals(true, empty.get("available"));
+        assertEquals(List.of(), empty.get("cases"));
+        assertFalse(empty.containsKey("error"));
+    }
 
-        Map<?, ?> response = (Map<?, ?>) newController().recallCases(Map.of("eventId", "evt-1", "k", 5));
+    @Test
+    void savedCasesKeepTheSharedPythonEnvelopeAndFieldContract() throws Exception {
+        authenticateAlertReader(List.of("ROLE_USER"));
+        ObjectMapper json = new ObjectMapper();
+        var expected = json.readTree(java.nio.file.Files.readString(
+                java.nio.file.Path.of("..", "tests", "fixtures", "case-recall.json")));
+        List<Map<String, Object>> cases = json.convertValue(expected.path("cases"),
+                new com.fasterxml.jackson.core.type.TypeReference<>() {});
+        when(caseLibraryService.recallSaved("anchor-1", 1, caseReader, 5)).thenReturn(new CaseRecall(true, cases));
+        assertEquals(expected, json.readTree(json.writeValueAsString(newController().recallCases(
+                Map.of("eventRevision", 1, "eventId", "anchor-1", "k", 5)))));
+    }
 
-        assertEquals(true, response.get("available"));
-        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
-        verify(pgJdbcTemplate).queryForList(sql.capture(), any(Object[].class));
-        assertTrue(sql.getValue().contains("outcome_version = '"
-                + com.crypto.cognition.caselib.PgvectorClient.OUTCOME_VERSION + "'"));
-        assertTrue(sql.getValue().contains("case_id <> ?"));
+    @Test
+    void recallCountRejectsFractionalInputAndBoundsLargeIntegersWithoutOverflow() {
+        authenticateAlertReader(List.of("ROLE_USER"));
+        var controller = newController();
+        var bad = assertInstanceOf(ResponseEntity.class, controller.recallCases(Map.of("eventRevision", 1, "eventId", "evt-1", "k", 1.5)));
+        assertEquals(400, bad.getStatusCode().value());
+        verifyNoInteractions(caseLibraryService);
+        when(caseLibraryService.recallSaved("evt-1", 1, caseReader, 20)).thenReturn(new CaseRecall(true, List.of()));
+        controller.recallCases(Map.of("eventRevision", 1, "eventId", "evt-1", "k", new java.math.BigInteger("18446744073709551617")));
+        controller.recallCases(Map.of("eventRevision", 1, "eventId", "evt-1", "k", new java.math.BigDecimal("1e1000000")));
+        verify(caseLibraryService, org.mockito.Mockito.times(2)).recallSaved("evt-1", 1, caseReader, 20);
     }
 
     @Test
     void recallCasesRejectsArbitraryVectorInputBeforeDatabaseCall() {
+        authenticateAlertReader(List.of("ROLE_USER"));
         InternalDataController controller = newController();
 
         Object response = controller.recallCases(Map.of(
@@ -578,7 +862,7 @@ class InternalDataControllerTest {
         assertEquals(
                 Map.of("error", "event_id_is_invalid"),
                 ((ResponseEntity<?>) response).getBody());
-        verifyNoInteractions(pgJdbcTemplate);
+        verifyNoInteractions(caseLibraryService);
     }
 
     private static RuntimeException sensitiveFailure(String tableName) {
@@ -625,10 +909,13 @@ class InternalDataControllerTest {
     }
 
     private InternalDataController newController() {
+        return newController(featureSource);
+    }
+
+    private InternalDataController newController(FeatureSource source) {
         return new InternalDataController(
-                clickHouseJdbcTemplate,
                 clickHouseRepository,
-                pgJdbcTemplate,
+                caseLibraryService,
                 alertService,
                 alertRecordMapper,
                 releaseGateService,
@@ -637,7 +924,10 @@ class InternalDataControllerTest {
                 sourceHealthEvidenceService,
                 orderbookSource,
                 dqDiagnosisService,
-                modelPredictionSource);
+                modelPredictionSource,
+                source,
+                new FeatureModelRepository(clickHouseJdbcTemplate),
+                onChainAnalyticsRepository);
     }
 
     private static SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot schedulerSnapshot(

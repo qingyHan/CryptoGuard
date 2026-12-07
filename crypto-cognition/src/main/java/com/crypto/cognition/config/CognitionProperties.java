@@ -3,6 +3,8 @@ package com.crypto.cognition.config;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.time.Duration;
+
 /**
  * 认知层 Spring 配置属性映射类。
  * <p>
@@ -41,6 +43,11 @@ public class CognitionProperties {
 
         /** 驱动类名 */
         private String driverClassName = "org.postgresql.Driver";
+        private int maximumPoolSize = 5;
+        private int deadlineReadConcurrency = 3;
+        private Duration deadlineReadShutdownGrace = Duration.ofSeconds(5);
+        /** 请求期限后，供 PostgreSQL 取消响应和事务收尾使用的传输宽限。 */
+        private Duration deadlineReadTransportGrace = Duration.ofMillis(250);
     }
 
 }

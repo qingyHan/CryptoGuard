@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.crypto.api.dto.StrategyDTO;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.entity.SymbolConfig;
@@ -13,6 +14,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -29,6 +32,18 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class StrategyServiceImplTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ethusdc", "eth_usdc", "eth/usdc", "ETH-USDC"})
+    void symbolLookupUsesTheSameIdentityAsStrategyPersistence(String symbol) {
+        authenticateStrategyUser("ROLE_USER");
+        strategyService.getStrategiesBySymbol(symbol);
+        ArgumentCaptor<QueryWrapper<StrategyConfig>> query = com.crypto.api.testsupport.MockitoGenericSupport.queryWrapperCaptor();
+        verify(strategyConfigMapper).selectList(query.capture());
+        query.getValue().getSqlSegment();
+
+        Assertions.assertTrue(query.getValue().getParamNameValuePairs().containsValue("ETH-USDC"));
+    }
 
     @Mock
     private StrategyConfigMapper strategyConfigMapper;
@@ -88,14 +103,14 @@ class StrategyServiceImplTest {
         legacy.setId(9L);
         legacy.setStrategyType("VOLATILITY_ALERT");
         legacy.setTenantId(1L);
-        when(strategyConfigMapper.selectById(9L)).thenReturn(legacy);
+        when(strategyConfigMapper.selectOne(any())).thenReturn(legacy);
 
         BusinessException refused = Assertions.assertThrows(
                 BusinessException.class, () -> strategyService.toggleStrategyEnabled(9L, true));
         Assertions.assertEquals(409, refused.getHttpStatus().value());
         Assertions.assertTrue(refused.getMessage().contains("VOLATILITY_ALERT"), refused.getMessage());
 
-        when(strategyConfigMapper.updateById(any(StrategyConfig.class))).thenReturn(1);
+        when(strategyConfigMapper.update(any(StrategyConfig.class), any())).thenReturn(1);
         Assertions.assertTrue(strategyService.toggleStrategyEnabled(9L, false));
     }
 
@@ -108,16 +123,16 @@ class StrategyServiceImplTest {
         legacy.setStrategyType("PRICE_SPIKE");
         legacy.setParameters(Map.of("threshold", 500, "timeWindow", 60));
         legacy.setTenantId(1L);
-        when(strategyConfigMapper.selectById(11L)).thenReturn(legacy);
+        when(strategyConfigMapper.selectOne(any())).thenReturn(legacy);
 
         BusinessException refused = Assertions.assertThrows(
                 BusinessException.class, () -> strategyService.toggleStrategyEnabled(11L, true));
         Assertions.assertEquals(409, refused.getHttpStatus().value());
         Assertions.assertTrue(refused.getMessage().contains("参数不合规"), refused.getMessage());
         Assertions.assertTrue(refused.getMessage().contains("threshold"), refused.getMessage());
-        verify(strategyConfigMapper, never()).updateById(any(StrategyConfig.class));
+        verify(strategyConfigMapper, never()).update(any(StrategyConfig.class), any());
 
-        when(strategyConfigMapper.updateById(any(StrategyConfig.class))).thenReturn(1);
+        when(strategyConfigMapper.update(any(StrategyConfig.class), any())).thenReturn(1);
         Assertions.assertTrue(strategyService.toggleStrategyEnabled(11L, false), "停用不受影响");
 
         legacy.setParameters(Map.of("threshold", 5, "timeWindow", 60));
@@ -132,7 +147,13 @@ class StrategyServiceImplTest {
 
         Assertions.assertNull(strategyService.getStrategyById(9L));
         Assertions.assertFalse(strategyService.toggleStrategyEnabled(9L, false));
-        verify(strategyConfigMapper, never()).updateById(any(StrategyConfig.class));
+        ArgumentCaptor<QueryWrapper<StrategyConfig>> locked =
+                com.crypto.api.testsupport.MockitoGenericSupport.queryWrapperCaptor();
+        verify(strategyConfigMapper).selectOne(locked.capture());
+        Assertions.assertTrue(locked.getValue().getSqlSegment().endsWith("FOR UPDATE"));
+        Assertions.assertTrue(locked.getValue().getSqlSegment().contains("tenant_id"));
+        Assertions.assertTrue(locked.getValue().getParamNameValuePairs().containsValue(1L));
+        verify(strategyConfigMapper, never()).update(any(StrategyConfig.class), any());
 
         foreign.setTenantId(1L);
         foreign.setUserId(8L);
@@ -167,19 +188,22 @@ class StrategyServiceImplTest {
     @Test
     void createStrategyShouldNormalizeAndDeduplicateSymbols() {
         authenticateStrategyUser("ROLE_USER");
-        mockCollectableSymbols();
+        when(symbolConfigService.getCollectableSymbols()).thenReturn(List.of(
+                SymbolConfig.builder().symbol("BTC-USDT").build(),
+                SymbolConfig.builder().symbol("ETH-USDT").build(),
+                SymbolConfig.builder().symbol("ETH-USDC").build()));
         when(strategyConfigMapper.insert(any(StrategyConfig.class))).thenAnswer(invocation -> {
             StrategyConfig strategy = invocation.getArgument(0);
             strategy.setId(101L);
             return 1;
         });
 
-        StrategyConfig created = strategyService.createStrategy(baseStrategy("btcusdt, ETH_USDT,btc-usdt"));
-        Assertions.assertEquals("BTC-USDT,ETH-USDT", created.getSymbols());
+        StrategyConfig created = strategyService.createStrategy(baseStrategy("btcusdt, ETH_USDT,btc-usdt, ethusdc, eth/usdc"));
+        Assertions.assertEquals("BTC-USDT,ETH-USDT,ETH-USDC", created.getSymbols());
 
         ArgumentCaptor<StrategyConfig> captor = ArgumentCaptor.forClass(StrategyConfig.class);
         verify(strategyConfigMapper).insert(captor.capture());
-        Assertions.assertEquals("BTC-USDT,ETH-USDT", captor.getValue().getSymbols());
+        Assertions.assertEquals("BTC-USDT,ETH-USDT,ETH-USDC", captor.getValue().getSymbols());
     }
 
     private void mockCollectableSymbols() {

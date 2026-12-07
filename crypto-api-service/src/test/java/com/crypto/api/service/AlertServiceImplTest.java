@@ -3,6 +3,8 @@ package com.crypto.api.service;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.crypto.api.config.GlobalExceptionHandler;
+import com.crypto.api.controller.AlertController;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.security.AuthContext;
@@ -16,6 +18,7 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
@@ -24,12 +27,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
 
@@ -43,9 +48,54 @@ import static com.crypto.api.testsupport.MockitoGenericSupport.lambdaUpdateWrapp
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
+@Isolated
 class AlertServiceImplTest {
+
+    @Test
+    void invertedAlertRangeReturnsThePublicBadRequestBeforeReadingStorage() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(new AlertController(alertService))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+
+        mvc.perform(get("/api/alerts")
+                        .param("startTime", "2026-06-19T12:00:00")
+                        .param("endTime", "2026-06-19T11:00:00"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        verifyNoInteractions(alertRecordMapper);
+    }
+
+    @Test
+    void deduplicationIdentityIsIndependentOfTheJvmLanguage() {
+        Locale previous = Locale.getDefault();
+        Locale display = Locale.getDefault(Locale.Category.DISPLAY);
+        Locale format = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            AlertRecord english = buildAlert("locale-en");
+            english.setSymbol("link-usdt");
+            english.setSourceExchange("BINANCE");
+            Locale.setDefault(Locale.US);
+            alertService.ingestAlert(english);
+
+            AlertRecord turkish = buildAlert("locale-tr");
+            turkish.setSymbol("link-usdt");
+            turkish.setSourceExchange("BINANCE");
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            alertService.ingestAlert(turkish);
+
+            assertNotNull(english.getFingerprint());
+            assertEquals(english.getFingerprint(), turkish.getFingerprint());
+        } finally {
+            Locale.setDefault(previous);
+            Locale.setDefault(Locale.Category.DISPLAY, display);
+            Locale.setDefault(Locale.Category.FORMAT, format);
+        }
+    }
 
     @Mock
     private AlertRecordMapper alertRecordMapper;

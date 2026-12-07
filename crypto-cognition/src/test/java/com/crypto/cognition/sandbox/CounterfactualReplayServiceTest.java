@@ -1,6 +1,7 @@
 package com.crypto.cognition.sandbox;
 
 import com.crypto.cognition.testsupport.MockitoGenericSupport;
+import com.crypto.common.exception.InvalidRequestParameterException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,7 @@ import org.springframework.jdbc.core.RowMapper;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -143,7 +145,7 @@ class CounterfactualReplayServiceTest {
                 any())).thenReturn(List.of());
 
         // 转账不存在是调用方输入问题（400），不能与查询失败（500）混为一谈；仍然 fail-closed，不继续回放。
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> replayService.replay(
+        var error = assertThrows(InvalidRequestParameterException.class, () -> replayService.replay(
                 "BTCUSDT", "2026-05-21 12:30:00", "missing-hash"));
 
         assertTrue(error.getMessage().contains("excluded transfer not found"));
@@ -151,6 +153,26 @@ class CounterfactualReplayServiceTest {
                 contains("dws_kline_1m"),
                 MockitoGenericSupport.<RawPointProjection>anyRowMapper(),
                 any(), any(), any());
+    }
+
+    @Test
+    void replayRejectsAnInvalidTimeBeforeReadingEvidence() {
+        assertThrows(InvalidRequestParameterException.class,
+                () -> replayService.replay("BTCUSDT", "invalid-time", "some-hash"));
+        org.mockito.Mockito.verifyNoInteractions(clickHouseJdbcTemplate);
+    }
+
+    @Test
+    void replayRejectsAWindowWithoutUsableKlines() {
+        when(clickHouseJdbcTemplate.query(
+                contains("dwd_onchain_transfer_norm"), MockitoGenericSupport.<Double>anyRowMapper(),
+                eq("some-hash"), eq("BTC-USDT"), any(), any())).thenReturn(List.of(100.0));
+        when(clickHouseJdbcTemplate.query(
+                contains("dws_kline_1m"), MockitoGenericSupport.<RawPointProjection>anyRowMapper(),
+                eq("BTC-USDT"), any(), any())).thenReturn(new ArrayList<>());
+
+        assertThrows(InvalidRequestParameterException.class,
+                () -> replayService.replay("BTCUSDT", "2026-05-21 12:30:00", "some-hash"));
     }
 
     @Test

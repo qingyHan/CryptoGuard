@@ -11,7 +11,7 @@ import {
   type OverrideDraft,
   type ReleaseDraft,
 } from '@/domains/dq'
-import { isAccessDenied, refusalText } from '@/shared/lib/errors'
+import { ApiError, isAccessDenied, refusalText } from '@/shared/lib/errors'
 import type { Platform } from '@/shared/lib/platform'
 
 /** What the last write did, said once where the operator is looking. */
@@ -21,6 +21,7 @@ interface ActionNotice {
 }
 
 export interface DqActions {
+  writeSequence: number | undefined
   notice: ActionNotice | undefined
   dismissNotice: () => void
   /** A write is under way: the others wait. */
@@ -43,9 +44,10 @@ export function useDqActions(
 ): DqActions {
   const client = useQueryClient()
   const [notice, setNotice] = useState<ActionNotice | undefined>(undefined)
-  const override = useMutation(dqMutations.override(platform))
-  const release = useMutation(dqMutations.release(platform))
-  const acknowledge = useMutation(dqMutations.acknowledge(platform))
+  const [writeSequence, setWriteSequence] = useState<number | undefined>(undefined)
+  const override = useMutation(dqMutations.override(platform, setWriteSequence))
+  const release = useMutation(dqMutations.release(platform, setWriteSequence))
+  const acknowledge = useMutation(dqMutations.acknowledge(platform, setWriteSequence))
   // Two clicks in one frame both see `busy` false: the lock is taken before the first await.
   const lock = useRef(false)
 
@@ -63,21 +65,31 @@ export function useDqActions(
       )
       setNotice({ tone: 'ok', text: done })
       // Read again without holding the write open: the answer is already on the page.
-      void client.invalidateQueries({ queryKey: dqQueries.workbenches() })
       return true
     } catch (error) {
       if (refusedSince()) return false
+      const uncertain =
+        error instanceof ApiError && ['server', 'network', 'timeout', 'aborted', 'contract'].includes(error.kind)
       setNotice({
         tone: 'warning',
-        text: isAccessDenied(error) ? `${action}失败：当前账号无权执行此操作` : `${action}失败：${refusalText(error)}`,
+        text: isAccessDenied(error)
+          ? `${action}失败：当前账号无权执行此操作`
+          : uncertain
+            ? `${action}结果待核对：${refusalText(error)}；请求可能已生效，请刷新核对后再操作`
+            : `${action}失败：${refusalText(error)}`,
       })
       return false
     } finally {
       lock.current = false
+      if (!refusedSince()) {
+        void client.invalidateQueries({ queryKey: dqQueries.workbenches() })
+        void client.invalidateQueries({ queryKey: dqQueries.autonomyChecks() })
+      }
     }
   }
 
   return {
+    writeSequence,
     notice,
     dismissNotice: () => {
       setNotice(undefined)

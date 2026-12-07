@@ -1,5 +1,7 @@
 package com.crypto.common.constants;
 
+import java.util.Locale;
+
 /**
  * Redis键常量
  * <p>
@@ -92,42 +94,16 @@ public final class RedisKeys {
     /** 单交易对降级标记前缀。 */
     public static final String SOURCE_DEGRADED_SYMBOL_PREFIX = "monitor:source:degraded:symbol:";
 
-    /** DQ 事件总数。 */
-    public static final String DQ_TOTAL = "monitor:dq:total";
-    /** DQ 离群事件数。 */
-    public static final String DQ_OUTLIERS = "monitor:dq:outliers";
-    /** DQ 离群率。 */
-    public static final String DQ_OUTLIER_RATE = "monitor:dq:outlier_rate";
-    /** DQ 缺失率。 */
-    public static final String DQ_MISSING_RATE = "monitor:dq:missing_rate";
     /** 当前平均 DQ 分。 */
     public static final String DQ_AVG_SCORE = "monitor:dq:avg_score";
 
-    /** Collector 已发送 Kafka 消息总数。 */
-    public static final String KAFKA_MESSAGES_RECEIVED = "monitor:kafka:messages_received";
-    /** Collector 当前 Kafka 发送速率。 */
-    public static final String KAFKA_MESSAGES_PER_SECOND = "monitor:kafka:messages_per_second";
-    /** Collector 最近一次 Kafka 消息时间。 */
-    public static final String KAFKA_LAST_MESSAGE_TIME = "monitor:kafka:last_message_time";
-    /** Collector Kafka 运行状态。 */
-    public static final String KAFKA_STATUS = "monitor:kafka:status";
-    /** Kafka consumer lag；由外部监控或受保护接口写入。 */
-    public static final String KAFKA_CONSUMER_LAG = "monitor:kafka:consumer_lag";
-    /** Kafka topic 监控前缀：monitor:kafka:topic:{topic}:{metric}。 */
-    public static final String KAFKA_TOPIC_MONITOR_PREFIX = "monitor:kafka:topic:";
-
-    /** Flink Redis sink 已处理记录总数。 */
-    public static final String FLINK_RECORDS_PROCESSED = "monitor:flink:records_processed";
-    /** Flink subtask 监控前缀：monitor:flink:subtask:{index}:{metric}。 */
-    public static final String FLINK_SUBTASK_MONITOR_PREFIX = "monitor:flink:subtask:";
+    /** Kafka 生产侧观测哈希前缀。 */
+    private static final String KAFKA_TOPIC_OBSERVATION_PREFIX = "kafka:producer-observation:v1:";
 
     /** ClickHouse sink 已写入记录总数。 */
     public static final String CLICKHOUSE_RECORDS_WRITTEN = "monitor:clickhouse:records_written";
     /** ClickHouse subtask 监控前缀：monitor:clickhouse:subtask:{index}:{metric}。 */
     public static final String CLICKHOUSE_SUBTASK_MONITOR_PREFIX = "monitor:clickhouse:subtask:";
-
-    /** Flink 吞吐历史前缀：monitor:throughput:subtask:{index}:{second}。 */
-    public static final String THROUGHPUT_SUBTASK_PREFIX = "monitor:throughput:subtask:";
 
     /** API 的 OKX ticker 短期回退缓存。 */
     public static final String OKX_TICKER_PREFIX = "okx:ticker:";
@@ -261,31 +237,12 @@ public final class RedisKeys {
         return SOURCE_DEGRADED_SYMBOL_PREFIX + symbol;
     }
 
-    public static String buildKafkaTopicMetricKey(String topic, String metric) {
-        return buildNamedMetricKey(KAFKA_TOPIC_MONITOR_PREFIX, topic, metric);
-    }
-
-    public static String buildFlinkSubtaskMetricKey(int subtaskIndex, String metric) {
-        return buildIndexedMetricKey(FLINK_SUBTASK_MONITOR_PREFIX, subtaskIndex, metric);
+    public static String buildKafkaTopicObservationKey(String topic) {
+        return KAFKA_TOPIC_OBSERVATION_PREFIX + validatePathSegment(topic, "topic");
     }
 
     public static String buildClickHouseSubtaskMetricKey(int subtaskIndex, String metric) {
         return buildIndexedMetricKey(CLICKHOUSE_SUBTASK_MONITOR_PREFIX, subtaskIndex, metric);
-    }
-
-    public static String buildThroughputSubtaskLatestKey(int subtaskIndex) {
-        return buildIndexedMetricKey(THROUGHPUT_SUBTASK_PREFIX, subtaskIndex, "latest");
-    }
-
-    public static String buildThroughputSubtaskLastUpdateKey(int subtaskIndex) {
-        return buildIndexedMetricKey(THROUGHPUT_SUBTASK_PREFIX, subtaskIndex, "last_update");
-    }
-
-    public static String buildThroughputSubtaskHistoryKey(int subtaskIndex, long epochSecond) {
-        if (epochSecond < 0L) {
-            throw new IllegalArgumentException("epochSecond must not be negative");
-        }
-        return THROUGHPUT_SUBTASK_PREFIX + validateSubtaskIndex(subtaskIndex) + ":" + epochSecond;
     }
 
     public static String buildOkxTickerKey(String instrumentId) {
@@ -302,10 +259,6 @@ public final class RedisKeys {
     public static String buildModelGateCurrentKey(String symbol) {
         validateSymbol(symbol);
         return MODEL_GATE_CURRENT_PREFIX + symbol;
-    }
-
-    private static String buildNamedMetricKey(String prefix, String name, String metric) {
-        return prefix + validatePathSegment(name, "name") + ":" + validateMetric(metric);
     }
 
     private static String buildIndexedMetricKey(String prefix, int subtaskIndex, String metric) {
@@ -342,7 +295,7 @@ public final class RedisKeys {
         if (source == null || source.isBlank()) {
             throw new IllegalArgumentException("source must not be blank");
         }
-        return source.trim().toLowerCase();
+        return source.trim().toLowerCase(Locale.ROOT);
     }
 
     private static void validateSymbol(String symbol) {

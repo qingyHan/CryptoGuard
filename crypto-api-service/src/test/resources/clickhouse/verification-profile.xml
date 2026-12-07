@@ -1,0 +1,7 @@
+<clickhouse>
+    <profiles>
+        <default>
+            <optimize_move_to_prewhere_if_final>1</optimize_move_to_prewhere_if_final>
+        </default>
+    </profiles>
+</clickhouse>
