@@ -243,22 +243,28 @@ describe('dashboard · each source on its own', () => {
   it('shows the end-to-end latency, an unmeasured figure as such and the alert figure’s scope', async () => {
     serveDashboard()
     await renderDashboard()
-    const line = (await screen.findByText('端到端延迟（95 分位）')).parentElement
-    await waitFor(() => {
-      expect(line).toHaveTextContent('交易所 → 融合价 4.1 s')
-    })
-    expect(line).toHaveTextContent('交易所 → 预警 17.0 s（只含应答的 API 实例最近 6 条预警）')
+    const fused = (await screen.findByText('4.1 s')).parentElement
+    const alert = (await screen.findByText('17.0 s')).parentElement
+    expect(fused).toHaveTextContent('交易所 → 融合价 4.1 s P95')
+    expect(fused?.closest('li')).toHaveTextContent('采集')
+    expect(alert).toHaveTextContent('交易所 → 预警 17.0 s P95')
+    expect(alert?.closest('li')).toHaveTextContent('条待处理')
+    const scope = screen.getByLabelText('样本：预警延迟采样范围')
+    expect(scope.closest('li')).toBe(alert?.closest('li'))
+    expect(scope.closest('details')).toHaveTextContent('只含应答的 API 实例最近 6 条预警')
   })
 
   it('says a latency the backend has not measured is not collected, not instant', async () => {
     serveDashboard({ latency: 'monitor/latency.unmeasured' })
     await renderDashboard()
-    const line = (await screen.findByText('端到端延迟（95 分位）')).parentElement
+    const pipeline = within(region('数据管道'))
+    const fused = await pipeline.findByText('交易所 → 融合价')
+    const alert = await pipeline.findByText('交易所 → 预警')
     await waitFor(() => {
-      expect(line).toHaveTextContent('交易所 → 融合价 未采集')
+      expect(fused).toHaveTextContent('交易所 → 融合价 未采集')
     })
-    expect(line).toHaveTextContent('交易所 → 预警 未采集')
-    expect(line).not.toHaveTextContent('最近')
+    expect(alert).toHaveTextContent('交易所 → 预警 未采集')
+    expect(alert).not.toHaveTextContent('最近')
   })
 
   it('says the whole page is unavailable only when every source failed, and reads again on retry [B-D7-11]', async () => {

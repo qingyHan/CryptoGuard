@@ -7,6 +7,7 @@ import { fulfillWith, serveDashboard, serveWorkspaceShell } from './samples'
 
 test.describe('dashboard [B-D7-18]', () => {
   test('opens straight from the address, answering first and showing the live reading', async ({ page }) => {
+    await page.setViewportSize({ width: 1552, height: 835 })
     await page.route('**/api/auth/refresh', (route) => fulfillWith(route, 'auth/refresh.ok'))
     await serveWorkspaceShell(page)
     await serveDashboard(page)
@@ -30,6 +31,21 @@ test.describe('dashboard [B-D7-18]', () => {
     await expect(page.getByText('ads_dq_event_quarantine', { exact: true })).toBeVisible()
     await page.keyboard.press('Enter')
     await expect(page.getByText('ads_dq_event_quarantine', { exact: true })).toBeHidden()
+    const alerts = pipeline.getByRole('listitem').filter({ hasText: '交易所 → 预警' })
+    const total = alerts.getByText(/^共 .* 条$/)
+    const latency = alerts.getByText('交易所 → 预警')
+    const sampleScope = alerts.getByText(/只含应答的 API 实例最近 \d+ 条预警/)
+    await expect(sampleScope).toBeHidden()
+    const totalBox = await total.boundingBox()
+    const latencyBox = await latency.boundingBox()
+    if (totalBox === null || latencyBox === null) throw new TypeError('Alert readings are missing.')
+    expect(latencyBox.y - (totalBox.y + totalBox.height)).toBeLessThan(12)
+    const samples = alerts.getByLabel('样本：预警延迟采样范围')
+    await samples.press('Enter')
+    await expect(sampleScope).toBeVisible()
+    await samples.press('Enter')
+    await expect(sampleScope).toBeHidden()
+    await pipeline.screenshot({ path: test.info().outputPath('pipeline-notebook.png') })
     await expect(page.getByRole('figure', { name: 'BTC 价格走势' })).toBeVisible()
   })
 

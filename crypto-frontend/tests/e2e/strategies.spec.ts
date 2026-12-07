@@ -83,6 +83,74 @@ test.describe('strategies', () => {
     })
   }
 
+  test('keeps the first laptop table compact with a fresh judgment and stable after refresh', async ({ page }) => {
+    await page.setViewportSize({ width: 1552, height: 835 })
+    await serveStrategiesPage(page)
+    const response = sample('strategies/list.ok').body
+    if (typeof response !== 'object' || response === null || !('data' in response) || !Array.isArray(response.data)) {
+      throw new TypeError('The strategy list sample is missing.')
+    }
+    const rows: readonly unknown[] = response.data
+    const [first, ...otherRows] = rows
+    if (typeof first !== 'object' || first === null) throw new TypeError('The strategy list sample is empty.')
+    let refreshed = false
+    await page.route('**/api/strategies', (route) => {
+      const now = Date.now()
+      const updated = {
+        ...first,
+        ...(refreshed ? { strategyName: 'BNB 交易量异常检测和跨交易所成交量连续观察策略' } : {}),
+        evaluation: {
+          status: 'PARTIALLY_EVALUATED',
+          observedAt: new Date(now - 1000).toISOString(),
+          validUntil: new Date(now + 29_000).toISOString(),
+          targetCount: 2,
+          evaluatedTargetCount: 1,
+          reasons: { QUOTE_STORE_UNAVAILABLE: 1, MISSING_QUOTE: 1 },
+        },
+      }
+      return route.fulfill({
+        json: {
+          ...response,
+          data: [updated, ...otherRows],
+        },
+      })
+    })
+    await page.goto('/strategies')
+    const table = page.getByRole('table', { name: '策略列表' })
+    const observed = table.getByRole('row').filter({ hasText: 'BNB 交易量异常检测' })
+    const summary = observed.getByRole('button', { name: /^部分判定 1\/2.*判定详情/ })
+    await expect(summary).toBeVisible()
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    const rowHeight = () => observed.evaluate((row) => row.getBoundingClientRect().height)
+    const height = await rowHeight()
+    expect(height).toBeLessThanOrEqual(64)
+    await expect(observed.getByText('报价存储不可用（1 个目标）')).toBeHidden()
+    await summary.press('Enter')
+    const detail = page.getByRole('dialog', { name: '判定详情' })
+    await expect(detail.getByText('最近一轮部分判定（1/2 个目标）')).toBeVisible()
+    await expect(detail.getByText(/报价存储不可用（1 个目标）/)).toBeVisible()
+    await expect(detail.getByText(/缺少报价（1 个目标）/)).toBeVisible()
+    await expect(detail.locator('time')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(detail).toBeHidden()
+    await expect(summary).toBeFocused()
+    const widths = () =>
+      table
+        .getByRole('columnheader')
+        .evaluateAll((headers) => headers.map((header) => header.getBoundingClientRect().width))
+    const initial = await widths()
+    refreshed = true
+    await page.getByRole('button', { name: '刷新策略' }).click()
+    await expect(observed.getByText('BNB 交易量异常检测和跨交易所成交量连续观察策略', { exact: true })).toBeVisible()
+    expect(await widths()).toEqual(initial)
+    expect(await rowHeight()).toBe(height)
+    await page.setViewportSize({ width: 1366, height: 768 })
+    await expect(table).toBeVisible()
+    expect(await rowHeight()).toBeLessThanOrEqual(64)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+    await table.screenshot({ path: test.info().outputPath('strategy-notebook.png') })
+  })
+
   test('fits a phone without scrolling sideways, as cards', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await serveStrategiesPage(page)

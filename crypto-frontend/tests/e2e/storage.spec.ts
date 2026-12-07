@@ -80,9 +80,15 @@ test.describe('storage governance', () => {
   })
 
   test('the panels sit on the raised surface in the dark theme [E-G7-32→M76]', async ({ page }) => {
+    await page.setViewportSize({ width: 1552, height: 835 })
     await serveStoragePage(page)
     await page.goto('/storage-governance')
     await expect(page.getByRole('region', { name: '容量与风险' })).toBeVisible()
+    const usage = await page.getByRole('region', { name: '库表用量' }).boundingBox()
+    const latest = await page.getByRole('region', { name: '最新作业' }).boundingBox()
+    if (usage === null || latest === null) throw new TypeError('Storage panels are missing.')
+    expect(latest.width).toBe(usage.width)
+    expect(latest.y).toBeGreaterThanOrEqual(usage.y + usage.height)
     await page.screenshot({ path: test.info().outputPath('storage-light.png'), fullPage: true })
     await setStoredTheme(page, 'dark')
     const capacity = page.getByRole('region', { name: '容量与风险' })

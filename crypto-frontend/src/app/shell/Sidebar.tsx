@@ -47,7 +47,7 @@ function PageLink({ entry, folded, onNavigate, onHint }: PageLinkProps): React.J
         hint(event.currentTarget)
       }}
       onBlur={() => onHint?.(undefined)}
-      className={`relative flex h-10 items-center rounded-control text-sm text-text-2 transition-colors duration-150 ease-out hover:bg-ink-2 hover:text-text-1 aria-[current=page]:bg-ink-2 aria-[current=page]:font-semibold aria-[current=page]:text-text-1 ${folded ? 'justify-center' : 'gap-3 px-3'}`}
+      className={`relative flex h-10 items-center rounded-control text-sm text-text-2 transition-colors duration-150 ease-out hover:bg-ink-2 hover:text-text-1 aria-[current=page]:bg-ink-2 aria-[current=page]:font-semibold aria-[current=page]:text-text-1 lg:h-8 ${folded ? 'justify-center' : 'gap-3 px-3'}`}
     >
       {({ isActive }) => (
         <>
@@ -100,7 +100,7 @@ export function SidebarNav({
       : []),
   ]
   return (
-    <div className="flex flex-col gap-4 px-3 py-3">
+    <div className="flex flex-col gap-4 px-3 py-3 lg:gap-2 lg:py-2">
       {groups.map((group) => {
         const current = group.entries.some((entry) => isCurrent(pathname, entry))
         return (
@@ -110,7 +110,7 @@ export function SidebarNav({
               className={
                 folded
                   ? 'sr-only'
-                  : `mb-1 px-3 text-2xs font-semibold tracking-wide ${current ? 'text-brand' : 'text-text-3'}`
+                  : `mb-1 px-3 text-2xs font-semibold tracking-wide lg:mb-0 ${current ? 'text-brand' : 'text-text-3'}`
               }
             >
               {group.label}
@@ -185,7 +185,7 @@ export function Sidebar({ navigation, folded, onFold, width, onWidth }: SidebarP
     >
       {/* The product mark folds and unfolds the sidebar: one control, where the eye starts. The name
           beside it is text, so the control's name is what it does. */}
-      <div className={`flex h-14 shrink-0 items-center gap-2 ${rail ? 'justify-center' : 'px-3'}`}>
+      <div className={`flex h-12 shrink-0 items-center gap-2 ${rail ? 'justify-center' : 'px-3'}`}>
         <button
           ref={toggle}
           type="button"
@@ -227,7 +227,7 @@ export function Sidebar({ navigation, folded, onFold, width, onWidth }: SidebarP
       >
         <SidebarNav navigation={navigation} folded={rail} onHint={setHint} />
       </nav>
-      <div className="flex shrink-0 flex-col gap-0.5 border-t border-rule px-3 py-3">
+      <div className="flex shrink-0 flex-col gap-0.5 border-t border-rule px-3 py-1">
         {navigation.footer.map((entry) => (
           <PageLink key={entry.to} entry={entry} folded={rail} onHint={setHint} />
         ))}

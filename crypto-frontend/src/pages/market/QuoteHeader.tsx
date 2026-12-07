@@ -66,7 +66,10 @@ export function QuoteHeader({
     value === undefined ? NONE : formatNumber(value, digitsFor(value))
   const spread = comparison?.spread
   return (
-    <section aria-labelledby="market-quote" className="flex flex-col gap-5 rounded-panel bg-ink-1 p-6 shadow-panel">
+    <section
+      aria-labelledby="market-quote"
+      className="flex flex-col gap-3 rounded-panel bg-ink-1 px-6 py-4 shadow-panel"
+    >
       <div className="flex flex-wrap items-center gap-4">
         <PairMark symbol={symbol} size="lg" />
         <h2 id="market-quote" className="text-lg font-semibold text-text-1">

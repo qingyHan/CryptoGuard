@@ -162,6 +162,7 @@ export function JobFacts({ job }: { job: LifecycleJob }): React.JSX.Element {
   return (
     <div className="flex flex-col gap-3">
       <KeyValueList
+        layout="columns"
         items={[
           { key: '状态', value: <JobStatusTag job={job} /> },
           { key: '作业类型', value: jobTypeText(job) },

@@ -250,15 +250,16 @@ describe('strategies page · the list', () => {
     })
     await renderStrategies()
     const observed = within(await row('BTC 价格暴涨监控'))
-    expect(observed.getByText(/最近一轮已判定/)).toBeInTheDocument()
+    expect(observed.getByRole('button', { name: /^已判定.*判定详情/ })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '刷新策略' }))
     expect(await screen.findByText(/最近一次刷新失败（服务内部错误），显示的是之前读到的策略/)).toBeInTheDocument()
     expect(within(await table()).getAllByRole('row')).toHaveLength(5)
     expect(observed.getByText('近期判定暂无法确认')).toBeInTheDocument()
-    expect(observed.queryByText(/最近一轮已判定/)).not.toBeInTheDocument()
+    expect(observed.queryByRole('button', { name: /判定详情/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '重试' }))
-    expect(await observed.findByText(/最近一轮未判定/)).toBeInTheDocument()
-    expect(observed.getByText('缺少报价（1 个目标）')).toBeInTheDocument()
+    await user.click(await observed.findByRole('button', { name: /^未判定.*判定详情/ }))
+    const details = within(await screen.findByRole('dialog', { name: '判定详情' }))
+    expect(details.getByText('缺少报价（1 个目标）')).toBeInTheDocument()
   })
 
   it('shows a partial judgement on a phone, then expires it without fetching the list again', async () => {
@@ -389,19 +390,19 @@ describe('strategies page · switching', () => {
     const strategyName = 'SOL 巨鲸交易监控'
     const observed = async () => within(await row(strategyName))
     const toggle = (await observed()).getByRole('switch', { name: `启用 ${strategyName}` })
-    expect((await observed()).getByText(/最近一轮已判定/)).toBeInTheDocument()
+    expect((await observed()).getByRole('button', { name: /^已判定.*判定详情/ })).toBeInTheDocument()
     await user.click(toggle)
     try {
       const pending = await observed()
       expect(await pending.findByText('应用中…')).toBeInTheDocument()
-      expect(pending.queryByText(/最近一轮已判定/)).not.toBeInTheDocument()
+      expect(pending.queryByRole('button', { name: /判定详情/ })).not.toBeInTheDocument()
     } finally {
       gate.release()
     }
     expect(await (await observed()).findByRole('alert')).toHaveTextContent('停用失败：服务内部错误')
     const restored = await observed()
     expect(restored.getByRole('switch', { name: `启用 ${strategyName}` })).toBeChecked()
-    expect(restored.getByText(/最近一轮已判定/)).toBeInTheDocument()
+    expect(restored.getByRole('button', { name: /^已判定.*判定详情/ })).toBeInTheDocument()
     expect(writes[0]).toMatchObject({ path: '/api/strategies/4/toggle', search: '?enabled=false' })
   })
 })
@@ -422,7 +423,7 @@ describe('strategies page · creating and editing', () => {
     })
     await renderStrategies()
     const observed = within(await row('BTC 价格暴涨监控'))
-    expect(observed.getByText(/最近一轮已判定/)).toBeInTheDocument()
+    expect(observed.getByRole('button', { name: /^已判定.*判定详情/ })).toBeInTheDocument()
     await user.click(observed.getByRole('button', { name: '编辑 BTC 价格暴涨监控' }))
     const drawer = await screen.findByRole('dialog', { name: '编辑策略：BTC 价格暴涨监控' })
     await user.type(within(drawer).getByRole('textbox', { name: /描述/ }), '补充说明')
@@ -430,7 +431,7 @@ describe('strategies page · creating and editing', () => {
     try {
       expect(await screen.findByText('策略「BTC 价格暴涨监控」已保存')).toBeInTheDocument()
       expect(observed.getByText('暂无近期判定观测')).toBeInTheDocument()
-      expect(observed.queryByText(/最近一轮已判定/)).not.toBeInTheDocument()
+      expect(observed.queryByRole('button', { name: /判定详情/ })).not.toBeInTheDocument()
     } finally {
       refresh.release()
     }

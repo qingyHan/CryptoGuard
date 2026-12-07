@@ -24,6 +24,7 @@ const popupVariants = cva(
         left: 'inset-y-0 left-0 rounded-l-none data-ending-style:-translate-x-4 data-starting-style:-translate-x-4',
         /** A side panel over the page on narrow screens, sliding in from the right edge. */
         right: 'inset-y-0 right-0 rounded-r-none data-ending-style:translate-x-4 data-starting-style:translate-x-4',
+        fullscreen: 'inset-0 h-dvh w-dvw overflow-hidden rounded-none',
       },
       width: {
         sm: 'w-[min(26rem,calc(100vw-2rem))]',
@@ -55,7 +56,7 @@ export function DialogImpl({
     >
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className={BACKDROP} />
-        <BaseDialog.Popup className={popupVariants({ placement, width })}>
+        <BaseDialog.Popup className={popupVariants({ placement, width: placement === 'fullscreen' ? null : width })}>
           <BaseDialog.Title className={hideTitle ? 'sr-only' : 'px-5 pt-5 text-md font-semibold text-text-1'}>
             {title}
           </BaseDialog.Title>

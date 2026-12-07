@@ -9,9 +9,9 @@ export interface DialogProps {
   hideTitle?: boolean
   /**
    * `center` for a decision or short form, `top` for a search surface, `left` for narrow-screen
-   * navigation, `right` for a side panel that covers the page on narrow screens (the evidence dock).
+   * navigation, `right` for a side panel, and `fullscreen` for a viewport-sized workspace.
    */
-  placement?: 'center' | 'top' | 'left' | 'right'
+  placement?: 'center' | 'top' | 'left' | 'right' | 'fullscreen'
   width?: 'sm' | 'md' | 'rail' | 'panel'
   children: ReactNode
 }
